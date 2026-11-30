@@ -62,7 +62,7 @@ export function drawAvailability(root,state,zone,controls){
   }
   if(!controls.demo&&state.google_enabled!==false&&state.managed_calendar_account&&state.managed_calendar_linked&&controls.enableSharedWrite&&!(state.google_write_enabled&&state.google_write_granted)){
     const write=el('details');write.open=true
-    write.append(el('summary','予約をGoogleカレンダーにも自動登録する'),el('p','既に確定している今後の予約も登録します。予定名に応募者名を入れるかは後から選べます。'),shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id,true).box,button('書き込み権限を確認して有効にする',event=>run(event.currentTarget,controls.enableSharedWrite)))
+    write.append(el('summary','予約をGoogleカレンダーにも自動登録する'),el('p','既に確定している今後の予約も登録します。初期設定では予定名に応募者名を表示します（後から変更できます）。'),shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id,true).box,button('書き込み権限を確認して有効にする',event=>run(event.currentTarget,controls.enableSharedWrite)))
     busyList.append(write)
   }
   if(!controls.demo&&state.google_enabled!==false&&state.google.configured&&!state.managed_calendar_linked&&(!state.google.shared||state.google_write_enabled)&&(!state.managed_calendar_account||state.google_write_enabled)){

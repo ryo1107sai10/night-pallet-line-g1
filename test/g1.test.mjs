@@ -2,7 +2,7 @@ import sharp from 'sharp'
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -329,7 +329,7 @@ before(async ()=>{
       if(options.method==='DELETE')return new Response(null,{status:remoteEvents.delete(key)?204:404})
       const data=JSON.parse(options.body)
       assert.equal(data.visibility,'private')
-      assert.equal(data.summary,'Night PRO LINE 面談')
+      assert.match(data.summary,/^【面接予約】\(.+\)$/)
       if(options.method==='POST'){
         remoteEvents.set(decodeURIComponent(calendar)+'/'+data.id,data)
         return Response.json(data)
@@ -1343,8 +1343,22 @@ test('ログイン不要の面談は対面のみ、予約時もGoogleの重複�
     assert.equal(expect(await request(root+'/interviews',{cookie:admin}),200).slots.find(slot=>slot.id===free).calendar_status,'synced')
     // The old calendar cannot be silently reassigned while a future appointment is registered.
     expect(await post(googlePath+'/shared',admin,{calendar_id:'different@group.calendar.google.com'}),409)
-    assert.equal(written.get(eventId)?.summary,undefined)
-    assert.equal(state.google_write_include_name,false)
+    assert.equal(written.get(eventId)?.summary,'【面接予約】(公開予約テスト)')
+    assert.equal(state.google_write_include_name,true)
+    // Apply the exact production migration against an existing v51-style
+    // store and its upcoming synced reservation, then roll back the fixture.
+    const legacy=await owner.connect()
+    try{
+      await legacy.query('BEGIN')
+      await scope(legacy,signup.tenant,store)
+      await legacy.query('UPDATE store SET google_write_include_name=false WHERE id=$1',[store])
+      await legacy.query(await readFile(new URL('../db/052_google_calendar_named_default.sql',import.meta.url),'utf8'))
+      await scope(legacy,signup.tenant,store)
+      const {rows:[settings]}=await legacy.query('SELECT google_write_include_name,google_write_enabled FROM store WHERE id=$1',[store])
+      assert.deepEqual(settings,{google_write_include_name:true,google_write_enabled:true})
+      const {rows:[sync]}=await legacy.query('SELECT status,attempts FROM interview_google_sync WHERE booking_id=$1',[confirmed.id])
+      assert.deepEqual(sync,{status:'queued',attempts:0})
+    }finally{await legacy.query('ROLLBACK');legacy.release()}
     expect(await post(googlePath+'/title',admin,{include_name:true}),200)
     await worker()
     assert.equal(written.get(eventId)?.summary,'【面接予約】(公開予約テスト)')
