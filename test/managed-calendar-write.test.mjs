@@ -8,7 +8,7 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
   const id='night1234abcd'
   const range={starts_at:new Date('2030-04-05T09:00:00Z'),ends_at:new Date('2030-04-05T09:30:00Z')}
   const issued=[],calls=[]
-  let role='freeBusyReader',exists=false
+  let role='freeBusyReader',exists=false,expectedSummary='Night PRO LINE 面談'
   const google=new InterviewGoogle({origin:'https://example.test'},undefined,async(url,options)=>{
     const parsed=new URL(url)
     if(parsed.hostname==='metadata.google.internal')return Response.json({access_token:'runtime'})
@@ -23,7 +23,7 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
     assert.equal(parsed.searchParams.get('sendUpdates'),'none')
     if(options.method==='DELETE'){exists=false;calls.push('DELETE');return new Response(null,{status:204})}
     const data=JSON.parse(options.body)
-    assert.equal(data.summary,'Night PRO LINE 面談');assert.equal(data.visibility,'private');assert.equal(data.start.dateTime,range.starts_at.toISOString());assert.equal(data.end.dateTime,range.ends_at.toISOString())
+    assert.equal(data.summary,expectedSummary);assert.equal(data.visibility,'private');assert.equal(data.start.dateTime,range.starts_at.toISOString());assert.equal(data.end.dateTime,range.ends_at.toISOString())
     assert.deepEqual(Object.keys(data).sort(),(options.method==='POST'?['id','summary','visibility','start','end']:['summary','visibility','start','end']).sort())
     calls.push(options.method)
     if(options.method==='PATCH'&&!exists)return new Response(null,{status:404})
@@ -33,7 +33,7 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
   assert.equal(await google.managedWriterGranted(calendar),false)
   role='writer';assert.equal(await google.managedWriterGranted(calendar),true)
   await google.managedUpdateEvent(calendar,id,range)
-  await google.managedUpdateEvent(calendar,id,range)
+  expectedSummary='【面接予約】(仮名)';await google.managedUpdateEvent(calendar,id,range,expectedSummary)
   await google.managedUpdateEvent(calendar,id,null)
   assert.equal(exists,false)
   assert.deepEqual(issued,['https://www.googleapis.com/auth/calendar.acls.readonly','https://www.googleapis.com/auth/calendar.events'])

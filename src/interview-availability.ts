@@ -103,9 +103,9 @@ export class InterviewGoogle {
     return ['writer','owner'].includes(result.role)&&result.scope.type==='user'&&result.scope.value.toLowerCase()===this.managedAccount.toLowerCase()
   }
 
-  async managedUpdateEvent(calendar:string,id:string,range:Interval|null){
+  async managedUpdateEvent(calendar:string,id:string,range:Interval|null,summary?:string){
     if(!this.managedAccount)throw unavailable()
-    return this.writeEvent(await this.accountAccess(this.managedAccount,writeScope),calendar,id,range)
+    return this.writeEvent(await this.accountAccess(this.managedAccount,writeScope),calendar,id,range,summary)
   }
 
   authorization(store:string,raw:string,verifier:string,write=false,discover=false){
@@ -218,12 +218,12 @@ export class InterviewGoogle {
     return this.query(await this.access(credential),calendar,range)
   }
 
-  async updateEvent(credential:CalendarCredential,calendar:string,id:string,range:Interval|null){
+  async updateEvent(credential:CalendarCredential,calendar:string,id:string,range:Interval|null,summary?:string){
     if(!credential.write_granted)throw unavailable()
-    return this.writeEvent(await this.access(credential),calendar,id,range)
+    return this.writeEvent(await this.access(credential),calendar,id,range,summary)
   }
 
-  private async writeEvent(access:string,calendar:string,id:string,range:Interval|null){
+  private async writeEvent(access:string,calendar:string,id:string,range:Interval|null,summary='Night PRO LINE 面談'){
     const root='https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(calendar)+'/events'
     const event=root+'/'+encodeURIComponent(id)
     const headers={Authorization:'Bearer '+access,'Content-Type':'application/json'}
@@ -236,7 +236,7 @@ export class InterviewGoogle {
         if(response.ok||[404,410].includes(response.status))return
         throw unavailable()
       }
-      const data={summary:'Night PRO LINE 面談',visibility:'private',
+      const data={summary,visibility:'private',
         start:{dateTime:range.starts_at.toISOString()},end:{dateTime:range.ends_at.toISOString()}}
       const updated=await call(event,'PATCH',data)
       if(updated.ok)return
@@ -377,12 +377,29 @@ export async function enableManagedCalendarWrite(db:DB,actor:Actor,store:string,
   await requireFeature(db,store,'google_calendar_enabled')
   const current=await managedCalendarRecord(db,store)
   if(!current||!google.canManageLink(store))throw new Fault(409,'GOOGLE_SHARED_CALENDAR','店舗専用カレンダーを先に連携してください。')
-  const rejected=()=>new Fault(422,'GOOGLE_SHARED_WRITE_PERMISSION','Googleカレンダーの共有権限を「予定の変更」に設定してください。')
+  const rejected=()=>new Fault(422,'GOOGLE_SHARED_WRITE_PERMISSION','Googleカレンダーの共有権限を「すべての予定の詳細の変更や表示ができます」（上から4番目）に設定してください。')
   try{if(!await google.managedWriterGranted(current.calendar_id))throw rejected()}catch{throw rejected()}
   await db.query('UPDATE interview_shared_calendar SET write_granted=true WHERE store_id=$1',[store])
   await db.query('UPDATE store SET google_write_enabled=true,revision=revision+1 WHERE id=$1 AND NOT google_write_enabled',[store])
   await audit(db,actor.tenant_id,store,actor.id,'interview.google.shared.write',store)
   return {connected:true,write_granted:true}
+}
+
+export async function calendarTitleIncludesName(db:DB,store:string){
+  const {rows:[r]}=await db.query<{google_write_include_name:boolean}>('SELECT google_write_include_name FROM store WHERE id=$1',[store])
+  return !!r?.google_write_include_name
+}
+export const calendarTitleInput=z.strictObject({include_name:z.boolean()})
+export async function saveCalendarTitle(db:DB,actor:Actor,store:string,includeName:boolean,google:InterviewGoogle){
+  if(actor.role!=='admin')throw forbidden()
+  await lockDispatch(db,actor.tenant_id)
+  await requireFeature(db,store,'google_calendar_enabled')
+  await requireFeature(db,store,'google_write_enabled')
+  const managed=await managedCalendarRecord(db,store),oauth=await calendarRecord(db,store)
+  if(!(managed?.write_granted&&google.canManageLink(store))&&!(oauth?.write_granted&&google.configured))throw new Fault(409,'GOOGLE_SHARED_WRITE_PERMISSION','先にGoogleカレンダーへの予定登録を有効にしてください。')
+  await db.query('UPDATE store SET google_write_include_name=$2,revision=revision+1 WHERE id=$1 AND google_write_include_name<>$2',[store,includeName])
+  await audit(db,actor.tenant_id,store,actor.id,'interview.google.title',store,null,{include_name:includeName})
+  return {include_name:includeName}
 }
 
 export async function googleBusy(db:DB,google:InterviewGoogle,store:string,range:Interval,alternate?:string,required=false){
@@ -419,7 +436,7 @@ export async function availabilityOverview(db:DB,store:string,google:InterviewGo
     ...(canManage&&google.canManageLink(store)?{managed_calendar_account:google.managedAccount,calendar_picker_available:google.configured}:{}),
     google_enabled:features.google_calendar_enabled,google_write_enabled:features.google_write_enabled,
     managed_calendar_linked:shared?.managed??false,managed_calendar_write_granted:!!shared?.write_granted,
-    google_write_granted:!!(shared?.write_granted||record?.write_granted),blocks}
+    google_write_granted:!!(shared?.write_granted||record?.write_granted),google_write_include_name:await calendarTitleIncludesName(db,store),google_title_manage:canManage,blocks}
 }
 
 export async function localBlocks(db:DB,store:string,range:Interval){

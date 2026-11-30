@@ -42,7 +42,7 @@ import { changeInterviewVisibility, confirmInterview, interviewAccess, interview
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
 import { addBlock, availabilityOverview, beginCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
-  googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
+  googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, calendarTitleInput, saveCalendarTitle, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
 import { customerTagInput, listTags, saveCustomerTags, saveTagRule, tagFilter, tagRuleInput,
   listTagSegments, removeTagSegment, saveTagSegment, tagSegmentInput, tagSegmentDelete } from './customer-tags.js'
@@ -828,6 +828,12 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.post(availability+'/google/shared/write',interviewStaff(async(db,actor,req)=>{
     const store=idOf(req,'store')
     const result=await enableManagedCalendarWrite(db,actor,store,google)
+    await queueGoogleSync(db,store)
+    return result
+  }))
+  api.post(availability+'/google/title',interviewStaff(async(db,actor,req)=>{
+    const store=idOf(req,'store'),{include_name}=calendarTitleInput.parse(req.body)
+    const result=await saveCalendarTitle(db,actor,store,include_name,google)
     await queueGoogleSync(db,store)
     return result
   }))

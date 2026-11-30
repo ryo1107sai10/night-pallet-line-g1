@@ -116,6 +116,10 @@ async function show(){
       await api(availabilityPath+'/google/shared/write','POST',{})
       await refresh('Googleへの面談予定登録を有効にしました。確定済みの予約も順次反映されます。')
     },
+    saveTitle:async include_name=>{
+      await api(availabilityPath+'/google/title','POST',{include_name})
+      await refresh('Googleカレンダーの表示名を保存しました。今後の確定予約にも順次反映します。')
+    },
     disconnect:async()=>{
       await api(availabilityPath+'/google','DELETE',{})
       await refresh('Googleカレンダーとの連携を解除しました。')
