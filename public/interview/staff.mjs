@@ -80,7 +80,7 @@ async function show(){
   $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,recurring=[]},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[]},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
   if(current!==requestNumber)return
   const refresh=async message=>{
     if(selected.id!==store.id)return
@@ -140,6 +140,12 @@ async function show(){
   })
   configureHours(hoursForm,hours)
   hoursForm.elements.holidays_closed.checked=!!holidays_closed
+  const holidayStatus=$('#holiday-data-status')
+  if(holidayStatus&&holiday_data){
+    const fmt=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+    const checked=holiday_data.last_success_at?'最終照合：'+fmt.format(new Date(holiday_data.last_success_at)):'初期収録データを使用中'
+    holidayStatus.textContent='内閣府公式データ · '+checked+' · '+holiday_data.through_year+'年まで'+(holiday_data.last_error?' · 最新の取得に失敗（保存済みデータを継続）':'')
+  }
   hoursForm.hidden=!interviews_enabled
   hoursForm.onsubmit=async event=>{
     event.preventDefault()

@@ -780,3 +780,83 @@ test('終了日なしは7日分公開後に30日先まで補充、重複・非�
   await maintainInterviewRecurrence(pool,cfg,route,google)
   assert.equal((await read("SELECT count(*)::int AS cnt FROM interview_slot WHERE channel_id=$1 AND instructions='自動追加検証'",[recruit])).rows[0].cnt,before)
 })
+
+test('官公庁CSVの毎日照合で追加・除外を自動反映し、障害時は保存済みデータと予約を維持する',async()=>{
+  const {holidayCatalog,refreshJapanHolidays,japaneseHolidayStatus,officialHolidayCSV}=await import('../dist/japan-holidays.js')
+  const {maintainInterviewRecurrence}=await import('../dist/interviews.js')
+  const interviews='/stores/'+storeId+'/interviews',batch=interviews+'/slots/batch',api='/guest-interview/'+recruit
+  google.sharedBusy=async()=>[]
+  const seeded=await holidayCatalog(pool),years=structuredClone(seeded.years)
+  const header=Buffer.from('8d9196af82cc8f6a93fa81458b7893fa8c8e93fa2c8d9196af82cc8f6a93fa81458b7893fa96bc8fcc0a','hex')
+  const csv=()=>Buffer.concat([header,Buffer.from(Object.values(years).flat().sort().map(d=>d.replaceAll('-','/')+',holiday\n').join(''))])
+  let requests=0
+  const requestCSV=async(url,options)=>{assert.equal(url,officialHolidayCSV);assert.equal(options.redirect,'error');requests++;return new Response(csv())}
+  const clock=new Date('2026-11-30T12:00:00Z')
+  const rearm=()=>pool.query("UPDATE japan_holiday_catalog SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE singleton")
+  const initial=await Promise.all([refreshJapanHolidays(pool,requestCSV,clock),refreshJapanHolidays(pool,requestCSV,clock)])
+  assert.equal(requests,1);assert.deepEqual(initial.map(r=>r.status).sort(),['not_due','verified'])
+  let checked=await holidayCatalog(pool)
+  assert.ok(checked.last_success_at);assert.equal(checked.revision,0);assert.equal(checked.last_error,null)
+  assert.equal(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(checked.next_attempt_at),'04:00')
+  assert.equal((await refreshJapanHolidays(pool,requestCSV,clock)).status,'not_due')
+  const dates=Array.from({length:10},(_,i)=>jstDate(13+i)).filter(date=>seeded.status(date)===null)
+  assert.ok(dates.length>=2)
+  const [newHoliday,removedDate]=dates
+  const create=async(date,start,end,published)=>expect(await post(interviews+'/slots',master,{
+    channel:recruit,starts_at:date+'T'+start+':00+09:00',ends_at:date+'T'+end+':00+09:00',instructions:'公式祝日変更検証',published
+  },idempotency()),201).id
+  const confirmedSlot=await create(newHoliday,'22:00','22:30',true),freeSlot=await create(newHoliday,'22:30','23:00',true)
+  const guest=await post(api+'/session',null,{}),another=await post(api+'/session',null,{})
+  expect(guest,201);expect(another,201)
+  const booking=expect(await post(api+'/bookings',guest.cookie,{slot:confirmedSlot,name:'祝日変更テスト',email:'holiday-change@example.test'}),201)
+  for(const d of [newHoliday,removedDate])years[d.slice(0,4)].push(d)
+  await rearm();const added=await refreshJapanHolidays(pool,requestCSV,clock)
+  assert.equal(added.status,'verified');assert.deepEqual(added.added,[newHoliday,removedDate].sort());assert.deepEqual(added.removed,[])
+  assert.equal(await japaneseHolidayStatus(newHoliday,pool),'holiday')
+  const blocked=expect(await request(api+'/calendar?start='+newHoliday,{cookie:another.cookie}),200)
+  assert.equal(blocked.slots.find(s=>s.id===freeSlot).available,false)
+  expect(await post(api+'/bookings',another.cookie,{slot:freeSlot,name:'拒否検証',email:'holiday-reject@example.test'}),409)
+  assert.equal((await read('SELECT status FROM interview_booking WHERE id=$1',[booking.id])).rows[0].status,'confirmed')
+  // A continuing rule passed a holiday without publishing its slots. A
+  // manual unpublished slot on the same date must never be republished.
+  const unpublished=await create(removedDate,'22:30','23:00',false)
+  const selection={channel:recruit,first_day:removedDate,last_day:removedDate,weekdays:[new Date(removedDate+'T00:00:00Z').getUTCDay()],
+    start:1320,end:1380,minutes:30,instructions:'祝日修正による補充検証',repeat_forever:true}
+  const preview=expect(await post(batch+'/preview',master,selection),200)
+  assert.ok(preview.slots.every(s=>s.reason==='holiday'))
+  expect(await post(batch,master,{selection,preview:preview.preview},idempotency()),201)
+  years[removedDate.slice(0,4)]=years[removedDate.slice(0,4)].filter(d=>d!==removedDate)
+  await rearm();const changed=await refreshJapanHolidays(pool,requestCSV,clock)
+  assert.equal(changed.status,'verified');assert.deepEqual(changed.removed,[removedDate]);assert.equal(await japaneseHolidayStatus(removedDate,pool),null)
+  const route=(await pool.query('SELECT * FROM channel_route WHERE id=$1',[recruit])).rows[0]
+  await maintainInterviewRecurrence(pool,cfg,route,google)
+  const restored=await read("SELECT id,published FROM interview_slot WHERE channel_id=$1 AND starts_at=$2",[recruit,removedDate+'T22:00:00+09:00'])
+  assert.equal(restored.rowCount,1);assert.equal(restored.rows[0].published,true)
+  assert.equal((await read('SELECT published FROM interview_slot WHERE id=$1',[unpublished])).rows[0].published,false)
+  await maintainInterviewRecurrence(pool,cfg,route,google)
+  assert.equal((await read("SELECT id FROM interview_slot WHERE channel_id=$1 AND starts_at=$2",[recruit,removedDate+'T22:00:00+09:00'])).rowCount,1)
+  checked=await holidayCatalog(pool)
+  const lastSuccess=checked.last_success_at.toISOString(),revision=checked.revision
+  await rearm();const outage=await refreshJapanHolidays(pool,async()=>new Response('unavailable',{status:503}),clock)
+  assert.equal(outage.status,'failed');assert.equal((await holidayCatalog(pool)).last_error,'source_unavailable')
+  await rearm();const bad=await refreshJapanHolidays(pool,async()=>new Response('broken'),clock)
+  assert.equal(bad.status,'failed')
+  const preserved=await holidayCatalog(pool)
+  assert.equal(preserved.last_error,'invalid_data');assert.equal(preserved.revision,revision);assert.equal(preserved.last_success_at.toISOString(),lastSuccess)
+  assert.equal(preserved.status(newHoliday),'holiday');assert.equal(preserved.status(removedDate),null)
+  assert.equal(preserved.status('2035-01-01'),'holiday_unavailable')
+  await rearm();const recovered=await refreshJapanHolidays(pool,requestCSV,clock)
+  assert.equal(recovered.status,'verified');assert.equal(recovered.revision,revision);assert.equal((await holidayCatalog(pool)).last_error,null)
+  const history=await pool.query('SELECT revision,added_dates,removed_dates FROM japan_holiday_change ORDER BY revision')
+  assert.equal(history.rowCount,2);assert.deepEqual(history.rows[1].removed_dates,[removedDate])
+  const overview=expect(await request(interviews,{cookie:master}),200)
+  assert.equal(overview.holiday_data.through_year,2027);assert.ok(overview.holiday_data.last_success_at)
+  // Synthetic next-year announcement (not real 2028 holiday dates).
+  years['2028']=years['2027'].map(d=>d.replace(/^2027/,'2028'))
+  await rearm();const publication=await refreshJapanHolidays(pool,requestCSV,clock)
+  assert.equal(publication.status,'verified');assert.ok(publication.added.includes('2028-01-01'))
+  assert.equal((await holidayCatalog(pool)).through_year,2028)
+  delete years['2028']
+  await rearm();const truncated=await refreshJapanHolidays(pool,requestCSV,clock)
+  assert.equal(truncated.status,'failed');assert.equal((await holidayCatalog(pool)).status('2028-01-01'),'holiday')
+})

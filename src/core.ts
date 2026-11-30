@@ -14,7 +14,7 @@ export const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export type DB = PoolClient
 export type Actor = { id: string; tenant_id: string; role: string; email: string; platform?: boolean; agency?: boolean }
 export type LineModuleConfig = { id: string; secret: string; botHeader: string }
-export type Config = { origin: string; master: Buffer; external: boolean; automation?: boolean; automationStore?: string; automationStores?: readonly string[]; automationTenants?: readonly string[]; lineModule?: LineModuleConfig; publicBookingConnection?: string }
+export type Config = { origin: string; master: Buffer; external: boolean; holidayRefresh?: boolean; automation?: boolean; automationStore?: string; automationStores?: readonly string[]; automationTenants?: readonly string[]; lineModule?: LineModuleConfig; publicBookingConnection?: string }
 // A tenant boundary permits its authenticated master to onboard additional
 // stores without re-deployment. The actual send paths still require the
 // individual store's contract, eligibility, opt-in and enabled status.
@@ -68,6 +68,7 @@ export function configFromEnvironment(): Config {
   const booking=process.env.PUBLIC_BOOKING_CONNECTION
   const publicBookingConnection=booking ? uuid.parse(booking) : undefined
   return { origin: parsed.origin, master, publicBookingConnection, external: parsed.protocol === 'https:' && !loopback,
+    holidayRefresh: parsed.protocol === 'https:' && !loopback,
     automation: process.env.AUTO_SEND_ENABLED === 'true',
     automationStore: process.env.AUTO_SEND_STORE ? uuid.parse(process.env.AUTO_SEND_STORE) : undefined,
     // A separate explicit list extends the legacy single-store pilot boundary.

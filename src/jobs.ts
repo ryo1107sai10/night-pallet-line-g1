@@ -15,6 +15,7 @@ import { deliverService } from './service-delivery.js'
 import { googleFromEnvironment } from './interview-availability.js'
 import { runGoogleSync } from './interview-hosts.js'
 import { maintainInterviewRecurrence } from './interviews.js'
+import {refreshJapanHolidays} from './japan-holidays.js'
 import {sourceTestProof} from './sources.js'
 import {tagTestFacts} from './applicant-tags.js'
 export { lockDispatch } from './dispatch-lock.js'
@@ -347,5 +348,8 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
   }
   // Slot maintenance follows LINE processing so a calendar API delay cannot
   // delay messages for the remaining channels in this sweep.
+  if(cfg.holidayRefresh){
+    try{await refreshJapanHolidays(pool)}catch(error){console.warn(JSON.stringify({severity:'WARNING',event:'japan_holiday_catalog_failed',reason:'database_unavailable'}))}
+  }
   for(const r of rows)await maintainInterviewRecurrence(pool,cfg,r,google)
 }

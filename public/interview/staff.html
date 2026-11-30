@@ -20,7 +20,8 @@
 <label class="field">受付開始<select name="start" required></select></label>
 <label class="field">受付終了<select name="end" required></select></label>
 </div>
-<label class="interview-setting-check"><input type="checkbox" name="holidays_closed" class="inline-check"> <span><strong>祝日は受付不可</strong><small>日本の祝日・振替休日・国民の休日を自動で予約不可にします。</small></span></label>
+<label class="interview-setting-check"><input type="checkbox" name="holidays_closed" class="inline-check"> <span><strong>祝日は受付不可</strong><small>内閣府の公式データを毎日照合し、日本の祝日・振替休日などを受付不可にします。</small></span></label>
+<p id="holiday-data-status" class="field-hint" role="status"></p>
 <p>30分刻みで選べます。受付時間外の枠は予約カレンダーに表示されません。確定済みの面談は保持します。</p>
 <button type="submit" class="primary">受付時間を保存する</button>
 </form></section>
