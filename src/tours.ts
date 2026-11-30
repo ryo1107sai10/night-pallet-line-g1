@@ -21,7 +21,7 @@ const catalog={
   }},
   calendar:{title:'Googleカレンダーと面談予約をつなぐ',steps:{
     open_interviews:['master','#manage-interviews','面談枠の管理を開く','対象の店舗を選んで「面談枠の管理」を押してください。'],
-    calendar:['interview','#google-calendar','Googleカレンダーを選ぶ','未連携ならカレンダーIDを入力して「Googleで連携する」を押し、Googleで許可します。連携済みの場合は、表示されているカレンダーを確認してください。'],
+    calendar:['interview','#google-calendar','Googleカレンダーを選ぶ','未連携なら「Googleからカレンダーを選ぶ」を押し、店舗用カレンダー名を選びます。必要に応じて空き時間だけを共有して連携します。連携済みの場合は照合先を確認してください。'],
     hours:['interview','#interview-hours','受付時間を設定する','受付開始と終了を選び、「受付時間を保存する」を押してください。'],
     new_slot:['interview','#new-slot, #slot-help:not(:empty)','対面面談の枠を登録する','面談日、開始時刻、会場案内を入力します。登録フォームの代わりに案内が表示されている場合は、案内の内容を確認してください。'],
   }},

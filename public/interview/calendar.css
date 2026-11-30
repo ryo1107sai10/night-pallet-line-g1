@@ -79,3 +79,16 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 
 .interview-app input.inline-check{width:auto;min-height:0}
 .interview-app .time-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+/* Calendar selection: single-column, touch-friendly on phones. */
+.interview-app .calendar-connect-layout{margin-top:12px}
+.interview-app .calendar-picker-card{padding:15px;border-radius:15px;border:1px solid #d8c9ea;background:#f7f2fd}
+.interview-app .calendar-picker-card strong{font-size:15px;color:#56368a}
+.interview-app .calendar-picker-card button,.interview-app #google-picker button{width:100%;min-height:48px}
+.interview-app .calendar-share-help{margin-top:8px;padding:13px;border:1px solid var(--line);border-radius:12px;background:#faf7fc;min-width:0}
+.interview-app .calendar-share-help input{min-width:0;width:100%;border:1px solid #d7cce4;border-radius:10px;padding:9px 11px;min-height:44px;background:#fff;overflow:hidden;text-overflow:ellipsis}
+.interview-app .calendar-action{display:flex;justify-content:center;align-items:center;min-height:44px;padding:8px 10px;border:1px solid #d7cce4;border-radius:10px;color:var(--accent);background:#fff;text-align:center;font-weight:650}
+.interview-app #google-picker select{min-width:0;width:100%;font-size:16px;min-height:48px}
+.interview-app #google-calendar summary{cursor:pointer;min-height:44px;align-content:center;overflow-wrap:anywhere}
+.interview-app #google-calendar input,.interview-app #google-picker input{font-size:16px;min-width:0}
+@media(max-width:760px){.interview-app .calendar-picker-card,.interview-app .calendar-share-help{padding:12px}.interview-app #google-calendar button{width:100%}}

@@ -296,10 +296,29 @@ before(async ()=>{
         assert.match(options.body.get('code_verifier'),/^[A-Za-z0-9_-]{43}$/)
         assert.equal(options.body.get('redirect_uri'),origin+'/interview/google-return.html')
       } else assert.equal(options.body.get('refresh_token'),red?'red-refresh-secret':'calendar-refresh-secret')
+      if(options.body.get('code')==='test-calendar-list-code')return Response.json({
+        access_token:'list-only-secret',expires_in:3600,scope:'https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+      })
+      if(options.body.get('code')==='test-list-scope-denied')return Response.json({
+        access_token:'list-only-secret',expires_in:3600,scope:'https://www.googleapis.com/auth/calendar.events.freebusy'
+      })
       const scope=options.body.get('code')==='test-write-oauth-code'?
         'https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/calendar.events':undefined
       return Response.json({access_token:red?'red-access-secret':'calendar-access-secret',
         refresh_token:red?'red-refresh-secret':'calendar-refresh-secret',expires_in:3600,scope})
+    }
+    if(url.startsWith('https://www.googleapis.com/calendar/v3/users/me/calendarList?')){
+      const address=new URL(url)
+      assert.equal(options.headers.Authorization,'Bearer list-only-secret')
+      assert.equal(address.searchParams.get('fields'),'nextPageToken,items(id,summary,summaryOverride,primary,accessRole)')
+      if(address.searchParams.get('pageToken')==='next-page')return Response.json({
+        items:[{id:'shared-2@group.calendar.google.com',summary:'別の店舗',accessRole:'reader'}]
+      })
+      return Response.json({nextPageToken:'next-page',items:[
+        {id:'personal@example.test',summary:'個人',primary:true,accessRole:'owner'},
+        {id:'new-agency@group.calendar.google.com',summary:'元の名称',summaryOverride:'店舗用カレンダー',accessRole:'owner'},
+        {id:'test@group.calendar.google.com',summary:'無効',accessRole:'none'}
+      ]})
     }
     if(url.startsWith('https://www.googleapis.com/calendar/v3/calendars/')){
       const address=new URL(url)
@@ -1868,6 +1887,28 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   }
   try{
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).managed_calendar_account,account)
+    assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).calendar_picker_available,true)
+    const startList=async()=>{
+      const result=expect(await post(calendarSettings+'/google/discover',admin,{}),200)
+      const url=new URL(result.url)
+      assert.equal(url.host,'accounts.google.com')
+      assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
+      assert.equal(url.searchParams.get('access_type'),'online')
+      assert.equal(url.searchParams.get('code_challenge_method'),'S256')
+      return url.searchParams.get('state').split('.')[1]
+    }
+    const deniedState=await startList()
+    expect(await post(calendarSettings+'/google/complete',admin,{state:deniedState,code:'test-list-scope-denied'}),422)
+    const listState=await startList()
+    expect(await post(calendarSettings+'/google/complete',other,{state:listState,code:'test-calendar-list-code'}),404)
+    expect(await post(otherCalendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),409)
+    const listing=expect(await post(calendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),200)
+    assert.deepEqual(listing,{calendars:[
+      {id:businessCalendar,name:'店舗用カレンダー',can_share:true},
+      {id:'shared-2@group.calendar.google.com',name:'別の店舗',can_share:false}
+    ],account,connected_calendar_id:null,store_name:'エール新規契約検証店'})
+    assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.connected,false)
+    expect(await post(calendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),409)
     const tenant=expect(await request('/session',{cookie:admin}),200).tenant
     const range={starts_at:new Date(),ends_at:new Date(Date.now()+3600000)}
     await tx(pool,async db=>{
@@ -1973,6 +2014,7 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   expect(await post('/stores',manager,storeData('権限なし'),idempotency()),403)
   expect(await request('/stores/'+storeId+'/recruitment/setup',{cookie:manager}),403)
   expect(await post('/stores/'+storeId+'/interviews/availability/google/shared',manager,{calendar_id:'new-agency@group.calendar.google.com'}),403)
+  expect(await post('/stores/'+storeId+'/interviews/availability/google/discover',manager,{}),403)
   expect(await patch('/stores/'+storeId+'/eligibility',manager,{revision:0,verified:true,reference:'権限なし'}),403)
   expect(await post(manualPath,manager,lineInput,idempotency()),403)
   expect(await request(manualConnection+'/tests',{cookie:manager}),403)

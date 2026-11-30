@@ -100,6 +100,13 @@ async function show(){
         location.assign(result.url)
       }
     },
+    discoverShared:async()=>{
+      const result=await api(availabilityPath+'/google/discover','POST',{})
+      if(current===requestNumber){
+        rememberReturnWorkspace('google',store.id)
+        location.assign(result.url)
+      }
+    },
     connectShared:async calendar_id=>{
       await api(availabilityPath+'/google/shared','POST',{calendar_id})
       await refresh('Googleカレンダーの共有と空き時間を確認しました。')

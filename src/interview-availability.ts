@@ -7,6 +7,9 @@ import { requireFeature, storeFeatures } from './store-features.js'
 
 const scope='https://www.googleapis.com/auth/calendar.events.freebusy'
 const writeScope='https://www.googleapis.com/auth/calendar.events'
+const listScope='https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+// Internal sentinel, never accepted by the public calendar ID schemas.
+export const calendarDiscoveryMarker='__discover_shared_calendars__'
 const timestamp=z.iso.datetime({offset:true})
 export const calendarID=z.string().trim().max(250).regex(/^(?:primary|[A-Za-z0-9._+%#-]+@[A-Za-z0-9.-]+)$/)
 export const managedCalendarInput=z.strictObject({calendar_id:z.string().trim().toLowerCase().max(250).regex(/^[a-z0-9._+%#-]+@group\.calendar\.google\.com$/)})
@@ -86,12 +89,13 @@ export class InterviewGoogle {
     return this.query(cached.access,calendar,range)
   }
 
-  authorization(store:string,raw:string,verifier:string,write=false){
+  authorization(store:string,raw:string,verifier:string,write=false,discover=false){
     if(!this.configured || !this.settings)throw unavailable()
     const challenge=createHash('sha256').update(verifier).digest('base64url')
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth')
     url.search=new URLSearchParams({client_id:this.settings.clientId,redirect_uri:this.redirect,response_type:'code',
-      scope:write?scope+' '+writeScope:scope,access_type:'offline',prompt:'consent',state:store+'.'+raw,
+      scope:discover?listScope:write?scope+' '+writeScope:scope,access_type:discover?'online':'offline',
+      prompt:discover?'select_account consent':'consent',state:store+'.'+raw,
       code_challenge_method:'S256',code_challenge:challenge}).toString()
     return url.href
   }
@@ -125,6 +129,36 @@ export class InterviewGoogle {
     const now=Date.now()
     await this.query(tokens.access_token,calendar,{starts_at:new Date(now),ends_at:new Date(now+day)})
     return tokens.refresh_token
+  }
+
+  async discoverCalendars(code:string,verifier:string){
+    // Online, read-only metadata lookup. Do not store OAuth credentials or
+    // request access to event details, write access or calendar permissions.
+    const tokens=await this.tokens({code,code_verifier:verifier,grant_type:'authorization_code',redirect_uri:this.redirect})
+    if(tokens.scope&&!tokens.scope.split(' ').includes(listScope))throw new Fault(422,'GOOGLE_PERMISSION','Googleでカレンダー一覧の表示を許可してください。')
+    const calendars=new Map<string,{id:string;name:string;can_share:boolean}>()
+    let pageToken:string|undefined
+    for(let page=0;page<8;page++){
+      const url=new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList')
+      url.searchParams.set('maxResults','250')
+      url.searchParams.set('showHidden','true')
+      url.searchParams.set('fields','nextPageToken,items(id,summary,summaryOverride,primary,accessRole)')
+      if(pageToken)url.searchParams.set('pageToken',pageToken)
+      const data=await this.json(url.href,{headers:{Authorization:'Bearer '+tokens.access_token}})
+      const parsed=z.object({nextPageToken:z.string().optional(),items:z.array(z.object({
+        id:z.string(),summary:z.string().optional(),summaryOverride:z.string().optional(),primary:z.boolean().optional(),accessRole:z.string()
+      })).optional()}).safeParse(data)
+      if(!parsed.success)throw unavailable()
+      for(const item of parsed.data.items??[]){
+        const candidate=managedCalendarInput.safeParse({calendar_id:item.id})
+        if(item.primary||!candidate.success||!['owner','writer','writerWithoutPrivateAccess','reader','freeBusyReader'].includes(item.accessRole))continue
+        const id=candidate.data.calendar_id
+        calendars.set(id,{id,name:(item.summaryOverride||item.summary||'名称未設定').slice(0,160),can_share:item.accessRole==='owner'})
+      }
+      pageToken=parsed.data.nextPageToken
+      if(!pageToken)return [...calendars.values()].sort((a,b)=>a.name.localeCompare(b.name,'ja'))
+    }
+    throw new Fault(422,'GOOGLE_CALENDAR_LIST','カレンダー数が多いため一覧を取得できません。設定ページのURLを貼り付ける方法をご利用ください。')
   }
 
   private async query(access:string,id:string,range:Interval){
@@ -202,22 +236,38 @@ export function googleFromEnvironment(cfg:Config){
   if(store||calendar||account)shared.push(sharedCalendarSettings.parse({store,calendar,account}))
   return new InterviewGoogle(cfg,clientId&&secret?{clientId,secret}:undefined,fetch,shared,process.env.GOOGLE_STORE_CALENDAR_ACCOUNT?serviceAccount.parse(process.env.GOOGLE_STORE_CALENDAR_ACCOUNT):undefined)
 }
-export async function beginCalendarLink(db:DB,actor:Actor,store:string,calendar:string,google:InterviewGoogle){
+export async function beginCalendarLink(db:DB,actor:Actor,store:string,calendar:string,google:InterviewGoogle,discover=false){
   const state=token(),verifier=token()
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'google_calendar_enabled')
-  const write=(await storeFeatures(db,store)).google_write_enabled
+  if(discover&&(actor.role!=='admin'||!google.canManageLink(store)))throw forbidden()
+  const write=!discover&&(await storeFeatures(db,store)).google_write_enabled
   const shared=await sharedCalendarFor(db,google,store)
-  if(shared&&(!write||calendar!==shared.calendar_id))throw new Fault(409,'GOOGLE_SHARED_CALENDAR','共有カレンダーは空き時間を照合済みです。予定の書き込み連携には同じIDを指定してください。')
-  const url=google.authorization(store,state,verifier,write)
+  if(!discover&&shared&&(!write||calendar!==shared.calendar_id))throw new Fault(409,'GOOGLE_SHARED_CALENDAR','共有カレンダーは空き時間を照合済みです。予定の書き込み連携には同じIDを指定してください。')
+  const url=google.authorization(store,state,verifier,write,discover)
   await db.query(`INSERT INTO interview_google_session
     (store_id,tenant_id,actor_id,state_hash,calendar_id,verifier,expires_at,write_requested)
     VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '10 minutes',$7)
     ON CONFLICT (store_id) DO UPDATE SET actor_id=excluded.actor_id,state_hash=excluded.state_hash,
       calendar_id=excluded.calendar_id,verifier=excluded.verifier,used=false,expires_at=excluded.expires_at,
       write_requested=excluded.write_requested`,
-    [store,actor.tenant_id,actor.id,digest(state),calendar,verifier,write])
+    [store,actor.tenant_id,actor.id,digest(state),discover?calendarDiscoveryMarker:calendar,verifier,write])
   return {url}
+}
+
+export async function finishCalendarDiscovery(db:DB,actor:Actor,store:string,state:string,google:InterviewGoogle){
+  await lockDispatch(db,actor.tenant_id)
+  await requireFeature(db,store,'google_calendar_enabled')
+  if(actor.role!=='admin'||!google.canManageLink(store))throw forbidden()
+  const removed=await db.query(`DELETE FROM interview_google_session
+    WHERE store_id=$1 AND actor_id=$2 AND state_hash=$3 AND used AND calendar_id=$4 AND expires_at>clock_timestamp()`,
+    [store,actor.id,digest(state),calendarDiscoveryMarker])
+  if(!removed.rowCount)throw invalidState()
+  const shared=await sharedCalendarFor(db,google,store)
+  const record=await calendarRecord(db,store)
+  const {rows:[location]}=await db.query<{name:string}>('SELECT name FROM store WHERE id=$1',[store])
+  if(!location)throw missing()
+  return {account:google.managedAccount!,connected_calendar_id:shared?.calendar_id??record?.calendar_id??null,store_name:location.name}
 }
 
 export async function claimCalendarLink(db:DB,actor:Actor,store:string,state:string){
@@ -226,6 +276,7 @@ export async function claimCalendarLink(db:DB,actor:Actor,store:string,state:str
     WHERE store_id=$1 AND actor_id=$2 AND state_hash=$3 AND NOT used AND expires_at>clock_timestamp()
     RETURNING calendar_id,verifier,write_requested`,[store,actor.id,digest(state)])
   if(!pending)throw invalidState()
+  if(pending.calendar_id===calendarDiscoveryMarker&&actor.role!=='admin')throw forbidden()
   return pending
 }
 
@@ -235,7 +286,7 @@ export async function finishCalendarLink(db:DB,cfg:Config,actor:Actor,store:stri
   const {rows:[pending]}=await db.query<{calendar_id:string;write_requested:boolean}>(`DELETE FROM interview_google_session
     WHERE store_id=$1 AND actor_id=$2 AND state_hash=$3 AND used AND expires_at>clock_timestamp()
     RETURNING calendar_id,write_requested`,[store,actor.id,digest(state)])
-  if(!pending)throw invalidState()
+  if(!pending||pending.calendar_id===calendarDiscoveryMarker)throw invalidState()
   await db.query(`INSERT INTO interview_google_calendar (store_id,tenant_id,calendar_id,refresh_box,write_granted)
     VALUES($1,$2,$3,$4,$5) ON CONFLICT (store_id) DO UPDATE SET calendar_id=excluded.calendar_id,
       refresh_box=excluded.refresh_box,write_granted=excluded.write_granted`,
@@ -322,7 +373,7 @@ export async function availabilityOverview(db:DB,store:string,google:InterviewGo
   const connection=shared?{configured:shared.managed?!!google.managedAccount:true,connected:true,calendar_id:shared.calendar_id,shared:true}:
     {configured:google.configured,connected:!!record,calendar_id:record?.calendar_id??null}
   return {google:connection,
-    ...(canManage&&google.canManageLink(store)?{managed_calendar_account:google.managedAccount}:{}),
+    ...(canManage&&google.canManageLink(store)?{managed_calendar_account:google.managedAccount,calendar_picker_available:google.configured}:{}),
     google_enabled:features.google_calendar_enabled,google_write_enabled:features.google_write_enabled,
     google_write_granted:record?.write_granted??false,blocks}
 }

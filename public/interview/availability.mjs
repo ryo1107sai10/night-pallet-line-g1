@@ -1,3 +1,4 @@
+import {sharedCalendarId,shareCalendarInstructions} from './google-picker.mjs'
 const minuteDate=(value,zone)=>new Intl.DateTimeFormat('ja-JP',{timeZone:zone,year:'numeric',month:'numeric',day:'numeric',
   weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value))
 function el(tag,text,cls){
@@ -32,22 +33,32 @@ export function drawAvailability(root,state,zone,controls){
     const link=el('details')
     link.open=!state.google.connected
     link.append(el('summary',state.google.connected?'店舗専用の共有カレンダーを設定・変更':'店舗専用カレンダーを連携（推奨）'))
-    const f=el('form',null,'stack')
-    const account=field('共有先のメールアドレス','text','account',state.managed_calendar_account)
-    account.querySelector('input').readOnly=true
-    const copy=button('共有先をコピー',event=>run(event.currentTarget,async()=>{await navigator.clipboard.writeText(state.managed_calendar_account);controls.report('共有先をコピーしました。')}))
+    const layout=el('div',null,'stack calendar-connect-layout')
     const external=(label,url)=>{const a=el('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
-    const calendar=field('カレンダーID','text','calendar_id',state.google.calendar_id??'',250)
+    if(state.calendar_picker_available&&controls.discoverShared){
+      const card=el('div',null,'calendar-picker-card stack')
+      const pick=button('Googleからカレンダーを選ぶ',event=>run(event.currentTarget,controls.discoverShared));pick.className='primary'
+      card.append(el('strong','おすすめ · IDの入力不要'),el('p','Googleアカウントを選び、店舗用カレンダーの名前をタップするだけ。空き時間の共有設定は初回のみ必要です。'),pick)
+      layout.append(card)
+    }
+    layout.append(external('店舗用カレンダーを新しく作成する ↗','https://calendar.google.com/calendar/u/0/r/settings/createcalendar'))
+    const manual=el('details');manual.open=!state.calendar_picker_available
+    manual.append(el('summary','うまくいかない場合：URL・IDから連携'))
+    const f=el('form',null,'stack')
+    const {box,settings}=shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id)
+    settings.textContent='Googleカレンダーの設定を開く ↗'
+    const calendar=field('カレンダーの設定ページURL または ID','text','calendar_id',state.google.calendar_id??'',1200)
     const input=calendar.querySelector('input');input.required=true;input.autocapitalize='off';input.spellcheck=false
-    f.append(el('p','① 店舗専用のカレンダーを作成します。'),external('Google カレンダーを作成する ↗','https://calendar.google.com/calendar/u/0/r/settings/createcalendar'),
-      el('p','② Googleカレンダーの設定と共有から、下のメールアドレスを「予定の表示（時間枠のみ、詳細は非表示）」で追加します。'),account,copy,
-      external('Google カレンダーの設定を開く ↗','https://calendar.google.com/calendar/u/0/r/settings'),
-      el('p','③ カレンダーの統合欄から @group.calendar.google.com のIDをコピーし、連携します。Googleの許可が確認できた場合だけ保存されます。'),calendar,el('button','空き時間を確認して連携する','primary'))
-    f.onsubmit=event=>{event.preventDefault();run(f.querySelector('button:last-child'),async()=>{
-      if(state.google.connected&&input.value.trim()!==state.google.calendar_id&&!confirm('この店舗の空き状況の照合先を変更します。よろしいですか？'))return
-      await controls.connectShared(input.value.trim())
+    input.placeholder='設定ページのURL または @group.calendar.google.com のID'
+    const submit=el('button','空き時間を確認して連携する','primary')
+    f.append(box,el('p','対象カレンダーを設定画面の「マイカレンダーの設定」から選び、ブラウザのアドレスバーのURLをコピーして貼り付けます。カレンダーIDを直接貼り付けても連携できます。'),calendar,submit)
+    f.onsubmit=event=>{event.preventDefault();run(submit,async()=>{
+      const id=sharedCalendarId(input.value)
+      if(!id)throw new Error('店舗用カレンダーの設定ページURLまたはカレンダーIDを確認してください。Googleカレンダーの全般設定のURLではなく、店舗名を選択した後のURLが必要です。')
+      if(state.google.connected&&id!==state.google.calendar_id&&!confirm('この店舗の空き状況の照合先を変更します。よろしいですか？'))return
+      await controls.connectShared(id)
     })}
-    link.append(f);busyList.append(link)
+    manual.append(f);layout.append(manual);link.append(layout);busyList.append(link)
   }
   if(!controls.demo&&state.google_enabled!==false&&state.google.configured&&(!state.google.shared||state.google_write_enabled)&&(!state.managed_calendar_account||state.google_write_enabled)){
     const link=el('form',null,'stack')

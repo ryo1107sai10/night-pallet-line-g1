@@ -41,7 +41,7 @@ import { changeInterviewVisibility, confirmInterview, interviewAccess, interview
   interviewCreate, interviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
-import { addBlock, availabilityOverview, beginCalendarLink, blockInput, claimCalendarLink, finishCalendarLink,
+import { addBlock, availabilityOverview, beginCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
   googleCalendarInput, managedCalendarInput, linkManagedCalendar, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
 import { customerTagInput, listTags, saveCustomerTags, saveTagRule, tagFilter, tagRuleInput,
@@ -823,6 +823,8 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     removeBlock(db,actor,idOf(req,'store'),idOf(req,'block'))))
   api.post(availability+'/google/shared',interviewStaff((db,actor,req)=>
     linkManagedCalendar(db,actor,idOf(req,'store'),managedCalendarInput.parse(req.body).calendar_id,google)))
+  api.post(availability+'/google/discover',interviewStaff((db,actor,req)=>
+    beginCalendarLink(db,actor,idOf(req,'store'),calendarDiscoveryMarker,google,true)))
   api.post(availability+'/google',interviewStaff((db,actor,req)=>
     beginCalendarLink(db,actor,idOf(req,'store'),googleCalendarInput.parse(req.body).calendar_id,google)))
   api.post(availability+'/google/complete',async(req,res)=>{
@@ -834,6 +836,12 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       return actor
     }
     const pending=await tx(pool,async db=>claimCalendarLink(db,await authorized(db),store,data.state))
+    if(pending.calendar_id===calendarDiscoveryMarker){
+      const calendars=await google.discoverCalendars(data.code,pending.verifier)
+      const result=await tx(pool,async db=>finishCalendarDiscovery(db,await authorized(db),store,data.state,google))
+      res.json({calendars,...result})
+      return
+    }
     const refresh=await google.exchange(data.code,pending.verifier,pending.calendar_id,pending.write_requested)
     await tx(pool,async db=>{
       await finishCalendarLink(db,cfg,await authorized(db),store,data.state,refresh)
