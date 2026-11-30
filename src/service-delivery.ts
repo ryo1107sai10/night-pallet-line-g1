@@ -13,6 +13,7 @@ import { storeFeatures } from './store-features.js'
 import type { WorkflowSubject } from './forms.js'
 import { contactAddress } from './rich-menus.js'
 import { issueInterviewLinkToken } from './interview-link.js'
+import { storeHolidayStatus } from './japan-holidays.js'
 
 type Kind='interview_confirm'|'interview_reminder'|'interview_waitlist'|'chat_reply'|'interview_link'|'customer_link'|'intake_prompt'|'interview_reminder_3h'
 type Scheduled={kind:Kind;object:string;revision:number;due:Date;expiry:Date;body?:string;actor?:string}
@@ -97,12 +98,12 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
   }
   if(job.kind==='interview_waitlist'){
     const slot=unseal(cfg,'service:'+job.id,job.body_box!)
-    const {rowCount}=await db.query(`SELECT 1 FROM interview_waitlist w JOIN interview_slot s ON s.id=$3 AND s.channel_id=w.channel_id
+    const {rows:[entry]}=await db.query<{starts_at:Date}>(`SELECT s.starts_at FROM interview_waitlist w JOIN interview_slot s ON s.id=$3 AND s.channel_id=w.channel_id
       WHERE w.channel_id=$1 AND w.applicant_key=$2 AND w.until_at>=s.starts_at AND s.starts_at>now() AND w.method=s.method
       AND s.published AND NOT EXISTS (SELECT 1 FROM interview_booking b WHERE b.channel_id=w.channel_id AND b.status='confirmed'
         AND (b.slot_id=s.id OR (b.applicant_key=w.applicant_key AND EXISTS (SELECT 1 FROM interview_slot f WHERE f.id=b.slot_id AND f.starts_at>now()))))`,
     [job.channel_id,job.subject,slot])
-    if(!rowCount)return
+    if(!entry||await storeHolidayStatus(db,job.store_id,entry.starts_at))return
     // 空き案内のURLは、送信時点で面談予約リンク（トークン）を発行して同梱する。
     const features=await storeFeatures(db,job.store_id)
     if(!features.token_interviews_enabled)return

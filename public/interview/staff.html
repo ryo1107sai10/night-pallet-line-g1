@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>面談枠の管理 | Night PRO LINE</title>
-<link rel="stylesheet" href="./calendar.css">
-<script type="module" src="./staff.mjs"></script>
+<link rel="stylesheet" href="./calendar.css?v=recurring-20261130-r1">
+<script type="module" src="./staff.mjs?v=recurring-20261130-r1"></script>
 </head>
 <body class="interview-page">
 <header class="interview-header"><a href="/staff/" id="back-to-admin">Night PRO LINE</a><a href="/operations/" id="back-to-operations">店舗運用</a><a href="/workflows/?use=recruitment" id="recruitment-operations">応募・選考</a></header>
@@ -20,6 +20,7 @@
 <label class="field">受付開始<select name="start" required></select></label>
 <label class="field">受付終了<select name="end" required></select></label>
 </div>
+<label class="interview-setting-check"><input type="checkbox" name="holidays_closed" class="inline-check"> <span><strong>祝日は受付不可</strong><small>日本の祝日・振替休日・国民の休日を自動で予約不可にします。</small></span></label>
 <p>30分刻みで選べます。受付時間外の枠は予約カレンダーに表示されません。確定済みの面談は保持します。</p>
 <button type="submit" class="primary">受付時間を保存する</button>
 </form></section>
@@ -39,6 +40,7 @@
 </section>
 <section class="box stack" id="slot-batch" hidden>
 <h2>面談枠をまとめて公開</h2>
+<div id="recurring-rules" class="stack"></div>
 <form id="batch-form" class="stack">
   <label class="field">採用用公式アカウント<select name="channel" required></select></label>
   <label class="field" id="batch-host" hidden>面談担当者<select name="host"></select></label>
@@ -46,6 +48,8 @@
     <label class="field">開始日<input type="date" name="first_day" required></label>
     <label class="field">終了日<input type="date" name="last_day" required></label>
   </div>
+  <label class="interview-setting-check"><input type="checkbox" name="repeat_forever" class="inline-check"> <span><strong>終了日なし（自動追加）</strong><small>最初の7日分を確認し、その後30日先まで毎日補充します。停止するまで継続します。</small></span></label>
+  <p id="recurring-summary" hidden></p>
   <fieldset><legend>受付する曜日</legend><div class="weekday-options">
     <label><input type="checkbox" name="weekday" value="1" checked>月</label>
     <label><input type="checkbox" name="weekday" value="2" checked>火</label>

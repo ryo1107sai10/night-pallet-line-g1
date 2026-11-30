@@ -37,7 +37,7 @@ import { bookingInput, changeBooking, createSlot, listBookings, listSlots, ownBo
   requestBooking, slotInput, bookingChange, staffBooking } from './booking.js'
 import { endScope, locationOf, updateAutomation } from './automation.js'
 import { changeInterviewVisibility, confirmInterview, interviewAccess, interviewApplicant, interviewCalendar, interviewChange,
-  interviewBatchInput, interviewBatchPublish, checkInterviewBatch, publishInterviewBatch,
+  interviewBatchInput, interviewBatchPublish, checkInterviewBatch, publishInterviewBatch, stopInterviewRecurrence, stopInterviewRecurrenceInput,
   interviewCreate, interviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
@@ -813,6 +813,8 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     checkInterviewBatch(db,cfg,idOf(req,'store'),interviewBatchInput.parse(req.body),google)))
   api.post('/stores/:store/interviews/slots/batch',interviewStaff((db,actor,req)=>
     publishInterviewBatch(db,cfg,actor,idOf(req,'store'),keyOf(req),interviewBatchPublish.parse(req.body),google),201))
+  api.post('/stores/:store/interviews/recurring/:channel/stop',interviewStaff((db,actor,req)=>
+    stopInterviewRecurrence(db,actor,idOf(req,'store'),idOf(req,'channel'),stopInterviewRecurrenceInput.parse(req.body).revision)))
   api.patch('/stores/:store/interviews/hours',interviewStaff((db,actor,req)=>
     saveInterviewHours(db,actor,idOf(req,'store'),interviewHours.parse(req.body))))
   const availability='/stores/:store/interviews/availability'

@@ -720,3 +720,63 @@ test('面談枠はGoogle予定と受付停止を除外し、確認後に予定�
   assert.equal((await read("SELECT id FROM interview_slot WHERE starts_at >= $1 AND starts_at < $2 AND published",
     [date+'T19:00:00+09:00',date+'T21:00:00+09:00'])).rowCount,1)
 })
+
+test('祝日は既存確定予約を維持し、新規予約・個別公開・まとめ公開だけを止める',async()=>{
+  const {japaneseHolidayStatus}=await import('../dist/japan-holidays.js')
+  const interviews='/stores/'+storeId+'/interviews'
+  let holiday
+  for(let i=1;i<=90;i++)if(await japaneseHolidayStatus(jstDate(i))==='holiday'){holiday=jstDate(i);break}
+  assert.ok(holiday,'公式祝日が90日以内に存在する')
+  const features=expect(await request('/stores/'+storeId+'/features',{cookie:master}),200)
+  expect(await patch('/stores/'+storeId+'/features',master,{...features,guest_interviews_enabled:true}),200)
+  google.sharedBusy=async()=>[]
+  const create=async(time,end)=>expect(await post(interviews+'/slots',master,{channel:recruit,starts_at:holiday+'T'+time+':00+09:00',ends_at:holiday+'T'+end+':00+09:00',instructions:'祝日検証',published:true},idempotency()),201).id
+  const confirmedSlot=await create('22:00','22:30'),freeSlot=await create('22:30','23:00')
+  const api='/guest-interview/'+recruit,guest1=await post(api+'/session',null,{}),guest2=await post(api+'/session',null,{})
+  expect(guest1,201);expect(guest2,201)
+  const booked=expect(await post(api+'/bookings',guest1.cookie,{slot:confirmedSlot,name:'祝日予約済み',email:'holiday-booked@example.test'}),201)
+  const overview=expect(await request(interviews,{cookie:master}),200)
+  assert.equal(overview.holidays_closed,false)
+  expect(await patch(interviews+'/hours',master,{...overview.hours,holidays_closed:true}),200)
+  const list=expect(await request(api+'/calendar?start='+holiday,{cookie:guest2.cookie}),200)
+  assert.equal(list.slots.find(s=>s.id===freeSlot).available,false)
+  expect(await post(api+'/bookings',guest2.cookie,{slot:freeSlot,name:'祝日予約拒否',email:'holiday-rejected@example.test'}),409)
+  const selection={channel:recruit,first_day:holiday,last_day:holiday,weekdays:[new Date(holiday+'T00:00:00Z').getUTCDay()],start:1140,end:1200,minutes:30,instructions:'祝日検証'}
+  const preview=expect(await post(interviews+'/slots/batch/preview',master,selection),200)
+  assert.ok(preview.slots.every(s=>s.reason==='holiday'))
+  expect(await post(interviews+'/slots',master,{channel:recruit,starts_at:holiday+'T21:00:00+09:00',ends_at:holiday+'T21:30:00+09:00',instructions:'祝日検証',published:true},idempotency()),422)
+  assert.equal((await read('SELECT status FROM interview_booking WHERE id=$1',[booked.id])).rows[0].status,'confirmed')
+})
+
+test('終了日なしは7日分公開後に30日先まで補充、重複・非公開・停止・Google予定を尊重し停止できる',async()=>{
+  const {maintainInterviewRecurrence}=await import('../dist/interviews.js')
+  const interviews='/stores/'+storeId+'/interviews',batch=interviews+'/slots/batch'
+  const route=(await pool.query('SELECT * FROM channel_route WHERE id=$1',[recruit])).rows[0]
+  const selection={channel:recruit,first_day:jstDate(1),last_day:jstDate(7),weekdays:[0,1,2,3,4,5,6],start:1260,end:1320,minutes:30,instructions:'自動追加検証',repeat_forever:true}
+  const pausedDate=jstDate(9),busyDate=jstDate(10),blockedDate=jstDate(11)
+  const pause=expect(await post(interviews+'/slots',master,{channel:recruit,starts_at:pausedDate+'T21:00:00+09:00',ends_at:pausedDate+'T21:30:00+09:00',instructions:'非公開維持検証',published:false},idempotency()),201).id
+  expect(await post(interviews+'/availability/blocks',master,{starts_at:blockedDate+'T21:00:00+09:00',ends_at:blockedDate+'T21:30:00+09:00',note:'受付停止検証'},idempotency()),201)
+  google.sharedBusy=async()=>[{starts_at:new Date(busyDate+'T21:00:00+09:00'),ends_at:new Date(busyDate+'T21:30:00+09:00')}]
+  const preview=expect(await post(batch+'/preview',master,selection),200)
+  const published=expect(await post(batch,master,{selection,preview:preview.preview},idempotency()),201)
+  assert.equal(published.repeat_forever,true)
+  const rule=async()=> (await read('SELECT *,next_day::text FROM interview_recurring_rule WHERE channel_id=$1',[recruit])).rows[0]
+  assert.equal((await rule()).next_day,jstDate(8))
+  const second=expect(await post(batch+'/preview',master,selection),200)
+  expect(await post(batch,master,{selection,preview:second.preview},idempotency()),409)
+  for(let i=0;i<5;i++)await maintainInterviewRecurrence(pool,cfg,route,google)
+  assert.equal((await rule()).next_day,jstDate(31))
+  const rows=(await read("SELECT id,published,starts_at FROM interview_slot WHERE starts_at>now() AND channel_id=$1 AND instructions='自動追加検証'",[recruit])).rows
+  const times=rows.map(r=>r.starts_at.toISOString())
+  assert.equal(new Set(times).size,times.length)
+  assert.ok(times.some(x=>x===new Date(jstDate(30)+'T21:00:00+09:00').toISOString()))
+  for(const date of [pausedDate,busyDate,blockedDate])assert.ok(!times.includes(new Date(date+'T21:00:00+09:00').toISOString()),date)
+  assert.equal((await read('SELECT published FROM interview_slot WHERE id=$1',[pause])).rows[0].published,false)
+  const before=times.length
+  await maintainInterviewRecurrence(pool,cfg,route,google)
+  assert.equal((await read("SELECT count(*)::int AS cnt FROM interview_slot WHERE channel_id=$1 AND instructions='自動追加検証'",[recruit])).rows[0].cnt,before)
+  expect(await post(interviews+'/recurring/'+recruit+'/stop',master,{revision:(await rule()).revision}),200)
+  assert.equal((await rule()).enabled,false)
+  await maintainInterviewRecurrence(pool,cfg,route,google)
+  assert.equal((await read("SELECT count(*)::int AS cnt FROM interview_slot WHERE channel_id=$1 AND instructions='自動追加検証'",[recruit])).rows[0].cnt,before)
+})

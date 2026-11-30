@@ -7,6 +7,7 @@ import type { WorkflowSubject } from './forms.js'
 import { interruptService, queueService } from './service-delivery.js'
 import { lockDispatch } from './dispatch-lock.js'
 import { requireFeature, storeFeatures } from './store-features.js'
+import { storeHolidayStatus } from './japan-holidays.js'
 
 const allNotices=['interview_confirm','interview_reminder','interview_waitlist','interview_reminder_3h'] as const
 export const noticeInput=z.strictObject({enabled:z.boolean()})
@@ -95,7 +96,7 @@ export async function onInterviewReleased(db:DB,cfg:Config,identity:WorkflowSubj
         SELECT 1 FROM interview_booking b JOIN interview_slot f ON f.id=b.slot_id
           WHERE b.channel_id=w.channel_id AND b.applicant_key=w.applicant_key AND b.status='confirmed' AND f.starts_at>now())
     ORDER BY w.created_at,w.applicant_key LIMIT 1`,[identity.channel_id,booking.slot_id,identity.subject])
-  if(!entry)return
+  if(!entry||await storeHolidayStatus(db,identity.store_id,entry.starts_at))return
   const id=await queueService(db,cfg,{...identity,subject:entry.applicant_key},{
     kind:'interview_waitlist',object:booking.id,revision:booking.revision,due:new Date(),expiry:entry.starts_at,body:booking.slot_id,
   })

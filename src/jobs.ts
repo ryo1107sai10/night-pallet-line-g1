@@ -14,6 +14,7 @@ import { updateRichMenu } from './rich-menus.js'
 import { deliverService } from './service-delivery.js'
 import { googleFromEnvironment } from './interview-availability.js'
 import { runGoogleSync } from './interview-hosts.js'
+import { maintainInterviewRecurrence } from './interviews.js'
 import {sourceTestProof} from './sources.js'
 import {tagTestFacts} from './applicant-tags.js'
 export { lockDispatch } from './dispatch-lock.js'
@@ -344,4 +345,7 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
       await audit(db,r.tenant_id,r.store_id,null,'line.test_' + result.status,job.id)
     })
   }
+  // Slot maintenance follows LINE processing so a calendar API delay cannot
+  // delay messages for the remaining channels in this sweep.
+  for(const r of rows)await maintainInterviewRecurrence(pool,cfg,r,google)
 }

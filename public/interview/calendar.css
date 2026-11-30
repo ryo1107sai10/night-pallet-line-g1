@@ -92,3 +92,10 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 .interview-app #google-calendar summary{cursor:pointer;min-height:44px;align-content:center;overflow-wrap:anywhere}
 .interview-app #google-calendar input,.interview-app #google-picker input{font-size:16px;min-width:0}
 @media(max-width:760px){.interview-app .calendar-picker-card,.interview-app .calendar-share-help{padding:12px}.interview-app #google-calendar button{width:100%}}
+
+.interview-app .interview-setting-check{display:flex;align-items:flex-start;gap:10px;padding:13px;border:1px solid #dfd4eb;border-radius:12px;background:#faf7fe;cursor:pointer;min-height:48px}
+.interview-app .interview-setting-check input{margin-top:4px;width:20px;height:20px;flex:none;accent-color:var(--accent)}
+.interview-app .interview-setting-check span{display:grid;gap:4px;min-width:0}
+.interview-app .interview-setting-check small{color:var(--muted);font-size:12px;line-height:1.5;font-weight:400}
+.interview-app .interview-recurring-card{padding:13px;border:1px solid #c8e4d9;border-radius:12px;background:#f0faf5}
+.interview-app .interview-recurring-card strong{color:#176647;overflow-wrap:anywhere}

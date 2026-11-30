@@ -77,9 +77,10 @@ async function show(){
   $('#slot-help').textContent=''
   $('#availability').replaceChildren()
   $('#interview-hosts').replaceChildren()
+  $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,recurring=[]},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
   if(current!==requestNumber)return
   const refresh=async message=>{
     if(selected.id!==store.id)return
@@ -130,6 +131,7 @@ async function show(){
     },
   })
   configureHours(hoursForm,hours)
+  hoursForm.elements.holidays_closed.checked=!!holidays_closed
   hoursForm.hidden=!interviews_enabled
   hoursForm.onsubmit=async event=>{
     event.preventDefault()
@@ -137,7 +139,7 @@ async function show(){
     button.disabled=true
     try{
       await api(path(store)+'/hours','PATCH',{start:Number(hoursForm.elements.start.value),
-        end:Number(hoursForm.elements.end.value),revision:hours.revision})
+        end:Number(hoursForm.elements.end.value),revision:hours.revision,holidays_closed:hoursForm.elements.holidays_closed.checked})
       if(selected.id===store.id)await show()
       notice('受付時間を保存しました。')
     }catch(error){notice(error.message)}finally{button.disabled=false}
@@ -160,6 +162,21 @@ async function show(){
   form.elements.channel.replaceChildren(...channels.map(channel=>new Option(channel.label,channel.id)))
   form.hidden=!interviews_enabled||!channels.length
   $('#slot-batch').hidden=form.hidden
+  const weekday=['日','月','火','水','木','金','土']
+  for(const rule of recurring.filter(rule=>rule.enabled)){
+    const card=el('div','');card.className='interview-recurring-card stack'
+    card.append(el('strong','終了日なし・自動追加中 · '+rule.channel_label),
+      el('p',rule.weekdays.map(day=>weekday[day]).join('・')+'曜日 '+clockLabel(rule.start_minute)+'〜'+clockLabel(rule.end_minute)+' · '+rule.minutes+'分'),
+      el('p','次の確認対象日：'+rule.next_day+' · '+({ready:'稼働中',google_unavailable:'Googleカレンダー確認待ち',holiday_unavailable:'祝日情報確認待ち',settings_changed:'受付時間・担当者などの設定をご確認ください',error:'確認待ち'}[rule.last_status]??'確認待ち')))
+    const stop=el('button','自動追加を停止');stop.type='button'
+    stop.onclick=async()=>{
+      if(!confirm('今後の面談枠の自動追加を停止します。公開済み枠と確定予約は残ります。よろしいですか？'))return
+      stop.disabled=true
+      try{await api(path(store)+'/recurring/'+rule.channel_id+'/stop','POST',{revision:rule.revision});await refresh('自動追加を停止しました。公開済み枠・確定予約は維持されています。')}
+      catch(error){notice(error.message)}finally{stop.disabled=false}
+    }
+    card.append(stop);$('#recurring-rules').append(card)
+  }
   if(!form.hidden)configureBatch(batchForm,$('#batch-preview'),store,{today,channels,hosts,hours,interviewers_enabled},{
     request:(endpoint,body,key)=>api(path(store)+endpoint,'POST',body,key),
     active:()=>current===requestNumber,report:notice,refresh,
@@ -176,7 +193,7 @@ async function show(){
       Date.parse(slot.ends_at)>Date.parse(block.starts_at))
     section.append(el('strong',formatAppointment(slot,store.timezone)),
       el('p',(slot.method==='online'?'オンライン':'対面')+' · '+slot.channel_label+' · '+
-      (stopped?'受付停止中':slot.in_hours?(slot.published?'公開中':'非公開'):'受付時間外')+
+      (slot.holiday_status?slotReasons[slot.holiday_status]:stopped?'受付停止中':slot.in_hours?(slot.published?'公開中':'非公開'):'受付時間外')+
       (slot.applicant_name?' · 予約済み '+slot.applicant_name+' さん':'')+
       (slot.arrival_confirmed_at?' · LINEで事前確認済み':'')+
       (slot.google_status?' · '+slotReasons[slot.google_status]:'')))
@@ -184,7 +201,7 @@ async function show(){
     if(slot.host_name)section.append(el('p','担当 '+slot.host_name))
     if(slot.calendar_status)section.append(el('p','Googleカレンダー '+({queued:'反映待ち',synced:'反映済み',failed:'反映できませんでした'}[slot.calendar_status])+
       (slot.calendar_error?' · '+slot.calendar_error:'')))
-    if(Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&interviews_enabled))){
+    if(Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
       const toggle=el('button',slot.published?'公開を停止':'公開する')
       toggle.type='button';toggle.onclick=async()=>{
         toggle.disabled=true
