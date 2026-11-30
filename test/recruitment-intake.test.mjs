@@ -191,3 +191,16 @@ test('年齢は数値形式だけ検証し、回答者の氏名・最寄駅は�
   assert.equal(normalizeAnswer('name','髙橋'),'髙橋')
   assert.equal(normalizeAnswer('station',''),null)
 })
+
+
+test('面談までの基本型は年齢条件を満たす場合だけ予約URLを案内し、再応募でも条件未満を担当確認にする',async()=>{
+  const old=expect(await call(url+'/'+connection),200),settings={...intakeTemplate,ageGate:{minAge:20,holdMessage:'年齢条件を担当者が確認します。'}}
+  expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings:{...settings,ageGate:{...settings.ageGate,minAge:0}}}}),400)
+  const saved=expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings}}),200)
+  expect(await call(url+'/action',{method:'POST',data:{channel:connection,revision:saved.revision,action:'publish'}}),200)
+  const under='U'+'8'.repeat(32),boundary='U'+'9'.repeat(32)
+  for(const [who,age] of [[under,'19'],[boundary,'２０']]){await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅');await inbound(who,'message',age)}
+  assert.equal(latest(under).text,settings.ageGate.holdMessage);assert.doesNotMatch(latest(under).text,/\/reserve\//)
+  assert.match(latest(boundary).text,/\/reserve\//)
+  await inbound(under,'unfollow');await inbound(under,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(under,'message','応募する');await inbound(under,'message','通知ありで応募');assert.equal(latest(under).text,settings.ageGate.holdMessage)
+})

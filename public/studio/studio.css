@@ -423,3 +423,5 @@ dialog p{font-size:13px;margin-bottom:12px;color:#c6c7df}
 #dialog.template-dialog.intake-dialog{max-width:min(1020px,calc(100% - 24px))}#dialog .intake-bubble p{color:#263449!important}#dialog .intake-bubble small{color:#536579!important}#dialog .intake-bubble.mine p{color:#173d33!important}
 /* A fifth studio action must not enlarge the mobile page viewport. */
 @media(max-width:690px){.hero{flex-direction:column;align-items:stretch;min-width:0;gap:6px}.hero .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;min-width:0;gap:6px}.hero .controls>button{width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:38px;padding:7px}.hero .controls>#new{grid-column:1/-1}}
+
+.age-quick{border-color:#78b9ae!important;color:#116c63!important;background:#eaf8f3!important;font-weight:700}.age-condition{border:1px solid #58a996!important;background:#2b9f7a20!important}:root[data-theme=light] .age-condition{border-color:#9ed5c6!important;background:#effaf6!important}.age-condition .row{flex-wrap:wrap}.age-condition button[aria-pressed="true"]{background:#0c766b;color:white;border-color:#0c766b}

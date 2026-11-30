@@ -1,4 +1,4 @@
-import { kinds, links, simulate, starter, branchRules } from './engine.mjs'
+import { kinds, links, simulate, starter, branchRules, validAgeThreshold } from './engine.mjs'
 
 export const edgeTarget=(flow,edge)=>edge.owner===null?flow.entry:flow.nodes.find(n=>n.id===edge.owner)?.[edge.key]
 export function incomingEdges(flow,id){
@@ -30,6 +30,18 @@ export function insertStep(flow,edge,type,id){
   parent[edge.key]=id
   const at=draft.nodes.findIndex(n=>n.id===target)
   draft.nodes.splice(at<0?draft.nodes.length:at,0,step)
+  return draft
+}
+// One-click age branch: keep the existing continuation only on the matching route.
+// A missing/insufficient answer ends this route until the operator adds guidance.
+export function insertAgeBranch(flow,edge,id,noId,yesId,minAge=18){
+  if(flow.purpose!=='recruitment'||!validAgeThreshold(minAge)||new Set([id,noId,yesId]).size!==3||[id,noId,yesId].some(key=>flow.nodes.some(n=>n.id===key)))return null
+  const target=edgeTarget(flow,edge)
+  if(flow.nodes.length+(target?2:3)>100)return null
+  const draft=insertStep(flow,edge,'branch',id);if(!draft)return null
+  const step=draft.nodes.find(n=>n.id===id);Object.assign(step,{name:'年齢で分岐',condition:'age_min',minAge,yes:target||yesId,no:noId});delete step.tag
+  if(!target)draft.nodes.push({id:yesId,type:'end',name:'年齢条件を満たす経路の終了'})
+  draft.nodes.push({id:noId,type:'end',name:'年齢条件未満・未回答（担当者確認）'})
   return draft
 }
 export function formatMinutes(minutes){
@@ -105,6 +117,7 @@ export function simulationCases(flow,person){
     ['全配信停止中',{...normal,stopped:true}],
   ]
   if(flow.purpose==='customer')cases.push(['年齢未確認',{...normal,adult:false}])
+  if(flow.purpose==='recruitment'){const min=flow.nodes.find(n=>n.type==='branch'&&n.condition==='age_min')?.minAge;if(validAgeThreshold(min)){cases.push([`${min}歳・条件を満たす`,{...normal,age:min}],[`条件未満（${min-1}歳）`,{...normal,age:min>1?min-1:null}],['年齢未回答',{...normal,age:null}])}}
   if(target)cases.push(['対象タグなし',{...normal,tags:normal.tags.filter(k=>k!==target)}])
   return cases.map(([label,fixture])=>({label,result:simulate(flow,fixture)}))
 }

@@ -1,5 +1,6 @@
 export type UnblockSettings={mode:'same'|'custom'|'off';greeting:string;name:string;station:string;age:string;thanks:string}
-export type IntakeSettings={greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;unblock?:UnblockSettings}
+export type IntakeSettings={greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;ageGate?:{minAge:number;holdMessage:string};unblock?:UnblockSettings}
+export const defaultAgeGate:Readonly<{minAge:number;holdMessage:string}>
 export const intakeTemplate:Readonly<IntakeSettings>
 export function unblockSettings(settings:IntakeSettings):UnblockSettings
 export const consentPrompt:string

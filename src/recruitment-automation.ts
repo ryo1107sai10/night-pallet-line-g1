@@ -11,6 +11,7 @@ import { INTERVIEW_LINK_MARKER, interviewLinkEligible, issueInterviewLinkToken }
 import { contactAddress, rememberContact } from './rich-menus.js'
 import { emitApplicantEvent } from './applicant-events.js'
 import { applicantTags, applyApplicantTagRules, setScenarioTag, tagCampaignForRun, validApplicantTagsForRun } from './applicant-tags.js'
+import { readApplicantAge } from './recruitment-age.js'
 import { deliveryScope } from './delivery-budget.js'
 export { emitApplicantEvent } from './applicant-events.js'
 
@@ -288,7 +289,8 @@ async function step(db:DB,cfg:Config,s:Location,c:Channel,run:ARun):Promise<AJob
       responded=!!reply.rowCount
     }
     const tags=branchRules(node).some(r=>r.condition==='tag')?await applicantTags(db,run):[]
-    const states={booked:booking?.status==='confirmed',consent:!!contact?.notices,adult:false,
+    const age=node.condition==='age_min'?await readApplicantAge(db,cfg,run):null
+    const states={booked:booking?.status==='confirmed',consent:!!contact?.notices,adult:false,age,
       responded,assigned:false}
     const passed=evaluateBranch(node,states,tags)
     await advance(db,run,passed?node.yes:node.no,run.due_at,{kind:'branch',detail:passed?'はい':'いいえ'})

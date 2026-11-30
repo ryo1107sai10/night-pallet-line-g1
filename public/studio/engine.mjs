@@ -12,9 +12,20 @@ export const liveTriggers = Object.freeze({
 })
 export const kinds = { message:'メッセージ',wait:'待機',branch:'条件分岐',tag:'タグ更新',task:'担当タスク',end:'終了' }
 export const conditions = { booked:'予約がある',consent:'目的別の同意がある',adult:'20歳以上の確認済み',
-  responded:'返信がある',tag:'タグを持つ',assigned:'担当がいる' }
-export function branchRules(node){return ['all','any'].includes(node.condition)?(node.rules??[]):[{condition:node.condition,tag:node.tag}]}
+  responded:'返信がある',tag:'タグを持つ',assigned:'担当がいる',age_min:'指定年齢以上（採用）' }
+// Use an explicitly supplied whole-number age (never infer one from unrelated text).
+export function parseReportedAge(raw){
+  if(typeof raw!=='string'&&typeof raw!=='number')return null
+  const value=String(raw).normalize('NFKC').trim()
+  if(!/^\d{1,3}(?:\s*歳)?$/.test(value))return null
+  const age=Number(value.replace(/\s*歳$/,''))
+  return Number.isInteger(age)&&age>=1&&age<=120?age:null
+}
+export const validAgeThreshold=age=>Number.isInteger(age)&&age>=1&&age<=120
+export function ageConditionLabel(node,key){return node?.condition==='age_min'?(key==='yes'?`${node.minAge??'指定'}歳以上`:`${node.minAge??'指定'}歳未満・未回答`):(key==='yes'?'はい':'いいえ')}
+export function branchRules(node){return ['all','any'].includes(node.condition)?(node.rules??[]):[{condition:node.condition,tag:node.tag,...(node.condition==='age_min'?{minAge:node.minAge}:{})}]}
 export function evaluateBranch(node,states,tags){
+  if(node.condition==='age_min'){const age=parseReportedAge(states.age);return validAgeThreshold(node.minAge)&&age!==null&&age>=node.minAge}
   const values=branchRules(node).map(rule=>{const match=rule.condition==='tag'?tags.includes(rule.tag):!!states[rule.condition];return rule.negated?!match:match})
   return values.length>0&&(node.condition==='any'?values.some(Boolean):values.every(Boolean))
 }
@@ -91,7 +102,11 @@ export function validate(flow, publish=false) {
     if (!node.name.trim()) add('ステップ名を入力してください。',node.id)
     if (!Object.hasOwn(kinds,node.type)) add('未対応のステップです。',node.id)
     if (links(node).some(id=>!byId.has(id))) add('次のステップをつないでください。',node.id)
-    if (node.type==='branch' && (!branchRules(node).length || branchRules(node).length>8 || branchRules(node).some(r=>!Object.hasOwn(conditions,r.condition)||r.condition==='tag'&&!r.tag?.trim()) || (!['all','any'].includes(node.condition)&&node.rules))) add('分岐条件を入力してください。',node.id)
+    if (node.type==='branch' && (!branchRules(node).length || branchRules(node).length>8 || branchRules(node).some(r=>!Object.hasOwn(conditions,r.condition)||r.condition==='tag'&&!r.tag?.trim()||r.condition==='age_min'&&node.condition!=='age_min') || (!['all','any'].includes(node.condition)&&node.rules))) add('分岐条件を入力してください。',node.id)
+    if(node.type==='branch'&&node.condition==='age_min'){
+      if(flow.purpose!=='recruitment'||!validAgeThreshold(node.minAge))add('採用シナリオで1〜120歳の年齢条件を指定してください。',node.id)
+      if(node.yes===node.no)add('年齢を確認できない人と条件を満たす人の経路を分けてください。',node.id)
+    }
     if ((node.type==='tag' && !node.tag?.trim()) || (node.type==='task' && !node.note?.trim())) add('タグ名またはタスク内容を入力してください。',node.id)
     if (node.type==='wait') {
       if (!['delay','fixed','business','booking'].includes(node.mode)) add('待機方法を選択してください。',node.id)
@@ -267,8 +282,8 @@ export function simulate(flow, person) {
       line.at=new Date(at).toISOString();events.push(line)
       line.detail='この時刻まで待機'
     } else if (node.type==='branch') {
-      const passed = evaluateBranch(node,{booked:person.booked,consent:person.consent,adult:person.adult,responded:person.responded,assigned:person.assigned},[...tags])
-      line.detail=(conditions[node.condition]??(node.condition==='all'?'すべての条件':'いずれかの条件'))+' → '+(passed?'はい':'いいえ');line.branch=passed?'yes':'no'
+      const passed = evaluateBranch(node,{booked:person.booked,consent:person.consent,adult:person.adult,age:person.age,responded:person.responded,assigned:person.assigned},[...tags])
+      line.detail=(node.condition==='age_min'?`${node.minAge}歳以上の条件`:conditions[node.condition]??(node.condition==='all'?'すべての条件':'いずれかの条件'))+' → '+ageConditionLabel(node,passed?'yes':'no');line.branch=passed?'yes':'no'
       id=passed?node.yes:node.no
     } else if (node.type==='tag') {
       if(node.action==='remove')tags.delete(node.tag)

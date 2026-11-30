@@ -11,6 +11,8 @@ import {submitForm,type WorkflowSubject} from './forms.js'
 import {issueInterviewLinkToken} from './interview-link.js'
 import {queueService} from './service-delivery.js'
 import {handoffUntil} from './line-handoff.js'
+import {readApplicantAge} from './recruitment-age.js'
+import {parseReportedAge} from '../public/studio/engine.mjs'
 
 const content=(variables:string[])=>z.string().trim().min(1).max(850).refine(s=>{
   const rest=s.replace(/\{\{(store|name|booking)\}\}/g,(marker,key)=>variables.includes(key)?'':marker)
@@ -20,7 +22,7 @@ const url=z.string().trim().max(2000).refine(s=>!s||publicHttps(s),'公開HTTPS 
 const settings=z.strictObject({
   greeting:content(['store']),name:content([]),station:content([]),age:content([]),
   thanks:content(['store','name']),confirm:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),reminder:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),
-  faqUrl:url,mapUrl:url,reminder3h:z.boolean(),
+  faqUrl:url,mapUrl:url,reminder3h:z.boolean(),ageGate:z.strictObject({minAge:z.int().min(1).max(120),holdMessage:content([])}).optional(),
   unblock:z.strictObject({mode:z.enum(['same','custom','off']),greeting:content(['store']),name:content([]),station:content([]),age:content([]),thanks:content(['store','name'])}).optional(),
 })
 export const intakeSaveInput=z.strictObject({channel:uuid,revision:z.int().min(0),settings})
@@ -208,8 +210,10 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
     await db.query('UPDATE workflow_contact SET notices=$3,notices_changed_at=clock_timestamp() WHERE channel_id=$1 AND purpose=\'recruitment\' AND subject=$2',
       [c.id,subject,phrase==='通知ありで応募'])
     if(submitted){
-      const link=await issueInterviewLinkToken(db,cfg,c,user)
-      stage='complete';body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url
+      const age=row.live.ageGate?await readApplicantAge(db,cfg,{...identity,applicant_key:subject},row.form_id):null
+      stage='complete'
+      if(row.live.ageGate&&(age===null||age<row.live.ageGate.minAge))body=row.live.ageGate.holdMessage
+      else{const link=await issueInterviewLinkToken(db,cfg,c,user);body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url}
     }else{stage='name';body=messages.name}
   }else{
     if(phrase&&keywords.includes(phrase))return
@@ -223,8 +227,9 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
         const {rows:[form]}=await db.query<{revision:number}>('SELECT revision FROM workflow_form WHERE id=$1 AND chat_only AND published',[row.form_id])
         if(!form)return
         await submitForm(db,cfg,identity,{form:row.form_id,revision:form.revision,answers},true)
-        const link=await issueInterviewLinkToken(db,cfg,c,user)
-        body=intakeVariable(messages.thanks,{name:answers.name,store:(await locationOf(db,c.store_id)).name})+'\n'+link.url
+        const age=parseReportedAge(answers.age)
+        if(row.live.ageGate&&(age===null||age<row.live.ageGate.minAge))body=row.live.ageGate.holdMessage
+        else{const link=await issueInterviewLinkToken(db,cfg,c,user);body=intakeVariable(messages.thanks,{name:answers.name,store:(await locationOf(db,c.store_id)).name})+'\n'+link.url}
         stage='complete'
       }
     }

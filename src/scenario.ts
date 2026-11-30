@@ -21,7 +21,7 @@ const nodes = z.discriminatedUnion('type',[
   z.strictObject({...base,type:z.literal('message'),category:z.enum(['service','marketing']),body:z.string().max(5000),rich:rich.optional(),tagGuard:z.strictObject({tag:text(80),exclude:z.array(text(80)).max(30),booked:z.boolean().optional()}).optional(),next}),
   z.strictObject({...base,type:z.literal('wait'),mode:z.enum(['delay','fixed','business','booking']),minutes:z.int().optional(),
     days:z.int().optional(),time:clock.optional(),next}),
-  z.strictObject({...base,type:z.literal('branch'),condition:z.enum(['booked','consent','adult','responded','tag','assigned','all','any']),
+  z.strictObject({...base,type:z.literal('branch'),condition:z.enum(['booked','consent','adult','responded','tag','assigned','all','any','age_min']),minAge:z.int().min(1).max(120).optional(),
     rules:z.array(rule).max(8).optional(),tag:z.string().max(80).optional(),yes:next,no:next}),
   z.strictObject({...base,type:z.literal('tag'),tag:z.string().max(80),action:z.enum(['add','remove']).optional(),next}),
   z.strictObject({...base,type:z.literal('task'),note:z.string().max(400),next}),
@@ -38,7 +38,7 @@ const timelineEvent=z.strictObject({afterMinutes:z.int().min(0).max(525600),acti
 const fixture = z.strictObject({
   timeline:z.array(timelineEvent).max(20).optional(),
   start:z.string().max(16),bookingAt:z.string().max(16),dayCount:z.int().min(0).max(10000),weekCount:z.int().min(0).max(10000),
-  booked:z.boolean(),consent:z.boolean(),adult:z.boolean(),responded:z.boolean(),assigned:z.boolean(),
+  booked:z.boolean(),consent:z.boolean(),adult:z.boolean(),age:z.int().min(1).max(120).nullable().optional(),responded:z.boolean(),assigned:z.boolean(),
   stopped:z.boolean(),marketingStopped:z.boolean(),blocked:z.boolean(),human:z.boolean(),cancelled:z.boolean(),
   bookingLinkValid:z.boolean(),eligible:z.boolean().optional(),contractActive:z.boolean().optional(),
   budgetAvailable:z.boolean().optional(),bookingCurrent:z.boolean().optional(),tags:z.array(z.string().max(80)).max(50),
@@ -191,6 +191,10 @@ export async function scenarioReadiness(context:Context,cfg:Config,id:string){
         if(!features.forms_enabled)add('forms_off','回答フォームがオフです。','forms')
         const {rows:[form]}=await db.query('SELECT EXISTS(SELECT 1 FROM workflow_form WHERE store_id=$1 AND channel_id=$2 AND purpose=$3 AND published AND NOT chat_only) AS present',[store,g.channel,g.purpose])
         if(!form.present)add('form_missing','この公式LINEに公開済みの回答フォームがありません。','forms')
+      }
+      if(g.nodes.some(n=>n.type==='branch'&&n.condition==='age_min')){
+        if(!features.forms_enabled)add('age_form_off','年齢分岐には採用フォームの年齢回答が必要です。','forms')
+        if(g.trigger==='follow')add('age_before_form','友だち追加直後では年齢が未回答の場合があります。応募フォーム送信から開始するか、未回答経路で回答を案内してください。','forms','advice')
       }
       const messages=g.nodes.filter(n=>n.type==='message')
       const uses=(key:string)=>messages.some(n=>new RegExp('\\{\\{\\s*'+key+'\\s*\\}\\}').test(n.body)||n.rich?.buttons.some(b=>b.url==='{{'+key+'}}'))

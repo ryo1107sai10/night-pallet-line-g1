@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {starter,validate} from '../public/studio/engine.mjs'
-import {insertStep,incomingEdges,outgoingEdges,formatMinutes,timeUnit,copyFlow,bodyReplacement,compareFlows,simulationCases,tagKeys} from '../public/studio/studio-tools.mjs'
+import {starter,validate,evaluateBranch,parseReportedAge} from '../public/studio/engine.mjs'
+import {insertStep,insertAgeBranch,incomingEdges,outgoingEdges,formatMinutes,timeUnit,copyFlow,bodyReplacement,compareFlows,simulationCases,tagKeys} from '../public/studio/studio-tools.mjs'
 
 test('途中・分岐・終了の手前へ挿入しても既存接続を維持する',()=>{
   const flow=starter('recruitment');flow.channel='test'
@@ -61,4 +61,16 @@ test('複数条件の模擬テストは同意・有人対応・停止などを�
   assert.ok(cases.find(c=>c.label==='未予約・同意あり').result.count>0)
   for(const label of ['通知同意なし','店長対応中','LINEブロック中','全配信停止中'])
     assert.equal(cases.find(c=>c.label===label).result.count,0)
+})
+
+
+test('年齢専用ボタンは既存経路を条件達成側に残し、未満・未回答は別の終了経路にする',()=>{
+  const flow=starter('recruitment');flow.channel='test'
+  const draft=insertAgeBranch(flow,{owner:null,key:'entry'},'age-gate','age-hold','unused',20)
+  assert.ok(draft);assert.equal(draft.entry,'age-gate');const gate=draft.nodes.find(n=>n.id==='age-gate')
+  assert.equal(gate.yes,flow.entry);assert.equal(gate.no,'age-hold');assert.deepEqual(validate(draft,true),[])
+  for(const [age,passed] of [[20,true],[21,true],[19,false],[null,false],['不明',false],['２０歳',true]])assert.equal(evaluateBranch(gate,{age},[]),passed)
+  assert.equal(parseReportedAge('25～29'),null);assert.equal(parseReportedAge('abc25'),null);assert.equal(parseReportedAge('121'),null)
+  assert.equal(insertAgeBranch(starter('customer'),{owner:null,key:'entry'},'age','no','yes'),null)
+  const invalid=structuredClone(draft);invalid.nodes.find(n=>n.id==='age-gate').yes='age-hold';assert.ok(validate(invalid,true).length)
 })

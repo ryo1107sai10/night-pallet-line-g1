@@ -1,7 +1,10 @@
 import type {RichFormat} from './message-format.mjs'
-export type BranchRule={condition:'booked'|'consent'|'adult'|'responded'|'tag'|'assigned';tag?:string;negated?:boolean}
-export function branchRules(node:{condition:string;tag?:string;rules?:BranchRule[]}):BranchRule[]
-export function evaluateBranch(node:{condition:string;tag?:string;rules?:BranchRule[]},states:Record<string,unknown>,tags:string[]):boolean
+export type BranchRule={condition:'booked'|'consent'|'adult'|'responded'|'tag'|'assigned'|'age_min';minAge?:number;tag?:string;negated?:boolean}
+export function branchRules(node:{condition:string;tag?:string;minAge?:number;rules?:BranchRule[]}):BranchRule[]
+export function evaluateBranch(node:{condition:string;tag?:string;minAge?:number;rules?:BranchRule[]},states:Record<string,unknown>,tags:string[]):boolean
+export function parseReportedAge(raw:unknown):number|null
+export function validAgeThreshold(age:unknown):boolean
+export function ageConditionLabel(node:{condition:string;minAge?:number},key:string):string
 export const timelineActions:Record<string,string>
 export const liveTriggers: Readonly<Record<string,Readonly<Record<string,string>>>>
 
@@ -14,7 +17,7 @@ export function simulate(
   flow: Parameters<typeof validate>[0],
   person: {
     zone: string; cutoff: string; start: string; bookingAt: string; dayCount: number; weekCount: number
-    tags: string[]; values: Record<string,string>; timeline?:{afterMinutes:number;action:string;tag?:string;bookingAt?:string}[]
+    age?:number|null; tags: string[]; values: Record<string,string>; timeline?:{afterMinutes:number;action:string;tag?:string;bookingAt?:string}[]
   }
 ): {
   errors: Array<{ message: string; nodeId?: string | null }>
