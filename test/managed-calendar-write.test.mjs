@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {InterviewGoogle} from '../dist/interview-availability.js'
+
+test('共有連携は権限確認と書き込みを別の短期権限で実行し、予約の個人情報を送らない',async()=>{
+  const account='calendar-reader@project.iam.gserviceaccount.com'
+  const calendar='store-calendar@group.calendar.google.com'
+  const id='night1234abcd'
+  const range={starts_at:new Date('2030-04-05T09:00:00Z'),ends_at:new Date('2030-04-05T09:30:00Z')}
+  const issued=[],calls=[]
+  let role='freeBusyReader',exists=false
+  const google=new InterviewGoogle({origin:'https://example.test'},undefined,async(url,options)=>{
+    const parsed=new URL(url)
+    if(parsed.hostname==='metadata.google.internal')return Response.json({access_token:'runtime'})
+    if(parsed.hostname==='iamcredentials.googleapis.com'){
+      const {scope,lifetime}=JSON.parse(options.body);assert.equal(lifetime,'900s');issued.push(scope[0]);return Response.json({accessToken:scope[0],expireTime:new Date(Date.now()+900000).toISOString()})
+    }
+    if(parsed.pathname.endsWith('/acl/'+encodeURIComponent('user:'+account))){
+      assert.equal(options.headers.Authorization,'Bearer https://www.googleapis.com/auth/calendar.acls.readonly')
+      return Response.json({role,scope:{type:'user',value:account}})
+    }
+    assert.equal(options.headers.Authorization,'Bearer https://www.googleapis.com/auth/calendar.events')
+    assert.equal(parsed.searchParams.get('sendUpdates'),'none')
+    if(options.method==='DELETE'){exists=false;calls.push('DELETE');return new Response(null,{status:204})}
+    const data=JSON.parse(options.body)
+    assert.equal(data.summary,'Night PRO LINE 面談');assert.equal(data.visibility,'private');assert.equal(data.start.dateTime,range.starts_at.toISOString());assert.equal(data.end.dateTime,range.ends_at.toISOString())
+    assert.deepEqual(Object.keys(data).sort(),(options.method==='POST'?['id','summary','visibility','start','end']:['summary','visibility','start','end']).sort())
+    calls.push(options.method)
+    if(options.method==='PATCH'&&!exists)return new Response(null,{status:404})
+    if(options.method==='POST'){assert.equal(data.id,id);exists=true}
+    return Response.json(data)
+  },[],account)
+  assert.equal(await google.managedWriterGranted(calendar),false)
+  role='writer';assert.equal(await google.managedWriterGranted(calendar),true)
+  await google.managedUpdateEvent(calendar,id,range)
+  await google.managedUpdateEvent(calendar,id,range)
+  await google.managedUpdateEvent(calendar,id,null)
+  assert.equal(exists,false)
+  assert.deepEqual(issued,['https://www.googleapis.com/auth/calendar.acls.readonly','https://www.googleapis.com/auth/calendar.events'])
+  assert.deepEqual(calls,['PATCH','POST','PATCH','DELETE'])
+})

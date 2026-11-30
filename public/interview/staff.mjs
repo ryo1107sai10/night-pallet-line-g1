@@ -112,6 +112,10 @@ async function show(){
       await api(availabilityPath+'/google/shared','POST',{calendar_id})
       await refresh('Googleカレンダーの共有と空き時間を確認しました。')
     },
+    enableSharedWrite:async()=>{
+      await api(availabilityPath+'/google/shared/write','POST',{})
+      await refresh('Googleへの面談予定登録を有効にしました。確定済みの予約も順次反映されます。')
+    },
     disconnect:async()=>{
       await api(availabilityPath+'/google','DELETE',{})
       await refresh('Googleカレンダーとの連携を解除しました。')
@@ -201,6 +205,9 @@ async function show(){
     if(slot.host_name)section.append(el('p','担当 '+slot.host_name))
     if(slot.calendar_status)section.append(el('p','Googleカレンダー '+({queued:'反映待ち',synced:'反映済み',failed:'反映できませんでした'}[slot.calendar_status])+
       (slot.calendar_error?' · '+slot.calendar_error:'')))
+    else if(slot.booking_id&&availability.google.connected&&availability.google_enabled!==false){
+      section.append(el('p',availability.google_write_enabled&&availability.google_write_granted?'Googleカレンダー 未反映 · 予定の反映を再試行できます。':'Googleカレンダー 未反映 · 予約の自動登録を有効にしてください。'))
+    }
     if(Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
       const toggle=el('button',slot.published?'公開を停止':'公開する')
       toggle.type='button';toggle.onclick=async()=>{

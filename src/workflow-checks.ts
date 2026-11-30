@@ -33,7 +33,8 @@ export async function workflowChecks(db:DB,cfg:Config,store:string,use:WorkflowS
     checks.push({section:'interviews',text:'Googleカレンダーが未連携です。面談枠とカレンダー画面で店舗専用のカレンダーを連携してください。'})
   }
   if(use==='recruitment'&&flags.google_write_enabled){
-    if(!flags.google_calendar_enabled||!google.configured||!status.write_granted){
+    const managedWritable=google.canManageLink(store)&&(await managedCalendarRecord(db,store))?.write_granted
+    if(!flags.google_calendar_enabled||!((google.configured&&status.write_granted)||managedWritable)){
       checks.push({section:'interviews',text:'Googleへの予定登録にはカレンダー照合をオンにし、書き込み権限を許可してください。'})
     }
     if(status.google_errors)checks.push({section:'interviews',text:status.google_errors+'件の面談でGoogleへの書き込みを確認できませんでした。'})

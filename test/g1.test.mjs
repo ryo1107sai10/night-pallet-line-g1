@@ -1316,6 +1316,37 @@ test('ログイン不要の面談は対面のみ、予約時もGoogleの重複�
     expect(await patch(api+'/bookings/'+booking.id,stranger.cookie,{action:'cancel',revision:1}),404)
     expect(await patch(api+'/bookings/'+booking.id,session.cookie,{action:'cancel',revision:1}),200)
   }finally{fakeBusy=[]}
+  // Migrating a read-only shared calendar to write access queues already confirmed bookings.
+  expect(await request(googlePath,{method:'DELETE',cookie:admin,data:{}}),200)
+  const account='calendar-reader@project.iam.gserviceaccount.com'
+  const shared='shared-write@group.calendar.google.com'
+  const originals=[google.managedAccount,google.managedBusy,google.managedWriterGranted,google.managedUpdateEvent]
+  let allowed=false
+  const written=new Map()
+  google.managedAccount=account
+  google.managedBusy=async id=>{assert.equal(id,shared);return []}
+  google.managedWriterGranted=async id=>{assert.equal(id,shared);return allowed}
+  google.managedUpdateEvent=async(id,eventId,range)=>{assert.equal(id,shared);if(range)written.set(eventId,range);else written.delete(eventId)}
+  try{
+    expect(await post(googlePath+'/shared',admin,{calendar_id:shared}),200)
+    const confirmed=expect(await book(free),201)
+    assert.equal(expect(await request(root+'/interviews/availability',{cookie:admin}),200).google_write_enabled,false)
+    expect(await post(googlePath+'/shared/write',admin,{}),422)
+    assert.equal(expect(await request(root+'/interviews/availability',{cookie:admin}),200).google_write_enabled,false)
+    allowed=true
+    expect(await post(googlePath+'/shared/write',admin,{}),200)
+    const state=expect(await request(root+'/interviews/availability',{cookie:admin}),200)
+    assert.equal(state.google_write_enabled,true);assert.equal(state.managed_calendar_write_granted,true)
+    await worker()
+    const eventId='night'+confirmed.id.replaceAll('-','')
+    assert.equal(written.get(eventId)?.starts_at.toISOString(),at(19))
+    assert.equal(expect(await request(root+'/interviews',{cookie:admin}),200).slots.find(slot=>slot.id===free).calendar_status,'synced')
+    // The old calendar cannot be silently reassigned while a future appointment is registered.
+    expect(await post(googlePath+'/shared',admin,{calendar_id:'different@group.calendar.google.com'}),409)
+    expect(await patch(api+'/bookings/'+confirmed.id,session.cookie,{action:'cancel',revision:1}),200)
+    await worker()
+    assert.equal(written.has(eventId),false)
+  }finally{[google.managedAccount,google.managedBusy,google.managedWriterGranted,google.managedUpdateEvent]=originals}
 })
 
 async function verifySupervisorModuleLink(tenantRequest,store,supervisorCookie){

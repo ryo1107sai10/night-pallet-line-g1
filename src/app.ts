@@ -42,7 +42,7 @@ import { changeInterviewVisibility, confirmInterview, interviewAccess, interview
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
 import { addBlock, availabilityOverview, beginCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
-  googleCalendarInput, managedCalendarInput, linkManagedCalendar, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
+  googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
 import { customerTagInput, listTags, saveCustomerTags, saveTagRule, tagFilter, tagRuleInput,
   listTagSegments, removeTagSegment, saveTagSegment, tagSegmentInput, tagSegmentDelete } from './customer-tags.js'
@@ -825,6 +825,12 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     removeBlock(db,actor,idOf(req,'store'),idOf(req,'block'))))
   api.post(availability+'/google/shared',interviewStaff((db,actor,req)=>
     linkManagedCalendar(db,actor,idOf(req,'store'),managedCalendarInput.parse(req.body).calendar_id,google)))
+  api.post(availability+'/google/shared/write',interviewStaff(async(db,actor,req)=>{
+    const store=idOf(req,'store')
+    const result=await enableManagedCalendarWrite(db,actor,store,google)
+    await queueGoogleSync(db,store)
+    return result
+  }))
   api.post(availability+'/google/discover',interviewStaff((db,actor,req)=>
     beginCalendarLink(db,actor,idOf(req,'store'),calendarDiscoveryMarker,google,true)))
   api.post(availability+'/google',interviewStaff((db,actor,req)=>

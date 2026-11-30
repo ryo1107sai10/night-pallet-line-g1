@@ -2,7 +2,7 @@ import type pg from 'pg'
 import { z } from 'zod'
 import { audit, conflict, missing, newId, revision, scope, text, tx, uuid,
   type Actor, type DB, type Route } from './core.js'
-import { calendarID,calendarRecord, type InterviewGoogle } from './interview-availability.js'
+import { calendarID,calendarRecord,managedCalendarRecord, type InterviewGoogle } from './interview-availability.js'
 import { lockDispatch } from './dispatch-lock.js'
 import { requireFeature,storeFeatures } from './store-features.js'
 
@@ -63,8 +63,24 @@ type Job={booking_id:string;calendars:string[];revision:number;attempts:number;s
 const entry=`SELECT g.*,b.revision AS booking_revision,b.status AS booking_status,s.starts_at,s.ends_at,h.calendar_id
   FROM interview_google_sync g JOIN interview_booking b ON b.id=g.booking_id JOIN interview_slot s ON s.id=b.slot_id
   LEFT JOIN interview_host h ON h.id=s.host_id`
+async function writeConnection(db:DB,store:string,google:InterviewGoogle){
+  const credential=await calendarRecord(db,store)
+  if(credential?.write_granted&&google.configured)return {
+    calendar_id:credential.calendar_id,key:'oauth:'+credential.refresh_box+':'+credential.calendar_id,
+    update:(calendar:string,id:string,range:import('./interview-availability.js').Interval|null)=>google.updateEvent(credential,calendar,id,range),
+  }
+  const managed=await managedCalendarRecord(db,store)
+  if(managed?.write_granted&&google.canManageLink(store))return {
+    calendar_id:managed.calendar_id,key:'shared:'+google.managedAccount+':'+managed.calendar_id,
+    storeOnly:true,
+    update:(calendar:string,id:string,range:import('./interview-availability.js').Interval|null)=>{
+      if(calendar!==managed.calendar_id)throw new Error('Calendar not assigned to this store.')
+      return google.managedUpdateEvent(calendar,id,range)
+    },
+  }
+}
 export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route){
-  if(!google.configured)return
+  if(!google.configured&&!google.managedAccount)return
   const locked=<T>(work:(db:DB)=>Promise<T>)=>tx(pool,async db=>{
     await scope(db,r.tenant_id,r.store_id)
     await lockDispatch(db,r.tenant_id)
@@ -73,8 +89,8 @@ export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route)
   const claim=await locked(async db=>{
     const flags=await storeFeatures(db,r.store_id)
     if(!flags.google_calendar_enabled||!flags.google_write_enabled)return
-    const credential=await calendarRecord(db,r.store_id)
-    if(!credential?.write_granted)return
+    const credential=await writeConnection(db,r.store_id,google)
+    if(!credential)return
     const {rows:[job]}=await db.query<Job>(entry+` WHERE g.channel_id=$1 AND g.status='queued' AND g.next_at<=now()
       ORDER BY g.next_at,g.booking_id LIMIT 1 FOR UPDATE OF g`,[r.id])
     if(!job)return
@@ -83,20 +99,20 @@ export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route)
       console.warn(JSON.stringify({severity:'WARNING',event:'integration_failure',provider:'google',operation:'calendar_sync_exhausted'}))
       return
     }
-    const target=job.booking_status==='confirmed'&&+job.starts_at>Date.now()?job.calendar_id??credential.calendar_id:null
+    const target=job.booking_status==='confirmed'&&+job.starts_at>Date.now()?(credential.storeOnly?credential.calendar_id:job.calendar_id??credential.calendar_id):null
     const calendars=[...new Set([...job.calendars,...(target?[target]:[])])]
     await db.query(`UPDATE interview_google_sync SET revision=$2,calendars=$3,attempts=attempts+1,
       next_at=now()+interval '1 minute' WHERE booking_id=$1`,[job.booking_id,job.booking_revision,calendars])
-    return {job,calendars,target,connection:credential.refresh_box,attempt:job.attempts+1}
+    return {job,calendars,target,connection:credential.key,attempt:job.attempts+1}
   })
   if(!claim)return
   const {job,calendars,target}=claim
   await locked(async db=>{
     const {rows:[fresh]}=await db.query<Job>(entry+' WHERE g.booking_id=$1',[job.booking_id])
     const flags=await storeFeatures(db,r.store_id)
-    const credential=await calendarRecord(db,r.store_id)
+    const credential=await writeConnection(db,r.store_id,google)
     if(!fresh||fresh.status!=='queued'||fresh.attempts!==claim.attempt||fresh.booking_revision!==job.booking_revision||
-      !flags.google_calendar_enabled||!flags.google_write_enabled||!credential?.write_granted||credential.refresh_box!==claim.connection)return
+      !flags.google_calendar_enabled||!flags.google_write_enabled||!credential||credential.key!==claim.connection)return
     const id='night'+job.booking_id.replaceAll('-','')
     try{
       if(fresh.booking_status==='completed'||fresh.booking_status==='confirmed'&&+fresh.starts_at<=Date.now()){
@@ -104,9 +120,9 @@ export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route)
         return
       }
       for(const previous of calendars){
-        if(previous!==target)await google.updateEvent(credential,previous,id,null)
+        if(previous!==target)await credential.update(previous,id,null)
       }
-      if(target)await google.updateEvent(credential,target,id,fresh)
+      if(target)await credential.update(target,id,fresh)
       await db.query("UPDATE interview_google_sync SET status='synced',calendars=$2,last_error=NULL WHERE booking_id=$1",
         [job.booking_id,target?[target]:[]])
     }catch{

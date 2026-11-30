@@ -22,7 +22,7 @@ export function calendarSettingsUrl(id){
 }
 
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
-export function shareCalendarInstructions(account,id){
+export function shareCalendarInstructions(account,id,write=false){
   const box=el('div',null,'calendar-share-help stack')
   const title=el('h3','共有設定が必要な場合')
   const copy=el('button','共有先をコピー');copy.type='button'
@@ -30,7 +30,7 @@ export function shareCalendarInstructions(account,id){
   const status=el('p');status.setAttribute('aria-live','polite')
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(account);status.textContent='共有先をコピーしました。'}catch{address.focus();address.select();status.textContent='表示されたメールアドレスを長押ししてコピーしてください。'}}
   const settings=el('a','選んだカレンダーの設定と共有を開く ↗','calendar-action');settings.target='_blank';settings.rel='noopener noreferrer';settings.href=calendarSettingsUrl(id)
-  box.append(title,el('p','同じGoogleアカウントで「設定と共有」を開き、下の共有先を追加。「予定の表示（時間枠のみ、詳細は非表示）」にして保存してください。'),address,copy,settings,el('p','スマホで設定が見えない場合はブラウザのPC版サイト表示に切り替えます。直接開けない場合はGoogleカレンダーの設定で対象の名前を選んでください。設定が済んだらこの画面に戻ります。'),status)
+  box.append(title,el('p','同じGoogleアカウントで「設定と共有」を開き、下の共有先を'+(write?'「予定の変更」に設定':'追加。「予定の表示（時間枠のみ、詳細は非表示）」に設定')+'して保存してください。'),address,copy,settings,el('p','スマホで設定が見えない場合はブラウザのPC版サイト表示に切り替えます。直接開けない場合はGoogleカレンダーの設定で対象の名前を選んでください。設定が済んだらこの画面に戻ります。'),status)
   return {box,settings}
 }
 export function drawCalendarPicker(root,data,controls){
