@@ -1,10 +1,11 @@
 import type {RichFormat} from './message-format.mjs'
-export type BranchRule={condition:'booked'|'consent'|'adult'|'responded'|'tag'|'assigned'|'age_min';minAge?:number;tag?:string;negated?:boolean}
-export function branchRules(node:{condition:string;tag?:string;minAge?:number;rules?:BranchRule[]}):BranchRule[]
-export function evaluateBranch(node:{condition:string;tag?:string;minAge?:number;rules?:BranchRule[]},states:Record<string,unknown>,tags:string[]):boolean
+export type BranchRule={condition:'booked'|'consent'|'adult'|'responded'|'tag'|'assigned'|'age_min'|'age_max';minAge?:number;maxAge?:number;tag?:string;negated?:boolean}
+export function branchRules(node:{condition:string;tag?:string;minAge?:number;maxAge?:number;rules?:BranchRule[]}):BranchRule[]
+export function evaluateBranch(node:{condition:string;tag?:string;minAge?:number;maxAge?:number;rules?:BranchRule[]},states:Record<string,unknown>,tags:string[]):boolean
+export function isAgeCondition(condition:unknown):boolean
 export function parseReportedAge(raw:unknown):number|null
 export function validAgeThreshold(age:unknown):boolean
-export function ageConditionLabel(node:{condition:string;minAge?:number},key:string):string
+export function ageConditionLabel(node:{condition:string;minAge?:number;maxAge?:number},key:string):string
 export const timelineActions:Record<string,string>
 export const liveTriggers: Readonly<Record<string,Readonly<Record<string,string>>>>
 

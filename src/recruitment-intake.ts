@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,unblockSettings,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
 import {audit,automationForStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {channel,channelReady,type Channel} from './line.js'
@@ -22,7 +22,7 @@ const url=z.string().trim().max(2000).refine(s=>!s||publicHttps(s),'公開HTTPS 
 const settings=z.strictObject({
   greeting:content(['store']),name:content([]),station:content([]),age:content([]),
   thanks:content(['store','name']),confirm:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),reminder:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),
-  faqUrl:url,mapUrl:url,reminder3h:z.boolean(),ageGate:z.strictObject({minAge:z.int().min(1).max(120),holdMessage:content([])}).optional(),
+  faqUrl:url,mapUrl:url,reminder3h:z.boolean(),ageGate:z.strictObject({minAge:z.int().min(1).max(120).optional(),maxAge:z.int().min(1).max(120).optional(),holdMessage:content([])}).refine(validIntakeAgeGate).optional(),
   unblock:z.strictObject({mode:z.enum(['same','custom','off']),greeting:content(['store']),name:content([]),station:content([]),age:content([]),thanks:content(['store','name'])}).optional(),
 })
 export const intakeSaveInput=z.strictObject({channel:uuid,revision:z.int().min(0),settings})
@@ -212,7 +212,7 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
     if(submitted){
       const age=row.live.ageGate?await readApplicantAge(db,cfg,{...identity,applicant_key:subject},row.form_id):null
       stage='complete'
-      if(row.live.ageGate&&(age===null||age<row.live.ageGate.minAge))body=row.live.ageGate.holdMessage
+      if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
       else{const link=await issueInterviewLinkToken(db,cfg,c,user);body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url}
     }else{stage='name';body=messages.name}
   }else{
@@ -228,7 +228,7 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
         if(!form)return
         await submitForm(db,cfg,identity,{form:row.form_id,revision:form.revision,answers},true)
         const age=parseReportedAge(answers.age)
-        if(row.live.ageGate&&(age===null||age<row.live.ageGate.minAge))body=row.live.ageGate.holdMessage
+        if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
         else{const link=await issueInterviewLinkToken(db,cfg,c,user);body=intakeVariable(messages.thanks,{name:answers.name,store:(await locationOf(db,c.store_id)).name})+'\n'+link.url}
         stage='complete'
       }

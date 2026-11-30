@@ -289,7 +289,7 @@ async function step(db:DB,cfg:Config,s:Location,c:Channel,run:ARun):Promise<AJob
       responded=!!reply.rowCount
     }
     const tags=branchRules(node).some(r=>r.condition==='tag')?await applicantTags(db,run):[]
-    const age=node.condition==='age_min'?await readApplicantAge(db,cfg,run):null
+    const age=['age_min','age_max'].includes(node.condition)?await readApplicantAge(db,cfg,run):null
     const states={booked:booking?.status==='confirmed',consent:!!contact?.notices,adult:false,age,
       responded,assigned:false}
     const passed=evaluateBranch(node,states,tags)

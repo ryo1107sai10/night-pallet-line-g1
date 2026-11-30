@@ -1,6 +1,6 @@
-import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate} from './interview-intake-template.mjs'
+import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel} from './interview-intake-template.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
-import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,validAgeThreshold,timelineActions} from './engine.mjs'
+import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,isAgeCondition,validAgeThreshold,timelineActions} from './engine.mjs'
 import {reorderGroups,reorderStep,adjacentMove} from './step-order.mjs'
 import {installStepDrag} from './step-drag.mjs'
 import {edgeTarget,incomingEdges,outgoingEdges,insertStep,insertAgeBranch,formatMinutes,timeUnit,tagKeys,copyFlow,bodyReplacement,compareFlows,simulationCases,routeSteps,stepBlock,pasteBlock,stepOutline,wizardFlow,reconnectEdge,moveStepBlock,selectOutlineRange} from './studio-tools.mjs'
@@ -15,7 +15,7 @@ const draftKey='night-pallet-studio-v1'
 const $=selector=>document.querySelector(selector)
 const icons={message:'✉',wait:'◷',branch:'⑂',tag:'◇',task:'✓',end:'■'}
 const purposes={customer:'顧客',recruitment:'採用'}
-const ordinaryConditions=Object.fromEntries(Object.entries(conditions).filter(([k])=>k!=='age_min'))
+const ordinaryConditions=Object.fromEntries(Object.entries(conditions).filter(([k])=>!isAgeCondition(k)))
 const waitTypes={delay:'前のステップから何分・何時間後',fixed:'指定した日時まで',business:'営業日・店舗締め',booking:'予約時刻の前'}
 const steps={draft:'下書き',tested:'テスト済み',approved:'承認済み'}
 const triggerText=key=>({form:'応募フォームを送信したとき',follow:'友だち追加したとき',interview_booked:'面談予約が確定したとき',interview_changed:'面談日程が変更されたとき',interview_cancelled:'面談予約が取り消されたとき',tag_added:'指定の採用タグが付いたとき',tag_campaign:'タグを選んで配信を開始したとき'}[key]??triggers[key]??key)
@@ -756,14 +756,14 @@ function addStep(edge,quickAge=false){
     edge=edges[0]
   }
   if(quickAge){
-    const id=newStepId(),next=insertAgeBranch(graph,edge,id,newStepId(),newStepId())
+    const id=newStepId(),next=insertAgeBranch(graph,edge,id,newStepId(),newStepId(),35,'age_max')
     if(!next)return announce('年齢分岐を追加できません。採用シナリオと空きステップ数を確認してください。',true)
     if($('#dialog').open)$('#dialog').close();update(()=>{graph=next;selection=id;tab='edit'});choosePiece('inspector');return
   }
   const target=edgeTarget(graph,edge)
   const menu=node('div',null,'insert-picker')
   if(graph.purpose==='recruitment'){
-    const age=button('',()=>addStep(edge,true),'insert-option');age.append(node('strong','⑂ 年齢で分岐'),node('small','年齢以上・未満または未回答で経路を分ける'));menu.append(age)
+    const age=button('',()=>addStep(edge,true),'insert-option');age.append(node('strong','⑂ 年齢で分岐'),node('small','上限年齢以下と条件外・未回答で経路を分ける'));menu.append(age)
   }
   if(stepClipboard?.store===store.id&&stepClipboard.purpose===graph.purpose){const paste=button('コピーしたステップを挿入（'+stepClipboard.block.nodes.length+'件）',()=>{const result=pasteBlock(graph,edge,stepClipboard.block,newStepId);if(!result)throw new Error('この位置にはコピーできません。終了ステップを除いた範囲を選んでください。');$('#dialog').close();update(()=>{graph=result.flow;selection=result.entry;tab='edit'});selectStep(result.entry)},'primary');menu.append(paste)}
   const descriptions={message:'LINEの本文を送る',wait:'時間や日付まで待つ',branch:'条件に応じて経路を分ける',tag:'タグを追加・解除する',task:'担当者への作業を作る',end:'この経路を終了する'}
@@ -852,7 +852,7 @@ function flowView() {
     const copy=node('span',null,'node-content')
     let detail=kinds[item.type]
     if(item.type==='wait')detail+=' · '+(item.mode==='delay'?formatMinutes(item.minutes):item.mode==='booking'?'予約の'+formatMinutes(item.minutes)+'前':waitTypes[item.mode])
-    if(item.type==='branch')detail+=' · '+(item.condition==='age_min'?`${item.minAge??'指定'}歳以上`:conditions[item.condition]??(item.condition==='all'?'すべての条件':item.condition==='any'?'いずれかの条件':'条件未設定'))+(item.condition==='tag'?'：'+(applicantTagOptions(item.tag)[item.tag]??item.tag):'')
+    if(item.type==='branch')detail+=' · '+(isAgeCondition(item.condition)?ageConditionLabel(item,'yes'):conditions[item.condition]??(item.condition==='all'?'すべての条件':item.condition==='any'?'いずれかの条件':'条件未設定'))+(item.condition==='tag'?'：'+(applicantTagOptions(item.tag)[item.tag]??item.tag):'')
     if(item.type==='branch'&&['all','any'].includes(item.condition))detail+='（'+branchRules(item).length+'件）'
     if(item.type==='message')detail+=' · '+(item.rich?({image:'画像付き',buttons:'ボタン付き',card:'カード'}[item.rich.kind])+' · ':'')+(item.category==='marketing'?'販促':graph.purpose==='recruitment'?'採用連絡':'業務案内')
     copy.append(node('strong',item.name||kinds[item.type]),node('small',detail+(item.id===graph.entry?' · 開始':'')))
@@ -980,11 +980,12 @@ function editStep() {
     if (item.mode==='business') wrap.append(field('何営業日後',item.days,set('days'),{type:'number',attributes:{min:'0'}}),field('営業日内の時刻',item.time,set('time'),{type:'time'}))
   }
   if (item.type==='branch') {
-    wrap.append(field('分岐する条件',item.condition,value=>update(()=>{const prev=branchRules(item);item.condition=value;if(value==='age_min'){item.minAge=18;delete item.rules;delete item.tag}else{delete item.minAge;if(['all','any'].includes(value)){item.rules=prev.filter(r=>r.condition!=='age_min');if(!item.rules.length)item.rules=[{condition:'booked'}];delete item.tag}else{delete item.rules;if(value==='tag')item.tag=prev.find(r=>r.condition==='tag')?.tag??'';else delete item.tag}}}),{items:{...(graph.purpose==='recruitment'?conditions:ordinaryConditions),all:'すべて満たす（AND）',any:'いずれか満たす（OR）'}}))
-    if(item.condition==='age_min'){
-      const card=node('section',null,'rule-row age-condition');card.append(node('strong','年齢条件（採用）'),node('p','応募フォームの「年齢」または「ご年齢」の回答を使用します。未回答・不明な年齢は未確認の経路になります。','field-hint'))
-      const quick=node('div',null,'row');for(const min of [18,20]){const b=button(min+'歳以上',()=>update(()=>{item.minAge=min}));b.setAttribute('aria-pressed',String(item.minAge===min));quick.append(b)}
-      card.append(quick,field('最低年齢（歳）',item.minAge??18,v=>update(()=>{item.minAge=v}),{type:'number',attributes:{min:'1',max:'120',step:'1'}}),node('p','条件を満たさない／未回答の方には、予約案内を送らず担当者による確認に進む設定をおすすめします。','field-hint'));wrap.append(card)
+    wrap.append(field('分岐する条件',item.condition,value=>update(()=>{const prev=branchRules(item);item.condition=value;if(isAgeCondition(value)){if(value==='age_max'){item.maxAge=item.maxAge??35;delete item.minAge}else{item.minAge=item.minAge??18;delete item.maxAge}delete item.rules;delete item.tag}else{delete item.minAge;delete item.maxAge;if(['all','any'].includes(value)){item.rules=prev.filter(r=>!isAgeCondition(r.condition));if(!item.rules.length)item.rules=[{condition:'booked'}];delete item.tag}else{delete item.rules;if(value==='tag')item.tag=prev.find(r=>r.condition==='tag')?.tag??'';else delete item.tag}}}),{items:{...(graph.purpose==='recruitment'?conditions:ordinaryConditions),all:'すべて満たす（AND）',any:'いずれか満たす（OR）'}}))
+    if(isAgeCondition(item.condition)){
+      const upper=item.condition==='age_max',key=upper?'maxAge':'minAge',suffix=upper?'歳以下':'歳以上'
+      const card=node('section',null,'rule-row age-condition');card.append(node('strong',upper?'上限年齢（採用）':'下限年齢（採用）'),node('p','応募フォームの「年齢」または「ご年齢」の回答を使用します。未回答・不明な年齢は未確認の経路になります。','field-hint'))
+      const quick=node('div',null,'row');for(const value of upper?[25,30,35,40]:[18,20]){const b=button(value+suffix,()=>update(()=>{item[key]=value}));b.setAttribute('aria-pressed',String(item[key]===value));quick.append(b)}
+      card.append(quick,field(upper?'上限年齢（歳）':'下限年齢（歳）',item[key]??'',v=>update(()=>{item[key]=v}),{type:'number',attributes:{min:'1',max:'120',step:'1'}}),node('p','条件外・未回答の方には、担当者による確認へ進む設定をおすすめします。','field-hint'));wrap.append(card)
     }
     if (item.condition==='tag') wrap.append(tagField('タグ名',item.tag,set('tag',false)))
     if(['all','any'].includes(item.condition)){
@@ -1121,7 +1122,7 @@ function resultView(wide=false) {
     simulation=null;matrix=null
     if(wide){show();renderTestWorkspace()}else show()
   },{items:{unbooked:'未予約・同意あり',booked:'予約済み',unverified:'年齢未確認',noConsent:'同意なし',stopped:'全配信停止',human:'有人対応中'}})
-  if(graph.purpose==='recruitment'&&graph.nodes.some(n=>n.type==='branch'&&n.condition==='age_min')){const age=field('テスト用の回答年齢（空欄＝未回答）',person.age??'',v=>set('age')(v===0?null:v),{type:'number',attributes:{min:'1',max:'120',step:'1',placeholder:'未回答'}});box.append(age)}
+  if(graph.purpose==='recruitment'&&graph.nodes.some(n=>n.type==='branch'&&isAgeCondition(n.condition))){const age=field('テスト用の回答年齢（空欄＝未回答）',person.age??'',v=>set('age')(v===0?null:v),{type:'number',attributes:{min:'1',max:'120',step:'1',placeholder:'未回答'}});box.append(age)}
   box.append(presets,field('シミュレーション開始日時（'+person.zone+'）',person.start,set('start'),{type:'datetime-local'}))
   const more=node('details')
   more.append(node('summary','対象者と配信条件'))
@@ -1219,7 +1220,7 @@ function stepDescription(flow,n){
     if(n.tagGuard)lines.push('送信直前条件：'+n.tagGuard.tag+(n.tagGuard.exclude.length?' ／ 除外 '+n.tagGuard.exclude.join('、'):'')+(n.tagGuard.booked===undefined?'':n.tagGuard.booked?' ／ 予約済み':' ／ 未予約'))
   }
   if(n.type==='wait')lines.push(n.mode==='delay'?formatMinutes(n.minutes)+'待機':n.mode==='booking'?'予約の'+formatMinutes(n.minutes)+'前':n.mode==='business'?n.days+'営業日後 '+n.time:n.time??'未設定')
-  if(n.type==='branch')lines.push((n.condition==='all'?'すべて（AND）':n.condition==='any'?'いずれか（OR）':'条件')+'：'+branchRules(n).map(r=>(r.condition==='age_min'?`${r.minAge}歳以上`:conditions[r.condition]??r.condition)+(r.condition==='tag'?'：'+r.tag:'')+(r.negated?' を満たさない':'')).join(' ／ '),ageConditionLabel(n,'yes')+' → '+name(n.yes),ageConditionLabel(n,'no')+' → '+name(n.no))
+  if(n.type==='branch')lines.push((n.condition==='all'?'すべて（AND）':n.condition==='any'?'いずれか（OR）':'条件')+'：'+branchRules(n).map(r=>(isAgeCondition(r.condition)?ageConditionLabel(r,'yes'):conditions[r.condition]??r.condition)+(r.condition==='tag'?'：'+r.tag:'')+(r.negated?' を満たさない':'')).join(' ／ '),ageConditionLabel(n,'yes')+' → '+name(n.yes),ageConditionLabel(n,'no')+' → '+name(n.no))
   else if(n.type!=='end')lines.push('次 → '+name(n.next))
   if(n.type==='tag')lines.push((n.action==='remove'?'解除':'追加')+'：'+n.tag)
   if(n.type==='task')lines.push(n.note)
@@ -1584,8 +1585,13 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
         if(key==='age'){
           const gate=node('section',null,'rule-row age-condition');gate.append(node('strong','年齢で分岐（任意）'),node('p','年齢の回答に応じて、そのまま面談案内に進むか担当者確認に分けます。未確認の方に予約URLを自動送信しません。','field-hint'))
           if(!draft.ageGate)gate.append(button('＋ 年齢で分岐を追加',()=>{draft.ageGate={...defaultAgeGate};changed=true;checked=false;draw()},'age-quick'))
-          else{const choices=node('div',null,'row');for(const min of [18,20]){const b=button(min+'歳以上',()=>{draft.ageGate.minAge=min;changed=true;checked=false;draw()});b.setAttribute('aria-pressed',String(draft.ageGate.minAge===min));choices.append(b)}
-            gate.append(choices,field('最低年齢（歳）',draft.ageGate.minAge,v=>{draft.ageGate.minAge=v;mark()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}),field('条件未満・未確認の方への案内',draft.ageGate.holdMessage,v=>{draft.ageGate.holdMessage=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}),button('年齢分岐を解除',()=>{delete draft.ageGate;changed=true;checked=false;draw()}))}
+          else{
+            const mode=draft.ageGate.maxAge!==undefined?(draft.ageGate.minAge!==undefined?'range':'upper'):'lower'
+            gate.append(field('年齢条件の種類',mode,v=>{if(v==='upper'){draft.ageGate.maxAge??=35;delete draft.ageGate.minAge}else if(v==='lower'){draft.ageGate.minAge??=18;delete draft.ageGate.maxAge}else{draft.ageGate.minAge??=18;draft.ageGate.maxAge??=35}changed=true;checked=false;draw()},{items:{upper:'上限を設定（指定年齢以下）',lower:'下限を設定（指定年齢以上）',range:'範囲を設定（下限・上限）'}}))
+            if(mode!=='lower'){const choices=node('div',null,'row');for(const max of [25,30,35,40]){const b=button(max+'歳以下',()=>{draft.ageGate.maxAge=max;changed=true;checked=false;draw()});b.setAttribute('aria-pressed',String(draft.ageGate.maxAge===max));choices.append(b)}gate.append(choices,field('上限年齢（歳）',draft.ageGate.maxAge,v=>{draft.ageGate.maxAge=v;mark()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))}
+            if(mode!=='upper')gate.append(field('下限年齢（歳）',draft.ageGate.minAge,v=>{draft.ageGate.minAge=v;mark()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))
+            gate.append(field('条件外・未確認の方への案内',draft.ageGate.holdMessage,v=>{draft.ageGate.holdMessage=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}),button('年齢分岐を解除',()=>{delete draft.ageGate;changed=true;checked=false;draw()}))
+          }
           fields.append(gate)
         }
       }
@@ -1600,7 +1606,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
     const stop=button('この型の自動案内を停止',async()=>{if(pending||!record.active)return;if(!confirm('この店舗のLINEトーク型だけを停止します。確定済みの予約は残ります。よろしいですか？'))return;pending=true;refreshButtons();try{record=await api(path+'/action','POST',{channel,revision:record.revision,action:'stop'});draft=structuredClone(record.draft);changed=false;checked=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw();announce('面談の基本の型を停止しました。')}finally{pending=false;refreshButtons()}})
     const reset=button('標準文面に戻す',()=>{if(confirm('編集欄を標準の文面に戻します。保存するまで変更は反映されません。')){if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;checked=false;draw()}})
     actions.append(reset,save,publish);if(record.active)actions.append(stop)
-    function refreshButtons(){save.disabled=pending||!changed&&!!record.revision||!!draft.ageGate&&(!validAgeThreshold(draft.ageGate.minAge)||!draft.ageGate.holdMessage.trim());publish.disabled=demo||pending||changed||!checked||!record.revision||!!record.readiness.length;stop.disabled=pending||!record.active;picker.querySelector('select').disabled=pending}
+    function refreshButtons(){save.disabled=pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());publish.disabled=demo||pending||changed||!checked||!record.revision||!!record.readiness.length;stop.disabled=pending||!record.active;picker.querySelector('select').disabled=pending}
     function refresh(){
       const example={name:'応募者サンプル',store:'店舗（サンプル）',booking:'11月30日 19:00'}
       preview.replaceChildren(node('h3',(isReturn?'ブロック解除時':'LINE')+'の流れ（架空のプレビュー）'));const messages=isReturn?unblockSettings(draft):draft;if(isReturn&&messages.mode==='off'){preview.append(node('p','ブロック解除時は自動案内を送信しません。','field-hint'));proofCheck.checked=checked;refreshButtons();return}
@@ -1608,7 +1614,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
       bubble('店舗',intakeVariable(messages.greeting,example));bubble('応募者','応募する',true);bubble('店舗',consentPrompt);bubble('応募者','通知ありで応募',true)
       if(draft.ageGate)preview.append(field('プレビュー用の年齢',previewAge,v=>{previewAge=v;checked=false;refresh()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))
       for(const [key,value] of [['name','応募者サンプル'],['station','サンプル駅'],['age',String(previewAge)]]){bubble('店舗',messages[key]);bubble('応募者',value,true)}
-      if(draft.ageGate){const passed=validAgeThreshold(previewAge)&&previewAge>=draft.ageGate.minAge;preview.append(node('p',draft.ageGate.minAge+'歳以上：面談案内 ／ 未満・未確認：担当者確認','field-hint'));if(!passed){bubble('店舗',draft.ageGate.holdMessage);proofCheck.checked=checked;refreshButtons();return}}
+      if(draft.ageGate){const passed=matchesIntakeAgeGate(draft.ageGate,previewAge);preview.append(node('p',intakeAgeLabel(draft.ageGate)+'：面談案内 ／ 条件外・未確認：担当者確認','field-hint'));if(!passed){bubble('店舗',draft.ageGate.holdMessage);proofCheck.checked=checked;refreshButtons();return}}
       bubble('店舗',intakeVariable(messages.thanks,example)+'\n［この店舗専用の予約URL］')
       bubble('予約確定',intakeVariable(draft.confirm,example)+'\n［予約の変更・キャンセル］'+(draft.faqUrl?'\n［よくある質問］':'')+(draft.mapUrl?'\n［お店の地図］':''))
       if(draft.reminder3h){bubble('3時間前',intakeVariable(draft.reminder,example)+'\n［OK］');bubble('応募者','OK',true)}

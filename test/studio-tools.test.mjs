@@ -74,3 +74,13 @@ test('年齢専用ボタンは既存経路を条件達成側に残し、未満�
   assert.equal(insertAgeBranch(starter('customer'),{owner:null,key:'entry'},'age','no','yes'),null)
   const invalid=structuredClone(draft);invalid.nodes.find(n=>n.id==='age-gate').yes='age-hold';assert.ok(validate(invalid,true).length)
 })
+
+
+test('上限年齢は境界を含み、上限超過・未確認を別経路にする',()=>{
+  const flow=starter('recruitment');flow.channel='test'
+  const draft=insertAgeBranch(flow,{owner:null,key:'entry'},'age-gate','age-hold','unused',30,'age_max')
+  const gate=draft.nodes.find(n=>n.id==='age-gate')
+  assert.equal(gate.maxAge,30);assert.equal(gate.yes,flow.entry);assert.deepEqual(validate(draft,true),[])
+  for(const [age,expected] of [[29,true],[30,true],[31,false],[null,false],['不明',false],['３０歳',true]])assert.equal(evaluateBranch(gate,{age},[]),expected)
+  assert.ok(validate({...draft,nodes:draft.nodes.map(n=>n.id===gate.id?{...gate,maxAge:0}:n)},true).length)
+})

@@ -204,3 +204,16 @@ test('面談までの基本型は年齢条件を満たす場合だけ予約URL�
   assert.match(latest(boundary).text,/\/reserve\//)
   await inbound(under,'unfollow');await inbound(under,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(under,'message','応募する');await inbound(under,'message','通知ありで応募');assert.equal(latest(under).text,settings.ageGate.holdMessage)
 })
+
+
+test('LINEトーク型の上限年齢と範囲指定を検証し、ブロック解除時も同じ上限で分ける',async()=>{
+  const old=expect(await call(url+'/'+connection),200),settings={...intakeTemplate,ageGate:{maxAge:30,holdMessage:'上限条件を担当者が確認します。'}}
+  expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings:{...settings,ageGate:{...settings.ageGate,minAge:31}}}}),400)
+  const saved=expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings}}),200)
+  expect(await call(url+'/action',{method:'POST',data:{channel:connection,revision:saved.revision,action:'publish'}}),200)
+  const boundary='U'+randomUUID().replaceAll('-',''),over='U'+randomUUID().replaceAll('-','')
+  for(const [who,age] of [[boundary,'30'],[over,'31']]){await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅');await inbound(who,'message',age)}
+  assert.match(latest(boundary).text,/\/reserve\//)
+  assert.equal(latest(over).text,settings.ageGate.holdMessage)
+  await inbound(over,'unfollow');await inbound(over,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(over,'message','応募する');await inbound(over,'message','通知ありで応募');assert.equal(latest(over).text,settings.ageGate.holdMessage)
+})

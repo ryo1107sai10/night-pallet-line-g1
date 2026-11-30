@@ -17,8 +17,8 @@ export function unblockSettings(settings){
   if(!custom||custom.mode!=='custom')return {...base,mode:custom?.mode==='off'?'off':'same'}
   return {...base,...custom,mode:'custom'}
 }
-// Optional minimum-age route, deliberately off in every existing template.
-export const defaultAgeGate=Object.freeze({minAge:18,holdMessage:'ご回答ありがとうございます。応募条件について確認が必要なため、担当者がご案内します。'})
+// Optional age-limit route, deliberately off in every existing template.
+export const defaultAgeGate=Object.freeze({maxAge:35,holdMessage:'ご回答ありがとうございます。応募条件について確認が必要なため、担当者がご案内します。'})
 export const consentPrompt='応募に必要な情報（氏名・最寄駅・年齢）を、店舗の採用・面談調整のために管理します。\n内容をご確認の上、応募方法を選んでください。\nLINEで確定通知・リマインドを希望しない場合も応募できます。\n途中で「応募取消」と送ると中止できます。'
 export const intakeVariable=(body,values)=>body.replace(/\{\{(store|name|booking)\}\}/g,(_,key)=>values[key]??'')
 export function normalizeAnswer(stage,raw){
@@ -26,3 +26,10 @@ export function normalizeAnswer(stage,raw){
   if(stage==='age'){const age=value.normalize('NFKC');return /^\d{1,3}$/.test(age)&&Number(age)>=1&&Number(age)<=120?String(Number(age)):null}
   return ['name','station'].includes(stage)&&value.length>0&&value.length<=80&&!/[\x00-\x1f\x7f]/.test(value)?value:null
 }
+
+export function validIntakeAgeGate(gate){
+  const valid=value=>Number.isInteger(value)&&value>=1&&value<=120
+  return !!gate&&(valid(gate.minAge)||valid(gate.maxAge))&&(gate.minAge===undefined||valid(gate.minAge))&&(gate.maxAge===undefined||valid(gate.maxAge))&&(gate.minAge===undefined||gate.maxAge===undefined||gate.minAge<=gate.maxAge)
+}
+export function matchesIntakeAgeGate(gate,age){return validIntakeAgeGate(gate)&&Number.isInteger(age)&&age>=1&&age<=120&&(gate.minAge===undefined||age>=gate.minAge)&&(gate.maxAge===undefined||age<=gate.maxAge)}
+export function intakeAgeLabel(gate){return [gate.minAge===undefined?null:gate.minAge+'歳以上',gate.maxAge===undefined?null:gate.maxAge+'歳以下'].filter(Boolean).join('・')||'年齢条件未設定'}
