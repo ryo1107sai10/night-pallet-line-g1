@@ -99,3 +99,8 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 .interview-app .interview-setting-check small{color:var(--muted);font-size:12px;line-height:1.5;font-weight:400}
 .interview-app .interview-recurring-card{padding:13px;border:1px solid #c8e4d9;border-radius:12px;background:#f0faf5}
 .interview-app .interview-recurring-card strong{color:#176647;overflow-wrap:anywhere}
+/* Form contents, particularly iOS datetime-local, must not expand the page. */
+.interview-app .time-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.interview-app .time-fields:has(> label[hidden]){grid-template-columns:minmax(0,1fr)}
+.interview-app .field,.interview-app .field input,.interview-app .field select{min-width:0;max-width:100%}
+@media(max-width:480px){.interview-app #availability .time-fields{grid-template-columns:minmax(0,1fr)}}
