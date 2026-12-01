@@ -25,9 +25,10 @@ try{
   if(Array.isArray(data.calendars)){
     status.textContent='Googleからカレンダー一覧を取得しました。連携先を選んでください。'
     const picker=document.querySelector('#google-picker');picker.hidden=false
-    drawCalendarPicker(picker,data,{connect:async calendar_id=>{
+    drawCalendarPicker(picker,data,{connect:async choice=>{
+      const calendar_id=choice.id
       const linked=await fetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google/shared',{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({calendar_id}),
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({calendar_id,...(choice.primary?{primary_selection:choice.primary_selection}:{})}),
       })
       const result=await linked.json()
       if(!linked.ok)throw new Error(result.message??'連携できませんでした。')

@@ -841,8 +841,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     addBlock(db,cfg,actor,idOf(req,'store'),keyOf(req),blockInput.parse(req.body)),201))
   api.delete(availability+'/blocks/:block',interviewStaff((db,actor,req)=>
     removeBlock(db,actor,idOf(req,'store'),idOf(req,'block'))))
-  api.post(availability+'/google/shared',interviewStaff((db,actor,req)=>
-    linkManagedCalendar(db,actor,idOf(req,'store'),managedCalendarInput.parse(req.body).calendar_id,google)))
+  api.post(availability+'/google/shared',interviewStaff((db,actor,req)=>{
+    const {calendar_id,primary_selection}=managedCalendarInput.parse(req.body)
+    return linkManagedCalendar(db,cfg,actor,idOf(req,'store'),calendar_id,google,primary_selection)
+  }))
   api.post(availability+'/google/shared/write',interviewStaff(async(db,actor,req)=>{
     const store=idOf(req,'store')
     const result=await enableManagedCalendarWrite(db,actor,store,google)
@@ -870,8 +872,8 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     const pending=await tx(pool,async db=>claimCalendarLink(db,await authorized(db),store,data.state))
     if(pending.calendar_id===calendarDiscoveryMarker){
       const calendars=await google.discoverCalendars(data.code,pending.verifier)
-      const result=await tx(pool,async db=>finishCalendarDiscovery(db,await authorized(db),store,data.state,google))
-      res.json({calendars,...result})
+      const result=await tx(pool,async db=>finishCalendarDiscovery(db,cfg,await authorized(db),store,data.state,google,calendars))
+      res.json(result)
       return
     }
     const refresh=await google.exchange(data.code,pending.verifier,pending.calendar_id,pending.write_requested)

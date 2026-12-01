@@ -13,7 +13,27 @@ const listScope='https://www.googleapis.com/auth/calendar.calendarlist.readonly'
 export const calendarDiscoveryMarker='__discover_shared_calendars__'
 const timestamp=z.iso.datetime({offset:true})
 export const calendarID=z.string().trim().max(250).regex(/^(?:primary|[A-Za-z0-9._+%#-]+@[A-Za-z0-9.-]+)$/)
-export const managedCalendarInput=z.strictObject({calendar_id:z.string().trim().toLowerCase().max(250).regex(/^[a-z0-9._+%#-]+@group\.calendar\.google\.com$/)})
+const groupCalendarID=/^[a-z0-9._+%#-]+@group\.calendar\.google\.com$/
+const managedCalendarID=z.string().trim().toLowerCase().max(250).regex(/^[a-z0-9._+%#-]+@[a-z0-9][a-z0-9.-]*[a-z0-9]$/)
+export const managedCalendarInput=z.strictObject({
+  calendar_id:managedCalendarID,
+  primary_selection:z.string().min(40).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional(),
+})
+type CalendarChoice={id:string;name:string;can_share:boolean;primary?:true}
+const primarySelectionContext=(actor:Actor,store:string)=>'calendar-primary-selection:'+actor.tenant_id+':'+store+':'+actor.id
+const primarySelectionTTL=60*60*1000
+const primarySelectionRequired=()=>new Fault(422,'GOOGLE_PRIMARY_SELECTION','メインカレンダーは「Googleからカレンダーを選ぶ」で対象アカウントを選択してから連携してください。')
+function primarySelection(cfg:Config,actor:Actor,store:string,id:string){
+  return seal(cfg,primarySelectionContext(actor,store),JSON.stringify({id,expires:Date.now()+primarySelectionTTL}))
+}
+function verifyPrimarySelection(cfg:Config,actor:Actor,store:string,id:string,proof: string|undefined){
+  if(!proof)throw primarySelectionRequired()
+  try{
+    const {id:chosen,expires}=z.strictObject({id:managedCalendarID,expires:z.number().int()}).parse(JSON.parse(unseal(cfg,primarySelectionContext(actor,store),proof)))
+    if(chosen===id&&expires>Date.now()&&expires<=Date.now()+primarySelectionTTL)return
+  }catch{/* Do not distinguish invalid, expired and another actor’s selection. */}
+  throw primarySelectionRequired()
+}
 export const googleCalendarInput=z.strictObject({calendar_id:calendarID})
 export const googleCalendarReturn=z.strictObject({state:opaque,code:z.string().min(1).max(4096)})
 export const blockInput=z.strictObject({starts_at:timestamp,ends_at:timestamp,note:z.string().trim().max(120)})
@@ -156,7 +176,7 @@ export class InterviewGoogle {
     // request access to event details, write access or calendar permissions.
     const tokens=await this.tokens({code,code_verifier:verifier,grant_type:'authorization_code',redirect_uri:this.redirect})
     if(tokens.scope&&!tokens.scope.split(' ').includes(listScope))throw new Fault(422,'GOOGLE_PERMISSION','Googleでカレンダー一覧の表示を許可してください。')
-    const calendars=new Map<string,{id:string;name:string;can_share:boolean}>()
+    const calendars=new Map<string,CalendarChoice>()
     let pageToken:string|undefined
     for(let page=0;page<8;page++){
       const url=new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList')
@@ -170,13 +190,18 @@ export class InterviewGoogle {
       })).optional()}).safeParse(data)
       if(!parsed.success)throw unavailable()
       for(const item of parsed.data.items??[]){
-        const candidate=managedCalendarInput.safeParse({calendar_id:item.id})
-        if(item.primary||!candidate.success||!['owner','writer','writerWithoutPrivateAccess','reader','freeBusyReader'].includes(item.accessRole))continue
-        const id=candidate.data.calendar_id
-        calendars.set(id,{id,name:(item.summaryOverride||item.summary||'名称未設定').slice(0,160),can_share:item.accessRole==='owner'})
+        const candidate=managedCalendarID.safeParse(item.id)
+        if(!candidate.success||!['owner','writer','writerWithoutPrivateAccess','reader','freeBusyReader'].includes(item.accessRole))continue
+        const id=candidate.data
+        // An email-style ID is only offered when Google identifies it as the
+        // selected user's primary calendar. Other users' personal calendars
+        // are not selectable simply because they appear in the list.
+        if(!groupCalendarID.test(id)&&!(item.primary&&item.accessRole==='owner'))continue
+        const primary=item.primary===true&&item.accessRole==='owner'
+        calendars.set(id,{id,name:(item.summaryOverride||item.summary||'名称未設定').slice(0,160),can_share:item.accessRole==='owner',...(primary?{primary:true as const}:{})})
       }
       pageToken=parsed.data.nextPageToken
-      if(!pageToken)return [...calendars.values()].sort((a,b)=>a.name.localeCompare(b.name,'ja'))
+      if(!pageToken)return [...calendars.values()].sort((a,b)=>Number(!!b.primary)-Number(!!a.primary)||a.name.localeCompare(b.name,'ja'))
     }
     throw new Fault(422,'GOOGLE_CALENDAR_LIST','カレンダー数が多いため一覧を取得できません。設定ページのURLを貼り付ける方法をご利用ください。')
   }
@@ -281,7 +306,7 @@ export async function beginCalendarLink(db:DB,actor:Actor,store:string,calendar:
   return {url}
 }
 
-export async function finishCalendarDiscovery(db:DB,actor:Actor,store:string,state:string,google:InterviewGoogle){
+export async function finishCalendarDiscovery(db:DB,cfg:Config,actor:Actor,store:string,state:string,google:InterviewGoogle,calendars:CalendarChoice[]){
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'google_calendar_enabled')
   if(actor.role!=='admin'||!google.canManageLink(store))throw forbidden()
@@ -293,7 +318,7 @@ export async function finishCalendarDiscovery(db:DB,actor:Actor,store:string,sta
   const record=await calendarRecord(db,store)
   const {rows:[location]}=await db.query<{name:string}>('SELECT name FROM store WHERE id=$1',[store])
   if(!location)throw missing()
-  return {account:google.managedAccount!,connected_calendar_id:shared?.calendar_id??record?.calendar_id??null,store_name:location.name}
+  return {calendars:calendars.map(c=>c.primary?{...c,primary_selection:primarySelection(cfg,actor,store,c.id)}:c),account:google.managedAccount!,connected_calendar_id:shared?.calendar_id??record?.calendar_id??null,store_name:location.name}
 }
 
 export async function claimCalendarLink(db:DB,actor:Actor,store:string,state:string){
@@ -343,14 +368,15 @@ async function sharedCalendarFor(db:DB,google:InterviewGoogle,store:string){
   return legacy?{calendar_id:legacy,managed:false,write_granted:false}:null
 }
 
-export async function linkManagedCalendar(db:DB,actor:Actor,store:string,calendar:string,google:InterviewGoogle){
+export async function linkManagedCalendar(db:DB,cfg:Config,actor:Actor,store:string,calendar:string,google:InterviewGoogle,proof?:string){
   if(actor.role!=='admin')throw forbidden()
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'google_calendar_enabled')
-  const unavailableLink=()=>new Fault(409,'GOOGLE_SHARED_CALENDAR','別の連携が設定済みです。店舗専用の未登録カレンダーを使用してください。')
+  const unavailableLink=()=>new Fault(409,'GOOGLE_SHARED_CALENDAR','別の連携が設定済みです。別店舗で使用していないカレンダーを選択してください。')
   const legacyOwner=google.legacyCalendarOwner(calendar)
   if(!google.canManageLink(store)||(legacyOwner&&legacyOwner!==store))throw unavailableLink()
   const previous=await managedCalendarRecord(db,store)
+  if(!groupCalendarID.test(calendar)&&previous?.calendar_id!==calendar)verifyPrimarySelection(cfg,actor,store,calendar,proof)
   if(previous?.write_granted&&previous.calendar_id!==calendar){
     const active=await db.query(`SELECT 1 FROM interview_google_sync g JOIN interview_booking b ON b.id=g.booking_id JOIN interview_slot s ON s.id=b.slot_id
       WHERE g.store_id=$1 AND s.ends_at>now() AND $2=ANY(g.calendars) LIMIT 1`,[store,previous.calendar_id])
@@ -380,7 +406,7 @@ export async function enableManagedCalendarWrite(db:DB,actor:Actor,store:string,
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'google_calendar_enabled')
   const current=await managedCalendarRecord(db,store)
-  if(!current||!google.canManageLink(store))throw new Fault(409,'GOOGLE_SHARED_CALENDAR','店舗専用カレンダーを先に連携してください。')
+  if(!current||!google.canManageLink(store))throw new Fault(409,'GOOGLE_SHARED_CALENDAR','先にこの店舗のGoogleカレンダーを連携してください。')
   const rejected=()=>new Fault(422,'GOOGLE_SHARED_WRITE_PERMISSION','Googleカレンダーの共有権限を「すべての予定の詳細の変更や表示ができます」（上から4番目）に設定してください。')
   try{if(!await google.managedWriterGranted(current.calendar_id))throw rejected()}catch{throw rejected()}
   await db.query('UPDATE interview_shared_calendar SET write_granted=true WHERE store_id=$1',[store])

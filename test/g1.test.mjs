@@ -315,7 +315,8 @@ before(async ()=>{
         items:[{id:'shared-2@group.calendar.google.com',summary:'別の店舗',accessRole:'reader'}]
       })
       return Response.json({nextPageToken:'next-page',items:[
-        {id:'personal@example.test',summary:'個人',primary:true,accessRole:'owner'},
+        {id:'personal@example.test',summary:'メイン店舗',primary:true,accessRole:'owner'},
+        {id:'another-person@example.test',summary:'他人のカレンダー',accessRole:'reader'},
         {id:'new-agency@group.calendar.google.com',summary:'元の名称',summaryOverride:'店舗用カレンダー',accessRole:'owner'},
         {id:'test@group.calendar.google.com',summary:'無効',accessRole:'none'}
       ]})
@@ -1932,21 +1933,22 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   const calendarSettings='/stores/'+agencyShop+'/interviews/availability'
   const otherCalendarSettings='/stores/'+storeId+'/interviews/availability'
   const businessCalendar='new-agency@group.calendar.google.com'
+  const primaryCalendar='personal@example.test'
   const account='calendar-reader@project.iam.gserviceaccount.com'
   const originalBusy=google.managedBusy
   const originalSharedCalendar=google.sharedCalendar,originalOwner=google.legacyCalendarOwner
   let sharedPermission=false
   google.managedAccount=account
   google.managedBusy=async id=>{
-    assert.equal(id,businessCalendar)
+    assert.ok([businessCalendar,primaryCalendar].includes(id))
     if(!sharedPermission)throw new Error('permission not granted')
     return []
   }
   try{
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).managed_calendar_account,account)
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).calendar_picker_available,true)
-    const startList=async()=>{
-      const result=expect(await post(calendarSettings+'/google/discover',admin,{}),200)
+    const startList=async(path=calendarSettings)=>{
+      const result=expect(await post(path+'/google/discover',admin,{}),200)
       const url=new URL(result.url)
       assert.equal(url.host,'accounts.google.com')
       assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
@@ -1960,10 +1962,19 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
     expect(await post(calendarSettings+'/google/complete',other,{state:listState,code:'test-calendar-list-code'}),404)
     expect(await post(otherCalendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),409)
     const listing=expect(await post(calendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),200)
-    assert.deepEqual(listing,{calendars:[
+    const [primaryChoice,...groups]=listing.calendars
+    const {primary_selection:proof,...primaryInfo}=primaryChoice
+    assert.match(proof,/^[A-Za-z0-9_-]{40,}$/)
+    assert.deepEqual(primaryInfo,{id:primaryCalendar,name:'メイン店舗',primary:true,can_share:true})
+    assert.deepEqual({...listing,calendars:groups},{calendars:[
       {id:businessCalendar,name:'店舗用カレンダー',can_share:true},
       {id:'shared-2@group.calendar.google.com',name:'別の店舗',can_share:false}
     ],account,connected_calendar_id:null,store_name:'エール新規契約検証店'})
+    assert.equal(expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar}),422).code,'GOOGLE_PRIMARY_SELECTION')
+    assert.equal(expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:(proof[0]==='A'?'B':'A')+proof.slice(1)}),422).code,'GOOGLE_PRIMARY_SELECTION')
+    assert.equal(expect(await post(otherCalendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:proof}),422).code,'GOOGLE_PRIMARY_SELECTION')
+    assert.equal(expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:'another-person@example.test',primary_selection:proof}),422).code,'GOOGLE_PRIMARY_SELECTION')
+    assert.equal(expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:proof}),422).code,'GOOGLE_SHARED_PERMISSION')
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.connected,false)
     expect(await post(calendarSettings+'/google/complete',admin,{state:listState,code:'test-calendar-list-code'}),409)
     const tenant=expect(await request('/session',{cookie:admin}),200).tenant
@@ -1977,13 +1988,28 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
     expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:businessCalendar}),422)
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.connected,false)
     sharedPermission=true
+    expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:proof}),200)
+    assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.calendar_id,primaryCalendar)
+    // A previously linked primary can be re-checked, but a new primary cannot
+    // be entered manually without the discovery proof.
+    expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar}),200)
+    const duplicateStore=expect(await post('/stores',admin,storeData('メインカレンダー重複検証店'),idempotency()),201).id
+    const duplicatePath='/stores/'+duplicateStore+'/interviews/availability'
+    const duplicateState=await startList(duplicatePath)
+    const duplicateList=expect(await post(duplicatePath+'/google/complete',admin,{state:duplicateState,code:'test-calendar-list-code'}),200)
+    expect(await post(duplicatePath+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:duplicateList.calendars[0].primary_selection}),409)
+    assert.equal(expect(await request(duplicatePath,{cookie:admin}),200).google.connected,false)
+    await tx(pool,async db=>{
+      await scope(db,tenant.id,agencyShop)
+      assert.deepEqual(await googleBusy(db,google,agencyShop,range,undefined,true),[])
+    })
     google.sharedCalendar=id=>id===agencyShop?businessCalendar:originalSharedCalendar.call(google,id)
     google.legacyCalendarOwner=id=>id===businessCalendar?agencyShop:originalOwner.call(google,id)
     expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:businessCalendar}),200)
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.calendar_id,businessCalendar)
     expect(await post('/stores/'+gamma.stores[0].id+'/interviews/availability/google/shared',admin,{calendar_id:businessCalendar}),404)
     expect(await post(otherCalendarSettings+'/google/shared',admin,{calendar_id:businessCalendar}),409)
-    expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:'personal@example.test'}),400)
+    expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar}),422)
     await tx(pool,async db=>{
       await scope(db,tenant.id,agencyShop)
       assert.deepEqual(await googleBusy(db,google,agencyShop,range,undefined,true),[])

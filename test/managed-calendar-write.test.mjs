@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {InterviewGoogle} from '../dist/interview-availability.js'
 
-test('共有連携は権限確認と書き込みを別の短期権限で実行し、予約の個人情報を送らない',async()=>{
+for(const [kind,calendar] of [['店舗専用','store-calendar@group.calendar.google.com'],['メイン','store-owner@example.test']]){
+test(kind+'カレンダーの共有連携は権限確認・登録・変更・取消を短期権限で実行する',async()=>{
   const account='calendar-reader@project.iam.gserviceaccount.com'
-  const calendar='store-calendar@group.calendar.google.com'
   const id='night1234abcd'
   const range={starts_at:new Date('2030-04-05T09:00:00Z'),ends_at:new Date('2030-04-05T09:30:00Z')}
   const issued=[],calls=[]
@@ -19,6 +19,7 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
       assert.equal(options.headers.Authorization,'Bearer https://www.googleapis.com/auth/calendar.acls.readonly')
       return Response.json({role,scope:{type:'user',value:account}})
     }
+    assert.ok(parsed.pathname.includes('/calendars/'+encodeURIComponent(calendar)+'/events'))
     assert.equal(options.headers.Authorization,'Bearer https://www.googleapis.com/auth/calendar.events')
     assert.equal(parsed.searchParams.get('sendUpdates'),'none')
     if(options.method==='DELETE'){exists=false;calls.push('DELETE');return new Response(null,{status:204})}
@@ -39,6 +40,7 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
   assert.deepEqual(issued,['https://www.googleapis.com/auth/calendar.acls.readonly','https://www.googleapis.com/auth/calendar.events'])
   assert.deepEqual(calls,['PATCH','POST','PATCH','DELETE'])
 })
+}
 
 test('本番共有方式のGoogle認証は一覧と空き時間の参照だけを許可し、個人OAuthの予定編集を要求しない',()=>{
   const account='store-calendar@project.iam.gserviceaccount.com'
