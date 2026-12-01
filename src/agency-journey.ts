@@ -1,4 +1,4 @@
-import {type Actor,type Config,type DB,automationForStore,scope} from './core.js'
+import {type Actor,type Config,type DB,automationForScopedStore,scope} from './core.js'
 import {storeHealth} from './store-health.js'
 import {channel,summary} from './line.js'
 import {locationOf} from './automation.js'
@@ -25,7 +25,7 @@ export async function agencyJourney(db:DB,cfg:Config,google:InterviewGoogle,acto
     channels.push({id:c.id,label:c.label,basic_id:c.basic_id,stopped:c.stopped,status:c.status,checks:c.checks})
   }
   const connected=channels.some(c=>!c.stopped&&c.status==='connected')
-  const processEnabled=automationForStore(cfg,store,actor.tenant_id),blockers=[]
+  const processEnabled=await automationForScopedStore(db,cfg,store,actor.tenant_id),blockers=[]
   if(!processEnabled)blockers.push({step:5,code:'server',message:'この店舗の自動配信処理がサーバーで許可されていません。管理窓口に連絡してください。'})
   if(!location.eligible_at)blockers.push({step:1,code:'eligibility',message:'店舗の許可・利用条件を確認して保存してください。'})
   if(!location.contract_active)blockers.push({step:5,code:'contract',message:'店舗の契約・LINE運用許可の確認を保存してください。'})

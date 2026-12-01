@@ -34,6 +34,7 @@ export async function platformTenants(db:DB,credential:string|undefined) {
   for(const id of targets){
     await scope(db,id,undefined,true)
     const {rows:[tenant]}=await db.query(`SELECT id,slug,legal_name,stopped,
+      (agency_operations_only OR EXISTS(SELECT 1 FROM platform_master p WHERE p.agency_id=tenant.id)) AS agency,
       (SELECT count(*)::int FROM store WHERE tenant_id=tenant.id) AS stores
       FROM tenant WHERE id=$1 AND NOT supervisor_only`,[id])
     if(tenant)result.push(tenant)

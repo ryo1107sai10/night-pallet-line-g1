@@ -516,7 +516,7 @@ function templateEditor(root,templates,path,refresh){
 }
 function acquisitionSettings(settings,path,refresh){
   const pane=el('section',null,'record')
-  pane.append(el('h3','店舗の採用機能設定'),el('p','エールのマスターは、この店舗の流入分析とリッチメニューを切り替えられます。通常の自動配信や契約状態は変更しません。'))
+  pane.append(el('h3','店舗の採用機能設定'),el('p','代理店マスターは、この店舗の流入分析とリッチメニューを切り替えられます。通常の自動配信や契約状態は変更しません。'))
   pane.append(form([field('流入分析を有効にする','sources','checkbox',settings.sources_enabled),field('リッチメニューを有効にする','menus','checkbox',settings.rich_menus_enabled)],'機能設定を保存',async values=>{
     await api(path+'/settings/acquisition','PATCH',{revision:settings.revision,sources_enabled:values.sources==='on',rich_menus_enabled:values.menus==='on'})
     await refresh('店舗の採用機能設定を保存しました。')
@@ -791,7 +791,7 @@ async function render(){
     return
   }
   if(tagsDisabled){content.replaceChildren(el('p','この店舗の応募・選考管理が無効です。北村さんの管理画面で有効にすると採用タグを利用できます。'));return}
-  if(formDisabled){content.replaceChildren(el('p','この店舗の応募フォーム機能は無効です。北村さんの管理画面で有効にすると、エールがフォームを管理できます。'));return}
+  if(formDisabled){content.replaceChildren(el('p','この店舗の応募フォーム機能は無効です。北村さんの管理画面で有効にすると、代理店がフォームを管理できます。'));return}
   const key=current
   const endpoint=['recruitment','campaigns','intake'].includes(key)?base+'/'+key:path+'/'+key
   if(tagFilters.store!==store.id)tagFilters={include:[],exclude:[],match:'all',page:1,store:store.id}

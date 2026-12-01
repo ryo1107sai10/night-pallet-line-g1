@@ -79,7 +79,7 @@ export function masterTeam(info, actions) {
         if(issued?.url&&!candidate.active){const value=el('input');value.readOnly=true;value.value=issued.url;value.setAttribute('aria-label',`担当者 ${i+1} の専用招待リンク`);row.append(value,button('この担当者の専用リンクをコピー',event=>run(event.currentTarget,async()=>{await navigator.clipboard.writeText(issued.url);status.textContent='本人専用の招待リンクをコピーしました。'}),'secondary'))}
         if(candidate.active&&!candidate.approved&&actions.pairApproveCandidate){
           const activate=button('この担当者だけ先に有効化',event=>{
-            if(!confirm(`${candidate.email} を今すぐエールの全店舗管理マスターに追加します。前任者と残りの招待は維持します。進めますか？`))return
+            if(!confirm(`${candidate.email} を今すぐこの法人の全店舗管理マスターに追加します。前任者と残りの招待は維持します。進めますか？`))return
             run(event.currentTarget,()=>actions.pairApproveCandidate({id:info.pair.id,target:candidate.id}))
           },'primary');activate.disabled=masters.length>=limit;row.append(activate)
           if(activate.disabled)row.append(el('p','現在は空き枠がありません。全員登録後、引き継ぎを確定してください。','muted'))

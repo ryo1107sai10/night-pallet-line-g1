@@ -1,7 +1,7 @@
 import {resolveRichButtons} from '../public/studio/message-format.mjs'
 import type pg from 'pg'
 import { localPart, nextWindow, renderMessage, waitUntil, evaluateBranch } from '../public/studio/engine.mjs'
-import { audit, automationForStore, conflict, Fault, newId, scope, seal, tx, unseal, type Actor,type Config,type DB,type Route } from './core.js'
+import { audit, automationForScopedStore, conflict, Fault, newId, scope, seal, tx, unseal, type Actor,type Config,type DB,type Route } from './core.js'
 import { automaticRelationshipReady, channel, channelCredentials, channelReady, summary, type Channel, type LineAPI } from './line.js'
 import { customerById, emitDelivery, endCustomerRuns, ensureCustomer, stopFromLine, type Customer } from './customer.js'
 import { handoffUntil } from './line-handoff.js'
@@ -95,7 +95,7 @@ export async function updateAutomation(db:DB,cfg:Config,actor:Actor,id:string,in
   await lockDispatch(db,actor.tenant_id)
   const location=await locationOf(db,id)
   if(input.enabled){
-    if(!automationForStore(cfg,id,actor.tenant_id))throw new Fault(409,'AUTOMATION_SERVER_DISABLED','この店舗の配信処理がまだ許可されていません。管理窓口に確認してください。')
+    if(!await automationForScopedStore(db,cfg,id,actor.tenant_id))throw new Fault(409,'AUTOMATION_SERVER_DISABLED','この店舗の配信処理がまだ許可されていません。管理窓口に確認してください。')
     if(!input.contract)throw new Fault(409,'AUTOMATION_CONTRACT_REQUIRED','先に店舗の契約とLINE運用許可を確認してください。')
     if(!location.eligible_at)throw new Fault(409,'AUTOMATION_ELIGIBILITY_REQUIRED','先に店舗の利用適格性を確認して保存してください。')
   }

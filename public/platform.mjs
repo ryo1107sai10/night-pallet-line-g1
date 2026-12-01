@@ -50,39 +50,43 @@ const date = value => new Intl.DateTimeFormat('ja-JP',{dateStyle:'short',timeSty
   .format(new Date(value))
 
 const registrationForm = document.querySelector('#registration-form')
-let registrationKey
+const selector=document.querySelector('#agency-select')
+const directoryDetail=document.querySelector('#agency-directory-detail')
+let records=[],selectedId='',teamVersion=0,health,registrationKey
+const storageKey='night-platform-selected-agency'
+function good(message){notice.textContent=message;notice.classList.remove('error')}
+function button(text,fn,cls='secondary'){const b=element('button',text,cls);b.type='button';b.onclick=fn;return b}
+function invitationCard(root,info,company){
+  const label=element('label','本人専用の招待リンク')
+  const input=document.createElement('input');input.type='text';input.readOnly=true;input.value=info.url;input.autocomplete='off';label.append(input)
+  root.replaceChildren(element('strong',company+' · 法人ID '+(info.login_id??records.find(r=>r.id===selectedId)?.slug??'')),
+    element('p',info.email+' ｜ 有効期限 '+date(info.expires_at),'muted'),label,
+    button('招待リンクをコピー',async()=>{try{await navigator.clipboard.writeText(info.url);good('本人専用の招待リンクをコピーしました。')}catch{input.focus();input.select();good('リンクを選択しました。コピーして本人に渡してください。')}}),
+    element('p',info.requires_approval?'本人登録後、この画面でマスターの有効化を行ってください。':'本人がリンクから登録したら、そのまま法人IDでログインできます。','muted'),
+    element('p','招待リンクは24時間有効・一度限り使用できます。対象者本人にのみ共有してください。','muted'))
+  root.hidden=false
+}
 registrationForm.onsubmit = async event => {
   event.preventDefault()
-  const button = registrationForm.querySelector('button[type=submit]')
-  const data = Object.fromEntries(new FormData(registrationForm))
-  const fingerprint = JSON.stringify(data)
-  if (registrationForm.attempt !== fingerprint) {
-    registrationForm.attempt = fingerprint
-    registrationKey = crypto.randomUUID()
-  }
-  button.disabled = true
-  try {
-    const result = await platformApi('/registrations','POST',data,registrationKey)
-    const out = document.querySelector('#registration-result')
-    out.textContent = [
-      '法人ID（ログイン用）　'+result.tenant.slug,
-      '招待コード　'+result.invite.invite_code,
-      '認証アプリ設定キー　'+result.invite.setup_key,
-      '招待の期限（日本時間）　'+date(result.invite.expires_at),
-      'ログイン画面　'+result.urls.master,
-      'Webhook URL　'+result.urls.webhook_format,
-      '',
-      '招待コードと設定キーをエール担当者へ安全な方法で渡してください。',
-      '担当者がログインすると、店舗のセットアップ手順が始まります。',
-    ].join('\n')
-    out.hidden = false
-    notice.textContent = '登録しました。招待を発行しています。'
-    notice.classList.remove('error')
-    await loadProgress()
-  } catch (error) { report(error) }
-  finally { button.disabled = false }
+  const submit=registrationForm.querySelector('button[type=submit]')
+  const formData=new FormData(registrationForm)
+  const data={legal_name:String(formData.get('legal_name')).trim(),email:String(formData.get('email')).trim(),
+    password_only:formData.get('login_policy')==='password'}
+  const id=String(formData.get('slug')).trim(),store=String(formData.get('store_name')).trim()
+  if(id)data.slug=id
+  if(store)data.store_name=store
+  const fingerprint=JSON.stringify(data)
+  if(registrationForm.attempt!==fingerprint){registrationForm.attempt=fingerprint;registrationKey=crypto.randomUUID()}
+  submit.disabled=true
+  try{
+    const result=await platformApi('/agencies','POST',data,registrationKey)
+    await reloadTenants(result.tenant.id)
+    invitationCard(document.querySelector('#registration-result'),{...result.invitation,login_id:result.tenant.slug},result.tenant.legal_name)
+    registrationForm.reset();registrationForm.attempt=null
+    good('代理店を登録し、法人IDと代表マスターの招待リンクを発行しました。')
+    await Promise.all([loadProgress(),health?.reload()])
+  }catch(error){report(error)}finally{submit.disabled=false}
 }
-
 const progressList = document.querySelector('#registration-progress')
 async function loadProgress() {
   const tenants = await platformApi('/registrations/progress')
@@ -135,43 +139,129 @@ async function loadProgress() {
 }
 document.querySelector('#progress-refresh').onclick = () => loadProgress().catch(report)
 
-function drawTenantList(records){
-  tenants.replaceChildren()
-  for (const tenant of records) {
-    const row=element('li',null,'record')
-    const detail=element('div',null,'onboarding-store')
-    detail.append(element('strong',tenant.legal_name),element('span',tenant.stores+'店舗 · 法人ID '+tenant.slug,'muted'))
-    if (tenant.stopped) detail.append(element('span','配信停止中','status bad'))
-    const open=element('button','契約店舗の管理を開く')
-    open.type='button'
-    open.onclick=async()=>{
-      open.disabled=true
-      try {
-        const result=await platformApi('/tenants/'+tenant.id+'/enter','POST')
-        location.assign(result.url)
-      } catch (error) { report(error) }
-      finally { open.disabled=false }
-    }
-    row.append(detail,open)
-    tenants.append(row)
-  }
+async function enterTenant(id,store){
+  const result=await platformApi('/tenants/'+id+'/enter','POST')
+  location.assign(result.url+(store?'?store='+encodeURIComponent(store):''))
 }
-try {
-  const [{actor},records]=await Promise.all([platformApi('/session'),platformApi('/tenants')])
+function drawTenantList(){
+  selector.replaceChildren(new Option('代理店を選択',''),...records.map(r=>new Option(r.legal_name+' · '+r.slug+'（'+r.stores+'店舗）',r.id)))
+  selector.value=selectedId
+  tenants.replaceChildren()
+  const current=records.find(r=>r.id===selectedId)
+  if(!current){tenants.append(element('li','管理する代理店を選択してください。','muted'));return}
+  const row=element('li',null,'record'),detail=element('div',null,'onboarding-store')
+  detail.append(element('strong',current.legal_name),element('span','法人ID '+current.slug+' · '+current.stores+'店舗','muted'))
+  if(current.stopped)detail.append(element('span','配信停止中','status bad'))
+  row.append(detail,button('契約店舗の管理を開く',async()=>{try{await enterTenant(current.id)}catch(error){report(error)}},'primary'))
+  tenants.append(row)
+}
+const roleNames={admin:'全店舗管理マスター',manager:'店舗運用担当者',recruiter:'採用担当者',sales:'営業担当者',reporter:'閲覧担当者'}
+async function loadTeam(){
+  const selected=selectedId,version=++teamVersion
+  directoryDetail.hidden=!selected
+  if(!selected)return
+  directoryDetail.replaceChildren(element('h2','選択中の代理店'),element('p','読み込んでいます…','muted'))
+  try{
+    const state=await platformApi('/agencies/'+selected+'/team')
+    if(version!==teamVersion||selected!==selectedId)return
+    renderTeam(state)
+  }catch(error){if(version===teamVersion)report(error)}
+}
+function renderTeam(state){
+  const id=state.company.id,root=directoryDetail
+  const result=element('div',null,'record stack');result.hidden=true
+  const heading=element('div',null,'onboarding-store')
+  heading.append(element('strong',state.company.legal_name),element('span','法人ID '+state.company.slug,'muted'),
+    element('span','全店舗管理 '+state.master_count+'/'+state.master_limit+'名','status'))
+  root.replaceChildren(element('h2','代理店別の店舗・担当者管理'),heading,element('h3','契約店舗（'+state.stores.length+'）'))
+  const storeList=element('ul',null,'onboarding-list')
+  for(const store of state.stores){
+    const row=element('li',null,'record');row.append(element('strong',store.name),button('店舗管理を開く',async()=>{try{await enterTenant(id,store.id)}catch(e){report(e)}}));storeList.append(row)
+  }
+  if(!state.stores.length)storeList.append(element('li','契約店舗は未登録です。マスターが登録後に追加できます。','muted'))
+  root.append(storeList,button('契約店舗の管理を開く',async()=>{try{await enterTenant(id)}catch(e){report(e)}},'primary'),element('h3','担当者・招待の状況'))
+  const inviteList=element('ul',null,'onboarding-list')
+  const issue=async(data,control,idem=crypto.randomUUID())=>{
+    control.disabled=true
+    try{
+      const info=await platformApi('/agencies/'+id+'/invite','POST',data,idem)
+      if(selectedId===id){await loadTeam();const out=directoryDetail.querySelector('[data-invite-result]');if(out&&selectedId===id){invitationCard(out,{...info,login_id:state.company.slug},state.company.legal_name)}}
+      good('本人専用の招待リンクを発行しました。')
+      await loadProgress()
+      return true
+    }catch(e){report(e);return false}finally{control.disabled=false}
+  }
+  for(const member of state.members){
+    const item=element('li',null,'record stack'),line=element('div',null,'onboarding-store')
+    const status=member.disabled?'無効':member.is_pending&&member.activated?'本人登録済・有効化待ち':member.in_pair&&!member.is_master&&member.activated?'引き継ぎ承認待ち':member.activated?(member.role==='admin'&&!member.is_master?'権限なし':'有効'):member.expires_at&&Date.parse(member.expires_at)>Date.now()?'招待中':'期限切れ・未登録'
+    line.append(element('strong',member.email),element('span',roleNames[member.role]??member.role,'muted'),element('span',status,'status'+(status==='有効'?' good':'')))
+    item.append(line)
+    if(member.role!=='admin')item.append(element('p','担当店舗：'+member.stores.map(s=>state.stores.find(st=>st.id===s)?.name??'割当店舗').join('、'),'muted'))
+    if(state.company.agency&&!member.disabled&&!member.activated&&!member.in_pair&&(member.is_master||member.is_pending&&state.pending_mode==='add'||['manager','recruiter'].includes(member.role))){
+      const reissue=button('招待リンクを再発行',()=>issue({email:member.email,role:member.role==='admin'?'master':member.role,stores:member.role==='admin'?[]:member.stores},reissue));item.append(reissue)
+    }
+    if(state.company.agency&&member.is_pending&&member.activated&&!member.disabled&&state.pending_mode==='add'){
+      const approve=button('全店舗管理を有効にする',async()=>{
+        if(!confirm(member.email+' をこの法人の全店舗管理マスターに追加します。既存マスターは維持します。'))return
+        approve.disabled=true
+        try{await platformApi('/agencies/'+id+'/approve','POST',{target:member.id});good('この法人のマスターを有効化しました。');await Promise.all([loadTeam(),loadProgress()])}catch(e){report(e)}finally{approve.disabled=false}
+      },'primary');item.append(approve)
+    }
+    inviteList.append(item)
+  }
+  if(!state.members.length)inviteList.append(element('li','担当者は未登録です。','muted'))
+  root.append(inviteList,button('担当者・進捗を更新',()=>Promise.all([loadTeam(),loadProgress()]).catch(report)))
+  if(!state.company.agency){root.append(element('p','従来の法人です。既存の権限を変更せず、契約店舗の管理画面から運用してください。','muted'));return}
+  root.append(element('h3','担当者への招待リンクを発行'))
+  const form=document.createElement('form');form.className='stack'
+  const emailLabel=element('label','担当者のメールアドレス'),emailInput=document.createElement('input')
+  emailInput.name='email';emailInput.type='email';emailInput.maxLength=254;emailInput.required=true;emailInput.autocomplete='off';emailLabel.append(emailInput)
+  const roleLabel=element('label','権限'),roleSelect=document.createElement('select')
+  roleSelect.name='role';roleSelect.append(new Option('全店舗管理マスター（最大3名）','master'),new Option('店舗運用担当者（選択店舗のみ）','manager'),new Option('採用担当者（選択店舗のみ）','recruiter'));roleLabel.append(roleSelect)
+  const fields=element('fieldset');fields.append(element('legend','担当店舗'))
+  for(const store of state.stores){const label=element('label',store.name,'check'),check=document.createElement('input');check.type='checkbox';check.name='stores';check.value=store.id;label.prepend(check);fields.append(label)}
+  if(!state.stores.length)fields.append(element('p','店舗を登録してから担当者を招待してください。','muted'))
+  const hint=element('p',null,'muted')
+  const submit=element('button','選択中の法人で招待リンクを発行','primary');submit.type='submit'
+  function roleChanged(){
+    const master=roleSelect.value==='master';fields.hidden=master;fields.disabled=master
+    hint.textContent=master?(state.master_count>=state.master_limit?'現在は3名の上限です。交代は契約店舗の管理画面で行います。':state.pair_pending||state.pending_mode?'進行中の招待・引き継ぎを完了してから追加してください。':'追加マスターは本人登録後に有効化します。'):'選択した店舗のみにアクセスできます。認証アプリの設定が必要です。'
+    submit.disabled=master?(state.master_count>=state.master_limit||state.pair_pending||!!state.pending_mode):!state.stores.length
+  }
+  roleSelect.onchange=roleChanged;roleChanged()
+  let invitationAttempt=null
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const data={email:emailInput.value.trim(),role:roleSelect.value,stores:roleSelect.value==='master'?[]:[...fields.querySelectorAll('input:checked')].map(x=>x.value)}
+    if(data.role!=='master'&&!data.stores.length){report(new Error('担当店舗を選択してください。'));return}
+    const signature=JSON.stringify(data);if(invitationAttempt?.signature!==signature)invitationAttempt={signature,key:crypto.randomUUID()}
+    if(await issue(data,submit,invitationAttempt.key))invitationAttempt=null;else roleChanged()
+  }
+  result.dataset.inviteResult='true';root.append(form,result);form.append(emailLabel,roleLabel,fields,hint,submit)
+  if(state.pair_pending||state.pending_mode==='replace')root.append(element('p','引き継ぎ中の担当者は「契約店舗の管理を開く」→「マスター管理・引き継ぎ」で操作してください。','muted'))
+}
+async function reloadTenants(preferred){
+  records=await platformApi('/tenants')
+  const candidate=preferred||selectedId||sessionStorage.getItem(storageKey)||records[0]?.id
+  selectedId=records.some(r=>r.id===candidate)?candidate:records[0]?.id??''
+  if(selectedId)sessionStorage.setItem(storageKey,selectedId)
+  drawTenantList();await loadTeam()
+}
+document.querySelector('#agency-refresh').onclick=()=>Promise.all([reloadTenants(),loadProgress(),health?.reload()]).catch(report)
+selector.onchange=()=>{selectedId=selector.value;if(selectedId)sessionStorage.setItem(storageKey,selectedId);drawTenantList();document.querySelector('#registration-result').hidden=true;loadTeam().catch(report)}
+try{
+  const [{actor}]=await Promise.all([platformApi('/session'),reloadTenants()])
   document.querySelector('#account').textContent=actor.organization+' · '+actor.display_name
   mountPiyomaru('platform')
-  if (!records.length) notice.textContent='管理を担当する会社が登録されていません。'
-  else mountTour('platform',{enter:async()=>(await platformApi('/tenants/'+records[0].id+'/enter','POST')).url})
-  drawTenantList(records)
-  const health=mountStoreHealth(document.getElementById('platform-health'),{
+  if(!records.length)notice.textContent='管理を担当する会社が登録されていません。'
+  else mountTour('platform',{enter:async()=>(await platformApi('/tenants/'+selectedId+'/enter','POST')).url})
+  health=mountStoreHealth(document.getElementById('platform-health'),{
     load:()=>platformApi('/store-health'),
     probe:row=>platformApi('/store-health/'+row.tenant+'/'+row.id+'/probe','POST',{}),
     accept:(row,data)=>platformApi('/store-health/'+row.tenant+'/'+row.id+'/acceptance','POST',data),
-    open:async(row,destination)=>{try{await platformApi('/tenants/'+row.tenant+'/enter','POST');location.assign('/platform/tenants/'+row.tenant+healthDestination(row,destination,true))}catch(e){report(e)}},
+    open:async(row,destination)=>{try{await platformApi('/tenants/'+row.tenant+'/enter','POST');sessionStorage.setItem(storageKey,row.tenant);location.assign('/platform/tenants/'+row.tenant+healthDestination(row,destination,true))}catch(e){report(e)}},
     diagnose:row=>window.dispatchEvent(new CustomEvent('npl:piyomaru-diagnose',{detail:{store:row.id}}))
   })
-  window.addEventListener('npl:piyomaru-store-created',()=>{
-    Promise.all([platformApi('/tenants').then(drawTenantList),loadProgress(),health?.reload()]).catch(report)
-  })
+  window.addEventListener('npl:piyomaru-store-created',()=>Promise.all([reloadTenants(),loadProgress(),health?.reload()]).catch(report))
   await loadProgress()
-} catch (error) { report(error) }
+}catch(error){report(error)}

@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { GoogleAuth, OAuth2Client } from 'google-auth-library'
 import type pg from 'pg'
 import { z } from 'zod'
-import { automationForStore, type Config, type Route } from './core.js'
+import { automationForRoute, type Config, type Route } from './core.js'
 import { processChannelEvents } from './jobs.js'
 import type { LineAPI } from './line.js'
 import { deliverService } from './service-delivery.js'
@@ -72,7 +72,7 @@ export function lineDispatchFromEnvironment(cfg: Config): LineDispatch | undefin
 export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput) {
   const {rows: [r]} = await pool.query<Route>(
     'SELECT * FROM channel_route WHERE id=$1', [input.channel])
-  if (!r || !automationForStore(cfg,r.store_id,r.tenant_id) ||
+  if (!r || !await automationForRoute(pool,cfg,r.store_id,r.tenant_id) ||
       r.module_channel_id && r.module_channel_id !== cfg.lineModule?.id) return
   if (input.source === 'webhook') await processChannelEvents(pool,cfg,r)
   const finishBefore = Date.now() + 18000

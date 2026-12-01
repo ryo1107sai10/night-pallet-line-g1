@@ -1,7 +1,7 @@
 import type { Request } from 'express'
 import { z } from 'zod'
 import { liveTriggers, simulate, validate } from '../public/studio/engine.mjs'
-import { audit, automationForStore, conflict, Fault, missing, keyed, newId, once, purpose, revision, seal, text, uuid, type Actor, type Config, type DB } from './core.js'
+import { audit, automationForScopedStore, conflict, Fault, missing, keyed, newId, once, purpose, revision, seal, text, uuid, type Actor, type Config, type DB } from './core.js'
 
 import { channel, channelReady, evidence, testDeliveryConfirmed } from './line.js'
 import { lockDispatch } from './dispatch-lock.js'
@@ -172,7 +172,7 @@ export async function scenarioReadiness(context:Context,cfg:Config,id:string){
   const assess=async (g:Graph)=>{
     const issues:{code:string;message:string;target:'line'|'settings'|'forms'|'interviews'|'tags';severity:'stop'|'blocked'|'advice'}[]=[]
     const add=(code:string,message:string,target:typeof issues[number]['target'],severity:typeof issues[number]['severity']='blocked')=>issues.push({code,message,target,severity})
-    if(!automationForStore(cfg,store,actor.tenant_id))add('process','サーバーの自動配信がこの店舗では有効ではありません。','settings')
+    if(!await automationForScopedStore(db,cfg,store,actor.tenant_id))add('process','サーバーの自動配信がこの店舗では有効ではありません。','settings')
     if(!loc.contract_active)add('contract','店舗の契約・配信許可を確認してください。','settings')
     if(!loc.eligible_at)add('eligibility','店舗の利用条件の確認が未完了です。','settings')
     if(!loc.auto_enabled||!loc.auto_enabled_at)add('automation','店舗の自動配信がオフです。','settings')

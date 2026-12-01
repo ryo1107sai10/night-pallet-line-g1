@@ -1,4 +1,4 @@
-import {audit,automationForStore,conflict,digest,Fault,forbidden,missing,scope,type Actor,type Config,type DB} from './core.js'
+import {audit,automationForScopedStore,conflict,digest,Fault,forbidden,missing,scope,type Actor,type Config,type DB} from './core.js'
 import {channel,channelCredentials,connectionProgress,type LineAPI} from './line.js'
 import {googleBusy,type InterviewGoogle} from './interview-availability.js'
 import {platformPrincipal,supervisedTenantIds} from './platform.js'
@@ -54,7 +54,7 @@ async function healthRows(db:DB,tenant:string,only:string){
  FROM store s JOIN tenant t ON t.id=s.tenant_id WHERE s.tenant_id=$1 AND ($2::uuid IS NULL OR s.id=$2) ORDER BY s.name,s.id`,[tenant,only??null])
  return rows
 }
-function makeView(cfg:Config,google:InterviewGoogle,tenant:string,r:HealthRow,verified:Map<string,boolean>):HealthView{
+function makeView(processEnabled:boolean,google:InterviewGoogle,tenant:string,r:HealthRow,verified:Map<string,boolean>):HealthView{
  const fingerprint=digest(JSON.stringify([tenant,r.id,r.revision,r.tenant_revision,r.channels.map(c=>[c.id,c.revision,c.generation,c.stopped,verified.get(c.id)===true]),r.calendar??google.sharedCalendar(r.id)??null,r.published_fingerprint]))
  const probe=r.probe?.fingerprint===fingerprint?r.probe:null
  const probeCurrent=!!probe&&Date.now()-new Date(probe.checked_at).getTime()<86400000
@@ -62,7 +62,7 @@ function makeView(cfg:Config,google:InterviewGoogle,tenant:string,r:HealthRow,ve
  const active=r.channels.filter(c=>!c.stopped),connected=active.filter(c=>verified.get(c.id))
  const lineOK=active.length>0&&connected.length===active.length&&probe?.line_status!=='issue'&&probe?.line_status!=='partial'
  const calOK=r.google_calendar_enabled&&linked&&probe?.calendar_status!=='issue'
- const automation=r.contract_active&&r.eligible&&r.auto_enabled&&r.auto_started&&!r.stopped&&automationForStore(cfg,r.id,tenant)
+ const automation=r.contract_active&&r.eligible&&r.auto_enabled&&r.auto_started&&!r.stopped&&processEnabled
  const checks=[
   check('contract','契約・採用機能',r.contract_active&&r.eligible&&r.recruitment_enabled?'ready':'action',r.contract_active&&r.eligible&&r.recruitment_enabled?'契約・利用条件・採用機能は確認済み。':'契約・利用条件・採用機能を確認してください。','store'),
   check('line','公式LINE',lineOK?'ready':'action',!r.channels.length?'採用LINEが未登録です。':probe?.line_status==='issue'?'最新の疎通照合で問題が見つかりました。':probe?.line_status==='partial'?'一部の接続について実照合が未完了です。個別のLINE設定を確認してください。':active.length===0?'登録LINEが停止中です。':connected.length!==active.length?`稼働対象 ${active.length}件中 ${connected.length}件が接続検収済み。`:probe?.line_status==='ok'?'接続検収・直近の疎通照合ともに確認済み。':`接続検収済み ${connected.length}件。最新の疎通は「実際の接続を確認」で照合できます。`,'line'),
@@ -89,7 +89,7 @@ async function tenantHealth(db:DB,cfg:Config,google:InterviewGoogle,tenant:strin
    const [r]=await healthRows(db,tenant,id)
    if(!r)continue
    const all=await connectionProgress(db),verified=new Map(all.map(c=>[c.id,c.verified]))
-   result.push(makeView(cfg,google,tenant,r,verified))
+   result.push(makeView(await automationForScopedStore(db,cfg,r.id,tenant),google,tenant,r,verified))
  }
  return result
 }

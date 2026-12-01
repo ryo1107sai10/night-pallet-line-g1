@@ -364,7 +364,7 @@ test('2名の個別招待リンクは独立し、両名が本人登録するま�
   const infoB=expect(await post('/auth/master/enrollment',null,{invite:b}),200)
   assert.equal(infoA.email,firstEmail);assert.equal(infoB.email,secondEmail);assert.notEqual(infoA.setup_key,infoB.setup_key);assert.ok(infoA.qr.startsWith('data:image/png;base64,'))
   assert.equal(infoA.login_id,tenant)
-  const enrollmentPage=await send('/master/enrollment/');assert.equal(enrollmentPage.status,200);assert.match(await enrollmentPage.text(),/エールのマスター登録/)
+  const enrollmentPage=await send('/master/enrollment/');assert.equal(enrollmentPage.status,200);assert.match(await enrollmentPage.text(),/代理店担当者の登録/)
   expect(await post('/agency-master/pair/confirm',oldCookie,{id:pair.id}),409)
   expect(await post('/agency-master/invite',oldCookie,{address:'conflict@example.test',mode:'add'},idempotency()),409)
   expect(await post('/auth/activate',null,{invite:a,password:pass,code:await previousCode(infoA.setup_key)}),200)

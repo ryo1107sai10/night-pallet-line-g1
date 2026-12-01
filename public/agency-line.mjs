@@ -127,7 +127,7 @@ function storeChanged(wantedChannel){
 }
 try{
   const session=await request('/session')
-  if(!session.actor.agency||session.actor.role!=='admin'){location.replace('/staff/');throw new Error('エールのマスター専用画面です。')}
+  if(!session.actor.agency||session.actor.role!=='admin'){location.replace('/staff/');throw new Error('代理店マスター専用画面です。')}
   $('line-account').textContent=session.actor.email
   store.replaceChildren(...session.stores.map(item=>new Option(item.name,item.id)))
   if(!session.stores.length)throw new Error('管理する店舗がありません。')

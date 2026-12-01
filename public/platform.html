@@ -22,21 +22,27 @@
     </div>
     <p id="notice" role="status"></p>
     <section class="panel">
-      <h2>管理会社</h2>
+      <h2>代理店・法人IDの切り替え</h2>
+      <p class="muted">法人IDごとに契約店舗と担当者を分けて管理します。北村さんはどの代理店も切り替えて運用を確認できます。</p>
+      <div class="actions"><a class="studio-link" href="#agency-registration">＋ 新しい代理店を登録</a><button type="button" class="secondary" id="agency-refresh">一覧を更新</button></div>
+      <label>管理する代理店<select id="agency-select" aria-label="管理する代理店"><option value="">代理店を選択</option></select></label>
       <ul class="onboarding-list" id="tenants"></ul>
     </section>
-    <section class="panel" id="platform-health" hidden></section>
-    <section class="panel">
-      <h2>新規登録</h2>
-      <p class="muted">法人名・店舗名・エール担当者のメールアドレスだけで登録を始められます。法人と店舗の作成、担当者への招待、初期設定（基本機能と面談受付時間 18:00〜24:00）の適用までを一括で行います。店舗の詳しい設定は、招待を受け取ったエール担当者が管理画面のセットアップ手順で決めます。</p>
-      <form id="registration-form">
-        <label>法人名<input name="legal_name" maxlength="120" required></label>
-        <label>店舗名<input name="store_name" maxlength="100" required></label>
-        <label>エール担当者のメールアドレス<input name="email" type="email" maxlength="254" required></label>
-        <button type="submit">登録して招待を発行</button>
+    <section class="panel" id="agency-directory-detail" hidden></section>
+    <section class="panel" id="agency-registration">
+      <h2>新しい代理店を登録</h2>
+      <p class="muted">代理店名と代表担当者のメールで法人IDと本人専用招待リンクを発行します。契約店舗がまだなくても登録できます。</p>
+      <form id="registration-form" class="stack">
+        <label>代理店名（法人名）<input name="legal_name" maxlength="120" required placeholder="例：株式会社〇〇"></label>
+        <label>法人ID（任意）<input name="slug" maxlength="48" pattern="[A-Za-z0-9](?:[A-Za-z0-9]|-){1,47}" autocapitalize="off" autocomplete="off" placeholder="空欄なら自動発行"><small class="muted">2〜48文字の英数字・ハイフン。大文字・小文字は区別しません。</small></label>
+        <label>代表マスターのメールアドレス<input name="email" type="email" maxlength="254" required></label>
+        <label>最初の契約店舗名（任意）<input name="store_name" maxlength="100" placeholder="契約後に追加できます"></label>
+        <label>代理店マスターのログイン方式<select name="login_policy"><option value="mfa">メール・パスワード＋認証アプリ（推奨）</option><option value="password">メール・パスワードのみ（エールと同じ）</option></select></label>
+        <button type="submit">法人IDを発行して招待リンクを作成</button>
       </form>
-      <pre id="registration-result" hidden></pre>
+      <div id="registration-result" class="record stack" hidden></div>
     </section>
+    <section class="panel" id="platform-health" hidden></section>
     <section class="panel">
       <h2>登録の進捗</h2>
       <p class="muted">どの店舗の登録がどこで止まっているかを確認できます。承認のための画面ではありません。</p>

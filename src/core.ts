@@ -24,11 +24,21 @@ export const automationForStore=(cfg:Config,store:string,tenant?:string)=>
     cfg.automationStore===store||cfg.automationStores?.includes(store)===true||
     (!!tenant&&cfg.automationTenants?.includes(tenant)===true)
   )
-export async function automationForScopedStore(db:DB,cfg:Config,store:string){
-  if(automationForStore(cfg,store))return true
-  if(!cfg.external||!cfg.automation||!cfg.automationTenants?.length)return false
-  const {rows:[entry]}=await db.query<{tenant_id:string}>('SELECT tenant_id FROM store WHERE id=$1',[store])
-  return automationForStore(cfg,store,entry?.tenant_id)
+export async function automationForScopedStore(db:DB,cfg:Config,store:string,tenant?:string){
+  if(automationForStore(cfg,store,tenant))return true
+  if(!cfg.external||!cfg.automation)return false
+  // Only an existing store in the current tenant scope can use a supervisor's
+  // agency-registration allowance. Do not remove or broaden the static allowlist.
+  const {rows:[entry]}=await db.query<{tenant_id:string;agency_allowed:boolean}>(`SELECT s.tenant_id,
+    EXISTS(SELECT 1 FROM platform_registration r JOIN tenant t ON t.id=r.tenant_id
+      WHERE r.tenant_id=s.tenant_id AND r.automation_allowed AND t.agency_operations_only AND NOT t.supervisor_only) AS agency_allowed
+    FROM store s WHERE s.id=$1 AND ($2::uuid IS NULL OR s.tenant_id=$2)`,[store,tenant??null])
+  return !!entry&&(entry.agency_allowed||automationForStore(cfg,store,entry.tenant_id))
+}
+export async function automationForRoute(pool:pg.Pool,cfg:Config,store:string,tenant:string){
+  if(automationForStore(cfg,store,tenant))return true
+  if(!cfg.external||!cfg.automation)return false
+  return tx(pool,async db=>{await scope(db,tenant,store);return automationForScopedStore(db,cfg,store,tenant)})
 }
 
 export class Fault extends Error {

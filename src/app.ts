@@ -1,3 +1,4 @@
+import {agencyRegistrationInput,directoryInviteInput,createAgencyRegistration,directoryTeam,issueDirectoryInvite,approveDirectoryMaster} from './agency-directory.js'
 import {agencyJourney} from './agency-journey.js'
 import {agencyEnrollmentPath,agencyEnrollmentInput,readAgencyEnrollment} from './agency-enrollment.js'
 import {piyomaruInfo,configurePiyomaru,askPiyomaru,createPiyomaruJob,readPiyomaruJob,actPiyomaruJob,piyoSettingInput,piyoQuestionInput,piyoJobInput,piyoActionInput,piyoNoteInput,rememberPiyomaruNote,removePiyomaruNote} from './piyomaru.js'
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import type pg from 'pg'
 import { z } from 'zod'
 import {
-  type Actor, type Config, type DB, Fault, audit, automationForStore, conflict, forbidden, email, newId, once, purpose, revision,
+  type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, email, newId, once, purpose, revision,
   route, scope, text, tx, uuid,
 } from './core.js'
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
@@ -109,10 +110,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     if (!dispatch) return
     try {
       let allowed=automationForStore(cfg,store)
-      if(!allowed&&cfg.automationTenants?.length){
+      if(!allowed&&cfg.external&&cfg.automation){
         const {rows:[route]}=await pool.query<{tenant_id:string}>(
           'SELECT tenant_id FROM channel_route WHERE id=$1 AND store_id=$2',[channel,store])
-        allowed=automationForStore(cfg,store,route?.tenant_id)
+        allowed=!!route&&await automationForRoute(pool,cfg,store,route.tenant_id)
       }
       if(allowed)await dispatch.wake({channel,source})
     }catch { console.warn('LINE dispatch enqueue failed; scheduled worker will recover') }
@@ -404,6 +405,21 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   })
   api.get('/platform/tenants',async(req,res)=>{
     res.json(await tx(pool,db=>platformTenants(db,platformCredential(req))))
+  })
+  api.post('/platform/agencies',async(req,res)=>{
+    const data=agencyRegistrationInput.parse(req.body)
+    res.status(201).json(await tx(pool,async db=>createAgencyRegistration(db,cfg,await platformPrincipal(db,platformCredential(req)),data,keyOf(req))))
+  })
+  api.get('/platform/agencies/:tenant/team',async(req,res)=>{
+    res.json(await tx(pool,db=>directoryTeam(db,platformCredential(req),idOf(req,'tenant'))))
+  })
+  api.post('/platform/agencies/:tenant/invite',async(req,res)=>{
+    const data=directoryInviteInput.parse(req.body)
+    res.status(201).json(await tx(pool,db=>issueDirectoryInvite(db,cfg,platformCredential(req),idOf(req,'tenant'),data,keyOf(req))))
+  })
+  api.post('/platform/agencies/:tenant/approve',async(req,res)=>{
+    const {target}=z.strictObject({target:uuid}).parse(req.body)
+    res.json(await tx(pool,db=>approveDirectoryMaster(db,platformCredential(req),idOf(req,'tenant'),target)))
   })
   api.post('/platform/registrations',async(req,res)=>{
     const data=registrationInput.parse(req.body)
@@ -1066,7 +1082,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     const {rows:jobs}=await db.query(`SELECT j.id,j.status,j.reason,j.line_request_id,j.first_attempt_at,
       j.node_id,j.category FROM automatic_send j ORDER BY first_attempt_at DESC LIMIT 60`)
     const {rows:notes}=await db.query(`SELECT kind,node_id,detail,occurred_at FROM delivery_note WHERE kind<>'studio_visit' ORDER BY id DESC LIMIT 60`)
-    return {...settings,process_enabled:automationForStore(cfg,settings.id,_actor.tenant_id),jobs,notes}
+    return {...settings,process_enabled:await automationForScopedStore(db,cfg,settings.id,_actor.tenant_id),jobs,notes}
   }))
   api.patch('/stores/:store/automation',inStore(async(db,actor,req)=>{
     requireAdmin(actor)
@@ -1082,7 +1098,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     requireAgencyMaster(actor)
     const store=idOf(req,'store'),loc=await locationOf(db,store),features=await storeFeatures(db,store)
     return {revision:features.revision,eligible_at:loc.eligible_at,contract_active:loc.contract_active,
-      auto_enabled:loc.auto_enabled,monthly_limit:loc.monthly_limit,process_enabled:automationForStore(cfg,store,actor.tenant_id),
+      auto_enabled:loc.auto_enabled,monthly_limit:loc.monthly_limit,process_enabled:await automationForScopedStore(db,cfg,store,actor.tenant_id),
       features:recruitmentSetupView(features)}
   }))
   api.get(recruitmentSetup+'/journey',inStore(async(db,actor,req)=>{requireAgencyMaster(actor);return agencyJourney(db,cfg,google,actor,idOf(req,'store'))}))

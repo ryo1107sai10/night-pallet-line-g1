@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
-import {audit,automationForStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
+import {audit,automationForScopedStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {channel,channelReady,type Channel} from './line.js'
 import {locationOf} from './automation.js'
 import {lockDispatch} from './dispatch-lock.js'
@@ -86,7 +86,7 @@ export async function changeIntake(db:DB,cfg:Config,actor:Actor,store:string,inp
   actorCheck(actor);await lockDispatch(db,actor.tenant_id);const c=await forStore(db,store,input.channel),row=await record(db,c)
   if(!row||row.revision!==input.revision)throw conflict()
   if(input.action==='publish'){
-    if(!automationForStore(cfg,c.store_id,c.tenant_id))throw new Fault(409,'INTAKE_NOT_READY','この店舗の実配信は無効です。')
+    if(!await automationForScopedStore(db,cfg,c.store_id,c.tenant_id))throw new Fault(409,'INTAKE_NOT_READY','この店舗の実配信は無効です。')
     const issues=await intakeReadiness(db,c)
     if(issues.length)throw new Fault(409,'INTAKE_NOT_READY',issues[0])
     const formId=row.form_id??newId()
@@ -124,7 +124,7 @@ export async function intakePhrase(db:DB,cfg:Config,c:Channel,eventId:string,use
 }
 export async function intakeDispatchReady(db:DB,c:Channel,cfg:Config,userKey:string){
   const f=await storeFeatures(db,c.store_id),loc=await locationOf(db,c.store_id)
-  if(!automationForStore(cfg,c.store_id,c.tenant_id)||!channelReady(c)||c.stopped||loc.stopped||loc.tenant_stopped||!loc.contract_active||!loc.eligible_at||!loc.auto_enabled||
+  if(!await automationForScopedStore(db,cfg,c.store_id,c.tenant_id)||!channelReady(c)||c.stopped||loc.stopped||loc.tenant_stopped||!loc.contract_active||!loc.eligible_at||!loc.auto_enabled||
     !f.recruitment_enabled||!f.forms_enabled||!f.interviews_enabled||!f.token_interviews_enabled||!f.reminders_enabled)return false
   if(await handoffUntil(db,c.id,userKey))return false
   const {rowCount}=await db.query("SELECT 1 FROM inbox_thread i JOIN store s ON s.id=i.store_id WHERE i.channel_id=$1 AND i.user_key=$2 AND i.purpose='recruitment' AND i.state='handling' AND s.inbox_enabled",[c.id,userKey])

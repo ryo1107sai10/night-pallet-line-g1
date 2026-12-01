@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import {z} from 'zod'
-import {audit,automationForStore,conflict,Fault,forbidden,missing,newId,once,scope,seal,text,tx,unseal,uuid,type Actor,type Config,type DB} from './core.js'
+import {audit,automationForScopedStore,conflict,Fault,forbidden,missing,newId,once,scope,seal,text,tx,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {authenticatePlatformWorkspace,enterPlatformTenant,platformPrincipal,supervisedTenantIds,platformWorkspace} from './platform.js'
 import {storeFeatures,saveStoreFeatures} from './store-features.js'
 import {saveInterviewHours} from './interviews.js'
@@ -244,7 +244,7 @@ async function inspectJob(db:DB,cfg:Config,credential:string|undefined,p:Actor,j
   const {rows:[slots]}=await db.query<{present:boolean}>(`SELECT EXISTS(SELECT 1 FROM interview_slot s WHERE s.store_id=$1 AND s.channel_id=$2 AND s.method='onsite'
     AND s.published AND s.starts_at>now() AND NOT EXISTS(SELECT 1 FROM interview_booking b WHERE b.slot_id=s.id AND b.status='confirmed')) AS present`,[store.id,chosen?.id??null])
   const profile=requiredFeatures.every(k=>features[k])
-  const allowAutomation=automationForStore(cfg,store.id,actor.tenant_id)
+  const allowAutomation=await automationForScopedStore(db,cfg,store.id,actor.tenant_id)
   const ready=store.auto_enabled&&store.contract_active&&store.eligible&&allowAutomation&&!store.stopped
   const steps=[
     {topic:'store' as const,label:'店舗と採用機能を準備',done:profile,description:profile?'必要な店舗機能が有効です。':'必要な採用機能を準備できます。'},

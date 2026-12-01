@@ -515,7 +515,7 @@ function lineNavigationPanel(store, current, registration) {
 
 let recentMasterInvite,recentPairInvite
 function masterPanel(info) {
-  const team=panel('エールのマスター管理・引き継ぎ',masterTeam(info,{
+  const team=panel('代理店のマスター管理・引き継ぎ',masterTeam(info,{
     inviteResult:recentMasterInvite,refresh:()=>refresh(),pairResult:recentPairInvite,
     pairInvite:async data=>{recentPairInvite=await api('/agency-master/pair/invite','POST',data,true);await refresh();feedback('専用リンクをそれぞれ本人だけに渡してください。')},
     pairExtend:async data=>{const result=await api('/agency-master/pair/extend','POST',data,true);recentPairInvite={...result,candidates:[...(recentPairInvite?.id===result.id?recentPairInvite.candidates:[]),...result.candidates]};await refresh();feedback('3人目の専用リンクを本人だけに渡してください。')},
