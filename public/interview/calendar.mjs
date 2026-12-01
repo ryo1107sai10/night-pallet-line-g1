@@ -40,14 +40,14 @@ function item(slot,zone){
 export async function mountInterview(root,service) {
   root.classList.add('interview-app')
   let data,start,selected,existing,complete
-  let stage='select',busy=false,message='',name='',contactEmail=''
+  let stage='select',busy=false,message='',name='',contactEmail='',pending=null,pendingState='pending',pollTimer
 
   function show(focus=false){
     if(!data) return
     const heading=el('header',null,'hero')
     heading.append(el('h1','面談予約'),el('p',data.store+(service.demo?' · 操作デモ':' · 採用窓口')))
-    const flow=el('ol',null,'flow')
-    for(const [index,[step,title]] of [['select','日時選択'],['confirm','内容確認'],['done','完了']].entries()){
+    const flow=el('ol',null,service.requiresLineConfirmation?'flow line-confirm-flow':'flow')
+    for(const [index,[step,title]] of (service.requiresLineConfirmation?[['select','日時選択'],['confirm','内容確認'],['pending','LINEで確認'],['done','完了']]:[['select','日時選択'],['confirm','内容確認'],['done','完了']]).entries()){
       const badge=el('li')
       if(stage===step)badge.setAttribute('aria-current','step')
       badge.append(el('b',String(index+1)),el('span',title))
@@ -59,6 +59,7 @@ export async function mountInterview(root,service) {
     if(stage==='select')body.append(calendar(),selection())
     if(stage==='confirm')body.append(confirmation(),help())
     if(stage==='done')body.append(done(),help())
+    if(stage==='pending')body.append(pendingPane())
     if(stage==='cancel')body.append(cancelPane(),help())
     root.replaceChildren(heading,flow,notice,body)
     if(service.demo)root.append(el('footer','デモ用の空き枠です。操作内容はこのブラウザにのみ保存されます。'))
@@ -81,7 +82,7 @@ export async function mountInterview(root,service) {
 
   function help(){
     const guide=box('面談のご案内')
-    guide.append(el('p','所要時間は枠を選ぶと確認できます。会場案内は予約確定後に表示されます。'))
+    guide.append(el('p',service.requiresLineConfirmation?'所要時間は枠を選ぶと確認できます。会場案内は予約確定後のLINEでご確認ください。':'所要時間は枠を選ぶと確認できます。会場案内は予約確定後に表示されます。'))
     if(stage!=='done')guide.append(el('p',service.guest?
       '確定後は、このブラウザの「自分の面談」から日程変更・取消ができます。':
       '確定後は「自分の面談」から日程変更・取消ができます。'))
@@ -205,7 +206,9 @@ export async function mountInterview(root,service) {
     const next=action('予約内容を確認する',()=>{
       message='';stage='confirm';show(true)
     },'primary interview-review')
-    next.disabled=!selected
+    const activeBooking=service.requiresLineConfirmation&&!existing&&data.bookings.some(b=>b.status==='confirmed'&&Date.parse(b.starts_at)>Date.now())
+    next.disabled=!selected||activeBooking
+    if(activeBooking)panel.append(el('p','確定済みの面談があります。下の「日程変更」または「取り消す」をお使いください。'))
     panel.append(next)
     if(existing)panel.append(action('日程変更をやめる',()=>{existing=null;selected=null;message='';show()}))
     const list=el('section')
@@ -248,7 +251,7 @@ export async function mountInterview(root,service) {
         form.append(contact,el('p','メールアドレスは店舗が面談の連絡に使用します。','small'))
       }
     }
-    const submit=el('button',existing?'この日時に変更する':'この日時で面談を確定する','primary')
+    const submit=el('button',service.requiresLineConfirmation?'LINEに確認を送る':existing?'この日時に変更する':'この日時で面談を確定する','primary')
     submit.type='submit'
     form.append(el('p','他の方の予約状況により、確定時に空き枠を再確認します。'),
       group(action('日時選択に戻る',()=>{stage='select';message='';show(true)}),submit))
@@ -264,6 +267,7 @@ export async function mountInterview(root,service) {
           existing=existing&&data.bookings.find(booking=>booking.id===existing.id&&booking.status==='confirmed')
           selected=null;stage='select';message=error.message;show(true);return
         }
+        if(complete?.pending){startPending(complete);return}
         message='';stage='done';show(true)
       },submit)
     }
@@ -274,10 +278,35 @@ export async function mountInterview(root,service) {
   function cancelPane(){
     const pane=box('面談を取り消しますか？')
     pane.append(item(complete,data.timezone),group(action('戻る',()=>{stage='select';show(true)}),
-      action('取り消しを確定する',event=>run(async()=>{
+      action(service.requiresLineConfirmation?'LINEに取消の確認を送る':'取り消しを確定する',event=>run(async()=>{
         complete=await service.change(complete.id,{action:'cancel',revision:complete.revision})
+        if(complete?.pending){startPending(complete);return}
         stage='done';message='';show(true)
       },event.currentTarget),'primary')))
+    return pane
+  }
+
+  function startPending(request){
+    pending=request;pendingState='pending';stage='pending';message='';show(true)
+    clearTimeout(pollTimer)
+    const check=async()=>{
+      try{
+        const response=await service.requestStatus(pending.id)
+        pendingState=response.state
+        if(stage==='pending'&&pendingState!=='pending')show()
+      }catch{if(stage==='pending'&&Date.parse(pending.expires_at)<=Date.now()){pendingState='expired';show()}}
+      if(stage==='pending'&&pendingState==='pending')pollTimer=setTimeout(check,3000)
+    }
+    pollTimer=setTimeout(check,1500)
+  }
+  function pendingPane(){
+    const labels={pending:'LINEで確認してください',confirmed:'手続きが完了しました',failed:'手続きは成立していません',rejected:'確認が拒否されました',expired:'確認期限が切れました'}
+    const pane=box(labels[pendingState]||labels.failed)
+    const line=el('a',pendingState==='pending'?'LINEを開いて確認する':'LINEで予約リンクを再発行する','interview-line-action')
+    line.href=pendingState==='pending'?service.lineChat:service.reissue
+    pane.append(el('p',pendingState==='pending'?'元の応募者のLINEに確認メッセージが届きます。10分以内に「この内容を確定」を押してください。まだ予約は成立していません。':
+      pendingState==='confirmed'?'LINEで確認された手続きが完了しました。詳細はLINEでご確認ください。':'予約は変更されていません。LINEから新しいリンクを取得してやり直してください。'),line)
+    if(pendingState==='pending')pane.append(el('p','違う日時・身に覚えのない操作はLINEの「拒否する」を押してください。空き枠は確定時に再確認します。'))
     return pane
   }
 

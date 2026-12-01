@@ -13,12 +13,12 @@ import { rememberContact } from './rich-menus.js'
 import { queueService } from './service-delivery.js'
 import { recordSource } from './sources.js'
 
-// D2: トークン有効期限は3時間。D3: 引換後のセッション有効期限は2時間。
-export const LINK_TOKEN_TTL_SECONDS = 3 * 3600
+// D2: トークン有効期限は24時間。D3: 引換後のセッション有効期限は2時間。
+export const LINK_TOKEN_TTL_SECONDS = 24 * 3600
 export const LINK_SESSION_TTL_SECONDS = 2 * 3600
 
 // シナリオ本文の差し込み変数。テスト送信では本文にこのマーカーを残して封緘し、
-// 送信直前に受信者ごとの実URLへ置き換える（発行は送信時点＝期限は送信から3時間）。
+// 送信直前に受信者ごとの実URLへ置き換える（発行は送信時点＝期限は送信から24時間）。
 export const INTERVIEW_LINK_MARKER = '{{interview_link}}'
 
 export const redeemInput = z.strictObject({ token: opaque })
@@ -88,15 +88,20 @@ export async function issueInterviewLinkToken(db: DB, cfg: Config, c: Channel, u
   const applicantKey = keyed(cfg, 'interview:' + c.id + ':' + user)
   const subject = subjectFor(c, applicantKey)
   await rememberContact(db, cfg, c, user, subject)
-  return createLinkToken(db, cfg, c, { user_key: userKey(cfg, c, user), applicant_key: applicantKey, source_id: sourceId })
+  const {rows:[active]}=await db.query<{id:string}>(`SELECT b.id FROM interview_booking b JOIN interview_slot s ON s.id=b.slot_id
+    WHERE b.channel_id=$1 AND b.applicant_key=$2 AND b.status='confirmed' AND s.starts_at>now()`,[c.id,applicantKey])
+  return createLinkToken(db, cfg, c, { user_key: userKey(cfg, c, user), applicant_key: applicantKey, source_id: sourceId,booking_id:active?.id })
 }
 
 // フローA: リッチメニューの postback を受けたワーカーから呼ぶ。呼び出し側のトランザクション内で実行する。
 export async function issueInterviewLink(db: DB, cfg: Config, c: Channel, user: string, sourceId?: string) {
   const applicantKey = keyed(cfg, 'interview:' + c.id + ':' + user)
   const subject = subjectFor(c, applicantKey)
+  // Repeated taps do not revoke a link or send another notification within one minute.
+  const recent=await db.query(`SELECT 1 FROM interview_link_token WHERE channel_id=$1 AND applicant_key=$2 AND created_at>now()-interval '1 minute'`,[c.id,applicantKey])
+  if(recent.rowCount)return
   const link = await issueInterviewLinkToken(db, cfg, c, user, sourceId)
-  const body = '面談予約のご案内です。下記のURLからご希望の日時をお選びください（有効期限: 発行から3時間）。\n' + link.url
+  const body = '面談予約のご案内です。下記のURLから日時を選び、LINEの確認ボタンを押すと確定します。予約済みの場合は変更・取消に進めます（有効期限: 発行から24時間）。\n' + link.url
   await queueService(db, cfg, subject, {
     kind: 'interview_link', object: link.id, revision: 1, due: new Date(), expiry: link.expires, body,
   })
@@ -143,15 +148,14 @@ export async function redeemInterviewLink(pool: pg.Pool, cfg: Config, connection
     if (row.generation !== c.generation) throw linkInvalid()
     // 流入元の帰属は、本人確認が成立した時点で記録する（項目4）。
     await recordSource(db, subjectFor(c, row.applicant_key), row.source_id ?? undefined)
-    // 同一リンクから有効なセッションは常に1本だけにする（再引換で旧セッションを失効させる）。
-    await db.query('DELETE FROM interview_session WHERE channel_id=$1 AND link_token_hash=$2',
-      [c.id, digest(raw)])
+    // 転送先がリンクを開いても本人のブラウザーを追い出さない。確定はLINE本人に限定する。
+    // Browser sessions cannot confirm a reservation; re-opening does not invalidate another browser.
     const session = token()
     await db.query(`INSERT INTO interview_session
       (token_hash,tenant_id,store_id,channel_id,generation,applicant_key,expires_at,audience,link_token_hash)
       VALUES($1,$2,$3,$4,$5,$6,now()+$7*interval '1 second','token',$8)`,
       [digest(session), c.tenant_id, c.store_id, c.id, c.generation, row.applicant_key,
-        LINK_SESSION_TTL_SECONDS, digest(raw)])
+        Math.min(LINK_SESSION_TTL_SECONDS,Math.max(1,Math.floor((+row.expires_at-Date.now())/1000))), digest(raw)])
     await db.query('UPDATE interview_link_token SET redeemed_at=now() WHERE token_hash=$1', [digest(raw)])
     await db.query('DELETE FROM interview_session WHERE channel_id=$1 AND expires_at<=now()', [c.id])
     await audit(db, c.tenant_id, c.store_id, null, 'interview_link.redeem', row.id, null, { channel_id: c.id })

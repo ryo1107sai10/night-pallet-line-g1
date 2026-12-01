@@ -419,7 +419,7 @@ export async function runRecruitmentAutomation(pool:pg.Pool,cfg:Config,api:LineA
     let sendBody=body
     const richLinks:Record<string,string>={}
     if (body.includes(interviewLinkPlaceholder(job.id))) {
-      // 面談予約URLは送信の直前に受信者ごと発行する（トークンの3時間期限は送信時点から数える）。
+      // 面談予約URLは送信の直前に受信者ごと発行する（トークンの24時間期限は送信時点から数える）。
       // 発行条件を満たさなくなっていた場合は、プレースホルダのまま送らず送信を取りやめる。
       const abort=async (why:string)=>{
         await db.query(`UPDATE applicant_send SET status=$2,reason=$3,next_at='infinity',body_box=NULL WHERE id=$1`,

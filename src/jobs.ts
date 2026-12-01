@@ -1,3 +1,4 @@
+import {handleInterviewAction} from './interview-confirmation.js'
 import {processIntake} from './recruitment-intake.js'
 import {resolveRichButtons} from '../public/studio/message-format.mjs'
 import type pg from 'pg'
@@ -67,10 +68,11 @@ export async function setStop(db: DB, actor: Actor, level: keyof typeof targets,
   return { stopped, revision: updated.rows[0].revision, in_flight: inFlight, cancelled }
 }
 
-async function processEvents(db: DB,cfg:Config,r:Route) {
+async function processEvents(db: DB,cfg:Config,r:Route,google:ReturnType<typeof googleFromEnvironment>) {
   await lockDispatch(db,r.tenant_id)
   const c=await channel(db,r.id)
   const channelId=r.id
+  await db.query("UPDATE interview_line_request SET state='expired',payload_box=NULL,resolved_at=now() WHERE channel_id=$1 AND state='pending' AND (expires_at<=now() OR EXISTS(SELECT 1 FROM interview_link_token t WHERE t.token_hash=interview_line_request.link_token_hash AND (t.revoked_at IS NOT NULL OR t.used_at IS NOT NULL OR t.expires_at<=now())))",[channelId])
   // Expired partial answers are erased even if the applicant never replies again.
   await db.query("UPDATE recruitment_intake_run SET stage='cancelled',answers_box=NULL WHERE channel_id=$1 AND expires_at<=now() AND stage NOT IN ('complete','cancelled')",[channelId])
   const { rows } = await db.query(`SELECT * FROM webhook_event WHERE channel_id=$1 AND processed_at IS NULL
@@ -97,6 +99,11 @@ async function processEvents(db: DB,cfg:Config,r:Route) {
         'relationship.inferred',event.channel_id,null,
         {channel_id:event.channel_id,kind:event.kind,event_id:event.event_id})
     }
+    if(event.kind==='postback'&&['interview_request_confirm','interview_request_reject'].includes(event.action)){
+      await handleInterviewAction(db,cfg,c,event,google)
+      await db.query('UPDATE webhook_event SET processed_at=now(),recipient_box=NULL,intake_phrase_box=NULL WHERE channel_id=$1 AND event_id=$2',[channelId,event.event_id])
+      continue
+    }
     if (event.kind==='postback'&&event.action==='interview_link'&&event.user_key&&event.recipient_box) {
       await tryIssueInterviewLink(db,cfg,c,event)
     }
@@ -122,10 +129,10 @@ async function processEvents(db: DB,cfg:Config,r:Route) {
   }
 }
 
-export async function processChannelEvents(pool:pg.Pool,cfg:Config,r:Route) {
+export async function processChannelEvents(pool:pg.Pool,cfg:Config,r:Route,google=googleFromEnvironment(cfg)) {
   await tx(pool,async db=>{
     await scope(db,r.tenant_id,r.store_id)
-    await processEvents(db,cfg,r)
+    await processEvents(db,cfg,r,google)
   })
 }
 
@@ -250,7 +257,7 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
   for (const r of rows) {
     const storeCfg={...cfg,automation:await automationForRoute(pool,cfg,r.store_id,r.tenant_id)}
     if (r.module_channel_id && (!cfg.external || r.module_channel_id!==cfg.lineModule?.id)) continue
-    await processChannelEvents(pool,cfg,r)
+    await processChannelEvents(pool,cfg,r,google)
     await runAutomation(pool,storeCfg,api,r)
     const recruitmentProgress=await runRecruitmentAutomation(pool,storeCfg,api,r)
     await deliverCampaign(pool,storeCfg,api,r)

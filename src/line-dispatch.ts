@@ -1,3 +1,4 @@
+import {googleFromEnvironment} from './interview-availability.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { GoogleAuth, OAuth2Client } from 'google-auth-library'
 import type pg from 'pg'
@@ -69,12 +70,12 @@ export function lineDispatchFromEnvironment(cfg: Config): LineDispatch | undefin
   }
 }
 
-export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput) {
+export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput,google=googleFromEnvironment(cfg)) {
   const {rows: [r]} = await pool.query<Route>(
     'SELECT * FROM channel_route WHERE id=$1', [input.channel])
   if (!r || !await automationForRoute(pool,cfg,r.store_id,r.tenant_id) ||
       r.module_channel_id && r.module_channel_id !== cfg.lineModule?.id) return
-  if (input.source === 'webhook') await processChannelEvents(pool,cfg,r)
+  if (input.source === 'webhook') await processChannelEvents(pool,cfg,r,google)
   const finishBefore = Date.now() + 18000
   for (let sent = 0; sent < 8 && Date.now() < finishBefore; sent++) {
     if (!await deliverService(pool,cfg,line,r,true)) break

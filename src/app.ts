@@ -1,3 +1,4 @@
+import {requestInterviewAction, requestStatus, interviewAbuseOverview, setInterviewRestriction} from './interview-confirmation.js'
 import {agencyRegistrationInput,directoryInviteInput,createAgencyRegistration,directoryTeam,issueDirectoryInvite,approveDirectoryMaster} from './agency-directory.js'
 import {agencyJourney} from './agency-journey.js'
 import {agencyEnrollmentPath,agencyEnrollmentInput,readAgencyEnrollment} from './agency-enrollment.js'
@@ -270,7 +271,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     if (!dispatch || !await dispatch.verify(req.get('Authorization') ?? '')) {
       throw new Fault(403,'FORBIDDEN','この操作を実行できる権限がありません。')
     }
-    await dispatchLineWork(pool,cfg,line,lineDispatchInput.parse(req.body))
+    await dispatchLineWork(pool,cfg,line,lineDispatchInput.parse(req.body),google)
     res.status(204).end()
   })
   app.post(scheduledWorkPath,async(req,res)=>{
@@ -506,8 +507,11 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     return {tenant_id:c.tenant_id,store_id:c.store_id,channel_id:c.channel_id,purpose:'customer',subject:c.id}
   }
 
-  const interviewCredential=(req:Request)=>req.headers.cookie?.split(';').map(value=>value.trim())
-    .find(value=>value.startsWith('night_interview='))?.slice('night_interview='.length)
+  const interviewCredential=(req:Request)=>{
+    const value=req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('night_interview='))?.slice('night_interview='.length)
+    const expected=req.get('X-Interview-Connection')
+    return expected&&!value?.startsWith(expected+'.')?undefined:value
+  }
   api.get('/interview/calendar',async(req,res)=>{
     const {start}=interviewDates.parse(req.query)
     res.json(await tx(pool,async db=>interviewCalendar(db,await interviewApplicant(db,interviewCredential(req)),google,start)))
@@ -523,11 +527,25 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   }
   api.post('/interview/bookings',async(req,res)=>{
     const input=interviewCreate.parse(req.body)
-    res.status(201).json(await changeApplicantInterview(req,(db,applicant)=>confirmInterview(db,cfg,applicant,input,google)))
+    res.status(202).json(await changeApplicantInterview(req,(db,applicant)=>requestInterviewAction(db,cfg,applicant,{action:'book',input})))
   })
   api.patch('/interview/bookings/:booking',async(req,res)=>{
     const input=interviewChange.parse(req.body)
-    res.json(await changeApplicantInterview(req,(db,applicant)=>updateInterview(db,cfg,applicant,idOf(req,'booking'),input,google)))
+    res.status(202).json(await changeApplicantInterview(req,(db,applicant)=>requestInterviewAction(db,cfg,applicant,{action:input.action,booking:idOf(req,'booking'),input})))
+  })
+  api.get('/interview/requests/:request',async(req,res)=>{
+    res.json(await tx(pool,async db=>requestStatus(db,await interviewApplicant(db,interviewCredential(req),false,undefined,true),idOf(req,'request'))))
+  })
+  api.get('/interview-link/:connection/reissue-info',async(req,res)=>{
+    const connection=idOf(req,'connection')
+    await gate(pool,cfg,'interview-link-info:'+connection+':'+address(req),90)
+    res.json(await tx(pool,async db=>{
+      const target=await route(db,connection)
+      await scope(db,target.tenant_id,target.store_id)
+      const c=await channel(db,connection)
+      const base=c.purpose!=='customer'&&c.basic_id&&/^@[a-zA-Z0-9_.-]{1,40}$/.test(c.basic_id)?'https://line.me/R/oaMessage/'+encodeURIComponent(c.basic_id):'https://line.me/R/nv/chat'
+      return {chat:base,reissue:base.includes('/oaMessage/')?base+'/?'+encodeURIComponent('面談予約'):base}
+    }))
   })
   api.post('/interview-link/:connection/redeem',async(req,res)=>{
     const connection=idOf(req,'connection')
@@ -826,7 +844,13 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.post(campaigns+'/:campaign/approve',inStore((db,actor,req)=>
     approveCampaign(db,cfg,actor,idOf(req,'store'),idOf(req,'campaign'),approvalInput.parse(req.body))))
   api.post(campaigns+'/:campaign/stop',inStore((db,actor,req)=>stopCampaign(db,actor,idOf(req,'store'),idOf(req,'campaign'))))
-  api.get('/stores/:store/interviews',interviewStaff((db,_actor,req)=>staffInterviewOverview(db,idOf(req,'store'),cfg,google)))
+  api.get('/stores/:store/interviews',interviewStaff(async(db,actor,req)=>({
+    ...await staffInterviewOverview(db,idOf(req,'store'),cfg,google),abuse:await interviewAbuseOverview(db,idOf(req,'store')),can_restrict:['admin','manager'].includes(actor.role)
+  })))
+  api.post('/stores/:store/interviews/restrictions/:connection',interviewStaff((db,actor,req)=>{
+    const input=z.strictObject({applicant:z.string().min(1).max(128),blocked:z.boolean()}).parse(req.body)
+    return setInterviewRestriction(db,actor,idOf(req,'store'),idOf(req,'connection'),input.applicant,input.blocked)
+  }))
   api.post('/stores/:store/interviews/slots/batch/preview',interviewStaff((db,_actor,req)=>
     checkInterviewBatch(db,cfg,idOf(req,'store'),interviewBatchInput.parse(req.body),google)))
   api.post('/stores/:store/interviews/slots/batch',interviewStaff((db,actor,req)=>

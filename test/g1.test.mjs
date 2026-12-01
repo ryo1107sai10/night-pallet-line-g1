@@ -1,3 +1,4 @@
+import {interviewApplicant,confirmInterview,updateInterview} from '../dist/interviews.js'
 import sharp from 'sharp'
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
@@ -69,8 +70,19 @@ function expect(result, status) {
   assert.equal(result.status,status,JSON.stringify(result.data))
   return result.data
 }
-function post(path,cookie,data,headers) { return request(path,{method:'POST',cookie,data,headers}) }
-function patch(path,cookie,data) { return request(path,{method:'PATCH',cookie,data}) }
+async function confirmedInterviewDomain(path,cookie,data){
+  try{
+    const result=await tx(pool,async db=>{
+      const a=await interviewApplicant(db,cookie?.split('=')[1],true)
+      // These domain tests model a verified applicant, not link consumption.
+      const id={...a,link_token_hash:undefined}
+      return data.action?updateInterview(db,cfg,id,path.split('/').at(-1),data,google):confirmInterview(db,cfg,id,data,google)
+    })
+    return {status:data.action?200:201,data:JSON.parse(JSON.stringify(result))}
+  }catch(e){if(e.status)return {status:e.status,data:{code:e.code,message:e.message}};throw e}
+}
+function post(path,cookie,data,headers) { return path==='/interview/bookings'?confirmedInterviewDomain(path,cookie,data):request(path,{method:'POST',cookie,data,headers}) }
+function patch(path,cookie,data) { return path.startsWith('/interview/bookings/')?confirmedInterviewDomain(path,cookie,data):request(path,{method:'PATCH',cookie,data}) }
 async function activate(invite, email, tenant) {
   expect(await post('/auth/activate',null,{ invite:invite.invite_code,password:pass,code:await previousCode(invite.setup_key) }),200)
   const auth = await post('/auth/login',null,{tenant,email,password:pass,code:code(invite.setup_key)})
@@ -973,11 +985,11 @@ test('同一法人の店舗ごとにOA・Google予定・タグ・機能設定を
   assert.ok(expect(await request(blue+'/connections',{cookie:admin}),200).some(item=>item.id===c))
   assert.deepEqual(expect(await request(red+'/connections',{cookie:admin}),200).map(item=>item.id),[registered.id])
   expect(await request(red+'/connections',{cookie:blueManager}),404)
-  const a=await interviewSession(c,user,storeId),b=await interviewSession(registered.id,user,otherStore)
+  let a=await interviewSession(c,user,storeId);const b=await interviewSession(registered.id,user,otherStore)
   // トークンは発行したチャネルでしか引き換えできない（店舗間の隔離はトークン側で担保する）。
   const foreign=await issueToken('interview',c,user,storeId)
   expect(await post('/interview-link/'+registered.id+'/redeem',null,{token:foreign}),401)
-  expect(await post('/interview-link/'+c+'/redeem',null,{token:foreign}),200)
+  const refreshed=await post('/interview-link/'+c+'/redeem',null,{token:foreign});expect(refreshed,200);a=refreshed
   // LIFF用の設定APIは撤去済み。
   expect(await request('/liff/'+registered.id),404)
 
@@ -1120,9 +1132,9 @@ test('採用と顧客の回答フォーム・版・流入元を分離し、店�
   const form=expect(await put(candidate+'/forms',admin,fixture),200)
   const second=expect(await put(candidate+'/forms',admin,{...fixture,title:'追加質問'}),200)
   expect(await put(guest+'/forms',admin,{...fixture,title:'来店アンケート'}),200)
-  const person=await interviewSession(connection,user,store,entry.id)
+  let person=await interviewSession(connection,user,store,entry.id)
   // 別の流入元で入り直しても、帰属は最初の流入元のまま（recordSource は初回優先）。
-  await interviewSession(connection,user,store,competing.id)
+  person=await interviewSession(connection,user,store,competing.id)
   // 顧客リンクの流入元は受付側で用途照合され、採用用の流入元は顧客側では捨てられる（帰属しない）。
   const guestUser=await customerSession(connection,user,store)
   assert.equal(expect(await request('/customer/form?form='+form.id,{cookie:guestUser.cookie}),200),null)

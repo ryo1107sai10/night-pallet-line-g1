@@ -1,3 +1,4 @@
+import {finishInterview,freshInterviewCookie} from './helpers/interview-confirm.mjs'
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
@@ -68,8 +69,15 @@ function expect(result, status) {
   assert.equal(result.status, status, JSON.stringify(result.data))
   return result.data
 }
-function post(path, cookie, data, headers) { return request(path, { method: 'POST', cookie, data, headers }) }
-function patch(path, cookie, data, headers) { return request(path, { method: 'PATCH', cookie, data, headers }) }
+async function post(path,cookie,data,headers){
+  const result=await request(path,{method:'POST',cookie,data,headers})
+  return path==='/interview/bookings'&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
+async function patch(path,cookie,data,headers){
+  if(path.startsWith('/interview/bookings/'))await read("UPDATE interview_line_request SET created_at=now()-interval '2 minutes' WHERE state<>'pending'")
+  const result=await request(path,{method:'PATCH',cookie,data,headers})
+  return path.startsWith('/interview/bookings/')&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
 function put(path, cookie, data, headers) { return request(path, { method: 'PUT', cookie, data, headers }) }
 const read = (sql, values) => tx(pool, async db => { await scope(db, tenant, storeId); return db.query(sql, values) })
 const worker = () => workOnce(pool, cfg, line, google)
@@ -444,7 +452,7 @@ test('段落5: リマインド対象になり、確定通知のリンクから�
 
   const redeemed = await post('/interview-link/' + recruit + '/redeem', null, { token: manageRaw })
   expect(redeemed, 200)
-  const manageCookie = redeemed.cookie
+  let manageCookie = redeemed.cookie
 
   dateB = jstDate(5)
   slotB = expect(await post('/stores/' + storeId + '/interviews/slots', master, {
@@ -454,6 +462,7 @@ test('段落5: リマインド対象になり、確定通知のリンクから�
   const beforeChange = await read('SELECT revision FROM interview_booking WHERE id=$1', [bookingId])
   expect(await patch('/interview/bookings/' + bookingId, manageCookie,
     { action: 'reschedule', revision: beforeChange.rows[0].revision, slot: slotB }), 200)
+  manageCookie=await freshInterviewCookie({pool,cfg,connection:recruit,who:userA,request})
   const calendar = expect(await request('/interview/calendar?start=' + dateA, { cookie: manageCookie }), 200)
   const moved = calendar.bookings.find(item => item.id === bookingId)
   assert.ok(moved && moved.slot_id === slotB && moved.status === 'confirmed', '日程変更が反映されること')
@@ -469,10 +478,11 @@ test('段落5: リマインド対象になり、確定通知のリンクから�
     await scope(db, tenant, storeId)
     await db.query("UPDATE service_delivery SET next_at=now() WHERE kind='interview_reminder' AND object_id=$1 AND status='queued'", [bookingId])
   })
-  await flush(2)
+  await flush(4)
   assert.ok(pushesTo(userA).some(item => item.text.includes('面談のリマインドです。')),
     'リマインドがPushで届くこと')
 
+  manageCookie=await freshInterviewCookie({pool,cfg,connection:recruit,who:userA,request})
   const beforeCancel = await read('SELECT revision,status FROM interview_booking WHERE id=$1', [bookingId])
   expect(await patch('/interview/bookings/' + bookingId, manageCookie,
     { action: 'cancel', revision: beforeCancel.rows[0].revision }), 200)
@@ -769,7 +779,13 @@ test('終了日なしは7日分公開後に30日先まで補充、重複・非�
   const rows=(await read("SELECT id,published,starts_at FROM interview_slot WHERE starts_at>now() AND channel_id=$1 AND instructions='自動追加検証'",[recruit])).rows
   const times=rows.map(r=>r.starts_at.toISOString())
   assert.equal(new Set(times).size,times.length)
-  assert.ok(times.some(x=>x===new Date(jstDate(30)+'T21:00:00+09:00').toISOString()))
+  const {japaneseHolidayStatus}=await import('../dist/japan-holidays.js')
+  const horizonIsHoliday=(await japaneseHolidayStatus(jstDate(30),pool))==='holiday'
+  assert.equal(times.some(x=>x===new Date(jstDate(30)+'T21:00:00+09:00').toISOString()),!horizonIsHoliday,'30日先が祝日の場合は受付不可、平日の場合は自動補充')
+  if(horizonIsHoliday){
+    let last=29;while(last>11&&await japaneseHolidayStatus(jstDate(last),pool)==='holiday')last--
+    assert.ok(times.includes(new Date(jstDate(last)+'T21:00:00+09:00').toISOString()))
+  }
   for(const date of [pausedDate,busyDate,blockedDate])assert.ok(!times.includes(new Date(date+'T21:00:00+09:00').toISOString()),date)
   assert.equal((await read('SELECT published FROM interview_slot WHERE id=$1',[pause])).rows[0].published,false)
   const before=times.length

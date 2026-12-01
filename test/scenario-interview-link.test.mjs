@@ -1,3 +1,4 @@
+import {finishInterview,freshInterviewCookie} from './helpers/interview-confirm.mjs'
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID} from 'node:crypto'
@@ -66,8 +67,15 @@ function expect(result, status) {
 assert.equal(result.status, status, JSON.stringify(result.data))
 return result.data
 }
-function post(path, cookie, data, headers) { return request(path, { method: 'POST', cookie, data, headers})}
-function patch(path, cookie, data, headers) { return request(path, { method: 'PATCH', cookie, data, headers})}
+async function post(path,cookie,data,headers){
+  const result=await request(path,{method:'POST',cookie,data,headers})
+  return path==='/interview/bookings'&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
+async function patch(path,cookie,data,headers){
+  if(path.startsWith('/interview/bookings/'))await read("UPDATE interview_line_request SET created_at=now()-interval '2 minutes' WHERE state<>'pending'")
+  const result=await request(path,{method:'PATCH',cookie,data,headers})
+  return path.startsWith('/interview/bookings/')&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
 const read = (sql, values) => tx(pool, async db => { await scope(db, tenant, storeId); return db.query(sql, values)})
 const worker = () => workOnce(pool, cfg, line, google)
 let line, google
@@ -280,7 +288,7 @@ const tester = await prepareTester(connection, user2)
 await queueScenarioSend(scenarioId, scenarioRevision, tester)
 await worker()
 await worker()
-const sent = pushesTo(user2).filter(item => item.messages[0].text.includes('/reserve/'))
+const sent = pushesTo(user2).filter(item => (item.messages[0].text??'').includes('/reserve/'))
 assert.equal(sent.length, 1)
 const rawB = linkRawOf(sent[0].messages[0].text)
 assert.ok(rawB)
@@ -289,7 +297,8 @@ const tokens = await tokensFor(connection, user2)
 assert.equal(tokens.rowCount, 1)
 assert.equal(digest(rawB), tokens.rows[0].token_hash)
 
-// 同じ応募者がリッチメニューを再タップすると、シナリオ経由の未使用リンクは失効し新しい1本だけが有効になる
+// 一分経過後の再発行で未使用リンクを失効させる
+await read("UPDATE interview_link_token SET created_at=now()-interval '2 minutes' WHERE token_hash=$1",[digest(rawB)])
 await inbound(connection, bot, [eventFor('pb-user2', 'postback', user2, { postback: { data: 'action=interview_link'}})])
 await worker()
 await worker()
@@ -447,5 +456,5 @@ test('兼用公式LINEの「面談予約」は有効な店舗だけで専用リ�
   const booking=expect(await post('/interview/bookings',redemption.cookie,{slot:slot.id,name:'確認用の応募者'}),201)
   await worker()
   assert.equal((await read("SELECT status FROM service_delivery WHERE object_id=$1 AND kind='interview_confirm'",[booking.id])).rows[0].status,'accepted')
-  assert.match(pushesTo(requester)[1].messages[0].text,/面談予約が確定しました。/)
+  assert.ok(pushesTo(requester).some(p=>p.messages[0].text?.includes('面談予約が確定しました。')))
 })

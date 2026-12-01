@@ -287,12 +287,14 @@ export class LineAPI {
     return {ok:response.ok||!id&&response.status===404,retry:response.status>=500||response.status===429}
   }
 
-  async push(cred: SendCredentials, recipient: string, attemptID: string, testBody='Night PRO LINEの接続テストです。',rich?:RichFormat,quickReplies?:{label:string;text:string}[]) {
+  async push(cred: SendCredentials, recipient: string, attemptID: string, testBody='Night PRO LINEの接続テストです。',rich?:RichFormat,quickReplies?:{label:string;text:string}[],interviewRequest?:string) {
     const authorization = 'module' in cred ? await this.headers(cred) : {Authorization:'Bearer '+cred.access_token}
     const response = await this.call('/v2/bot/message/push', { method: 'POST',
       headers: { ...authorization, 'Content-Type': 'application/json',
         'X-Line-Retry-Key': attemptID },
-      body: JSON.stringify({ to: recipient, messages: [{...lineMessage(testBody,rich),...(quickReplies?.length?{
+      body: JSON.stringify({ to: recipient, messages: [interviewRequest?{type:'template',altText:'面談手続きの確認',template:{type:'buttons',text:testBody.slice(0,160),
+        actions:[{type:'postback',label:'この内容を確定',data:'action=interview_request_confirm&request='+interviewRequest},
+          {type:'postback',label:'拒否する',data:'action=interview_request_reject&request='+interviewRequest}]}}:{...lineMessage(testBody,rich),...(quickReplies?.length?{
         quickReply:{items:quickReplies.map(a=>({type:'action',action:{type:'message',label:a.label,text:a.text}}))}
       }:{})}] }),
     })
@@ -416,8 +418,12 @@ async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typ
     // postback は認識した action と、実在する流入元IDだけを保存する（生データは保存しない）。
     const params=kind==='postback'&&event.postback?new URLSearchParams(event.postback.data):null
     const actionParam=params?.get('action')
-    let action=actionParam==='interview_link'||actionParam==='customer_link'?actionParam:
+    let action:string|null=actionParam==='interview_link'||actionParam==='customer_link'?actionParam:
       kind==='message'&&user&&phrase==='面談予約'&&c.purpose!=='customer'?'interview_link':null
+    const requestParam=params?.get('request')
+    const interviewRequest=key&&c.purpose!=='customer'&&requestParam&&uuid.safeParse(requestParam).success&&
+      (actionParam==='interview_request_confirm'||actionParam==='interview_request_reject')?requestParam:null
+    if(interviewRequest) action=actionParam as 'interview_request_confirm'|'interview_request_reject'
     let sourceId:string|null=null
     const typedSource=kind==='message'&&user?phrase?.match(/^(面談予約|来店予約) ([0-9a-f-]{36})$/i):null
     if(typedSource){
@@ -433,7 +439,7 @@ async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typ
       }
     }else{
       const sourceParam=params?.get('source')
-      if (action&&sourceParam&&uuid.safeParse(sourceParam).success) {
+      if ((action==='interview_link'||action==='customer_link')&&sourceParam&&uuid.safeParse(sourceParam).success) {
         // Existing postback links remain usable when a source is unrecognized.
         const {rowCount}=await db.query('SELECT 1 FROM workflow_source WHERE id=$1 AND channel_id=$2 AND purpose=$3 AND active',
           [sourceParam,c.id,action==='interview_link'?'recruitment':'customer'])
@@ -447,7 +453,7 @@ async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typ
       ? await intakePhrase(db,cfg,c,event.webhookEventId,key,phrase??null,event.timestamp):null
     const intakeFollow=!!intake&&['follow','refollow'].includes(kind)
     const recipient=key&&user&&(captured||(['customer','recruitment'].includes(c.purpose)&&['follow','refollow'].includes(kind))||
-      (c.purpose==='recruitment'&&action==='interview_link')||
+      (!!interviewRequest)||(c.purpose==='recruitment'&&action==='interview_link')||
       (c.purpose==='customer'&&action==='customer_link')||
       (c.purpose==='shared'&&(action==='interview_link'||action==='customer_link')))
       ? seal(cfg,'webhook:'+c.id+':'+event.webhookEventId,user) : null
@@ -455,9 +461,9 @@ async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typ
     // テスター本人確認はメッセージ方式（接続テスト {code}）で行う。
     const test=phrase?.match(/^接続テスト ([A-Za-z0-9_-]{43})$/)
     const written=await db.query(`INSERT INTO webhook_event(tenant_id,store_id,channel_id,event_id,generation,
-      occurred_at,kind,purpose,user_key,recipient_box,stop_signal,action,source_id,intake_phrase_box) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+      occurred_at,kind,purpose,user_key,recipient_box,stop_signal,action,source_id,intake_phrase_box,interview_request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
       ON CONFLICT(channel_id,event_id) DO NOTHING`,
-    [c.tenant_id,c.store_id,c.id,event.webhookEventId,c.generation,new Date(event.timestamp),test?'test_link':kind,eventPurpose,key,recipient,stopSignal,action,sourceId,captured])
+    [c.tenant_id,c.store_id,c.id,event.webhookEventId,c.generation,new Date(event.timestamp),test?'test_link':kind,eventPurpose,key,recipient,stopSignal,action,sourceId,captured,interviewRequest])
     if (!written.rowCount || !key || !user) continue
     if (recipient && (action && (kind==='message'||kind==='postback')||captured||intakeFollow) &&
         Date.now()-event.timestamp<10*60000) requestedLink=true

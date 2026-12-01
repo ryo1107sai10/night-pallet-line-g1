@@ -1,3 +1,4 @@
+import {finishInterview,freshInterviewCookie} from './helpers/interview-confirm.mjs'
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID} from 'node:crypto'
@@ -75,8 +76,15 @@ function expect(result, status) {
   assert.equal(result.status, status, JSON.stringify(result.data))
   return result.data
 }
-function post(path, cookie, data, headers) { return request(path, { method: 'POST', cookie, data, headers})}
-function patch(path, cookie, data, headers) { return request(path, { method: 'PATCH', cookie, data, headers})}
+async function post(path,cookie,data,headers){
+  const result=await request(path,{method:'POST',cookie,data,headers})
+  return path==='/interview/bookings'&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
+async function patch(path,cookie,data,headers){
+  if(path.startsWith('/interview/bookings/'))await read("UPDATE interview_line_request SET created_at=now()-interval '2 minutes' WHERE state<>'pending'")
+  const result=await request(path,{method:'PATCH',cookie,data,headers})
+  return path.startsWith('/interview/bookings/')&&result.status===202?finishInterview({pool,cfg,google,line,base,secret:channelSecret,cookie,result,input:data}):result
+}
 const read = (sql, values) => tx(pool, async db => { await scope(db, tenant, storeId); return db.query(sql, values)})
 const worker = () => workOnce(pool, cfg, line, google)
 const flush = async (n = 3) => { for (let i = 0; i < n; i++) await worker()}
@@ -234,7 +242,7 @@ before(async () => {
       case '/v2/bot/message/push': {
         const body = JSON.parse(options.body)
         if(countedQueries!==null&&body.messages[0].text==='タグテンプレート送信確認B')queriesBeforePush=countedQueries
-        const msg=body.messages[0];pushes.push({to:body.to,text:msg.type==='flex'?msg.contents.body.contents.at(-1).text:msg.text,message:msg})
+        const msg=body.messages[0];pushes.push({to:body.to,text:msg.type==='flex'?msg.contents.body.contents.at(-1).text:(msg.text??''),message:msg})
         return new Response('{}', { status: 200, headers: { 'x-line-request-id': 'line-id'}})
       }
       default: throw Error('Unexpected path ' + address.pathname)
@@ -635,8 +643,10 @@ test('採用タグ: 初期ルール、応募前の友だち、フォーム送信
   assert.ok(!person.tags.includes('new_friend'));assert.ok(!person.tags.includes('unanswered'))
   const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+5*86400000))
   const slot=expect(await post('/stores/'+storeId+'/interviews/slots',admin,{channel:recruitCh,starts_at:date+'T19:00:00+09:00',ends_at:date+'T19:30:00+09:00',instructions:'タグ動作確認',published:true},idempotency()),201).id
+  tagCookie=await freshInterviewCookie({pool,cfg,connection:recruitCh,who:user,request})
   const booking=expect(await post('/interview/bookings',tagCookie,{slot,name:'タグ検証A'}),201)
   person=await personByName('タグ検証A');assert.ok(person.tags.includes('interview_booked'));assert.ok(!person.tags.includes('interview_pending'))
+  tagCookie=await freshInterviewCookie({pool,cfg,connection:recruitCh,who:user,request})
   expect(await patch('/interview/bookings/'+booking.id,tagCookie,{action:'cancel',revision:booking.revision}),200)
   person=await personByName('タグ検証A');assert.ok(person.tags.includes('interview_cancelled'));assert.ok(!person.tags.includes('interview_booked'));assert.ok(person.tags.includes('interview_pending'))
   // New labels are store-local, not customer tags. Renaming preserves the stable reference.

@@ -157,6 +157,10 @@ const jstDate = days => {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
 }
 let slotId, slotDate, bookingId, manageRaw
+const confirmAction = (id,who,action='confirm')=>eventFor(randomUUID(),'postback',who,{postback:{data:'action=interview_request_'+action+'&request='+id}})
+const ageLinks=()=>read("UPDATE interview_link_token SET created_at=now()-interval '2 minutes'")
+const ageRequests=()=>read("UPDATE interview_line_request SET created_at=now()-interval '2 minutes' WHERE state<>'pending'")
+
 
 test('postback でトークンが発行され、PushでURLが届き、再送では二重発行しない', async () => {
   await inbound([eventFor('link-follow-1', 'follow', user)])
@@ -170,7 +174,7 @@ test('postback でトークンが発行され、PushでURLが届き、再送で�
   assert.equal(tokens.rows[0].used_at, null)
   const deliveries = await read("SELECT * FROM service_delivery WHERE kind='interview_link'")
   assert.equal(deliveries.rowCount, 1)
-  const linkPush = pushesLog.find(item => item.to === user && item.messages[0].text.includes('/reserve/'))
+  const linkPush = pushesLog.find(item => item.to === user && (item.messages[0].text??'').includes('/reserve/'))
   assert.ok(linkPush, '予約URLのPushが届くこと')
   const raw = linkPush.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]
   assert.equal(digest(raw), tokens.rows[0].token_hash, 'DBにはハッシュのみが保存されること')
@@ -183,7 +187,7 @@ test('引換→カレンダー→予約確定でトークン消費・採用ケ�
     instructions: '会場案内', published: true,
   }, idempotency()), 201).id
   const tokens = await read('SELECT * FROM interview_link_token WHERE channel_id=$1', [connection])
-  const linkPush = pushesLog.find(item => item.to === user && item.messages[0].text.includes('/reserve/'))
+  const linkPush = pushesLog.find(item => item.to === user && (item.messages[0].text??'').includes('/reserve/'))
   const raw = linkPush.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]
 
   const bad = await post('/interview-link/' + connection + '/redeem', null, { token: 'A'.repeat(43) })
@@ -201,8 +205,28 @@ test('引換→カレンダー→予約確定でトークン消費・採用ケ�
   expect(await request('/interview/notices', { cookie: redeemed.cookie }), 200)
   expect(await request('/interview/notices', { method: 'PUT', cookie: redeemed.cookie, data: { enabled: true } }), 200)
 
-  const booking = expect(await post('/interview/bookings', redeemed.cookie, { slot: slotId, name: '応募者' }), 201)
-  bookingId = booking.id
+  const secondBrowser=await post('/interview-link/'+connection+'/redeem',null,{token:raw})
+  expect(secondBrowser,200)
+  const pending=expect(await post('/interview/bookings',secondBrowser.cookie,{slot:slotId,name:'応募者'}),202)
+  assert.equal(pending.pending,true)
+  assert.equal((await read('SELECT * FROM interview_booking')).rowCount,0,'URLだけでは予約されない')
+  const duplicate=expect(await post('/interview/bookings',redeemed.cookie,{slot:slotId,name:'応募者'}),202)
+  assert.equal(duplicate.id,pending.id,'同じ操作では確認を重複発行しない')
+  await worker()
+  const prompt=pushesLog.find(item=>item.to===user&&item.messages[0].type==='template')
+  assert.ok(prompt?.messages[0].template.actions.some(a=>a.data.includes(pending.id)), '本人にのみ確定ボタンを送る')
+  await inbound([confirmAction(pending.id,user2)])
+  await worker()
+  assert.equal((await read('SELECT * FROM interview_booking')).rowCount,0,'別のLINE利用者による確認では予約されない')
+  await inbound([confirmAction(pending.id,user)])
+  await worker()
+  const booking=(await read("SELECT * FROM interview_booking WHERE status='confirmed'")).rows[0]
+  assert.ok(booking)
+  assert.equal(expect(await request('/interview/requests/'+pending.id,{cookie:redeemed.cookie}),200).state,'confirmed')
+  await inbound([confirmAction(pending.id,user)])
+  await worker()
+  assert.equal((await read('SELECT * FROM interview_booking')).rowCount,1,'二重確定しない')
+  bookingId=booking.id
   const after = await read('SELECT * FROM interview_link_token WHERE channel_id=$1 ORDER BY created_at', [connection])
   const original = after.rows.find(row => row.token_hash === tokens.rows[0].token_hash)
   assert.ok(original.used_at, '予約確定で元のトークンが消費されること')
@@ -216,7 +240,7 @@ test('引換→カレンダー→予約確定でトークン消費・採用ケ�
 
   await worker()
   await worker()
-  const confirmPush = pushesLog.find(item => item.to === user && item.messages[0].text.includes('面談予約が確定しました。'))
+  const confirmPush = pushesLog.find(item => item.to === user && (item.messages[0].text??'').includes('面談予約が確定しました。'))
   assert.ok(confirmPush, '確定通知Pushが届くこと')
   const manageMatch = confirmPush.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)
   assert.ok(manageMatch, '確定通知に変更・取消URLが同梱されること')
@@ -249,14 +273,19 @@ test('D4リンクからは既存予約の取消ができ、別に発行したリ
   const calendar = expect(await request('/interview/calendar?start=' + slotDate, { cookie: redeemed.cookie }), 200)
   const booking = calendar.bookings.find(item => item.id === bookingId)
   assert.ok(booking)
-  expect(await patch('/interview/bookings/' + bookingId, redeemed.cookie,
-    { action: 'cancel', revision: booking.revision }), 200)
+  await ageRequests()
+  const pending=expect(await patch('/interview/bookings/' + bookingId,redeemed.cookie,{action:'cancel',revision:booking.revision}),202)
+  assert.equal((await read('SELECT status FROM interview_booking WHERE id=$1',[bookingId])).rows[0].status,'confirmed')
+  await inbound([confirmAction(pending.id,user)])
+  await worker()
+  assert.equal((await read('SELECT status FROM interview_booking WHERE id=$1',[bookingId])).rows[0].status,'cancelled')
+  await ageLinks()
 
   // 同じ応募者に新しく発行したリンクのセッションでも、同じ予約が見える（applicant_key が合流すること）。
   await inbound([postback('link-postback-again', user)])
   await worker()
   await worker()
-  const again = pushesLog.filter(item => item.to === user && item.messages[0].text.includes('/reserve/')).at(-1)
+  const again = pushesLog.filter(item => item.to === user && (item.messages[0].text??'').includes('/reserve/')).at(-1)
   assert.ok(again, '再発行した予約URLのPushが届くこと')
   const againRaw = again.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]
   const second = await post('/interview-link/' + connection + '/redeem', null, { token: againRaw })
@@ -305,11 +334,12 @@ test('ゲスト経路（audience=guest）の既存挙動は変わらない', asy
   assert.ok(calendar.slots.some(slot => slot.id === slotId))
 })
 
-test('同じトークンを2回引換すると、1回目のセッションは失効し2回目のセッションでのみ操作できる', async () => {
+test('同じトークンを2回引換しても元のブラウザーを追い出さず、確定はLINE本人のみに限定する', async () => {
+  await ageLinks()
   await inbound([postback('link-postback-redeem-twice', user)])
   await worker()
   await worker()
-  const linkPush = pushesLog.filter(item => item.to === user && item.messages[0].text.includes('/reserve/')).at(-1)
+  const linkPush = pushesLog.filter(item => item.to === user && (item.messages[0].text??'').includes('/reserve/')).at(-1)
   assert.ok(linkPush, '予約URLのPushが届くこと')
   const raw = linkPush.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]
 
@@ -320,10 +350,81 @@ test('同じトークンを2回引換すると、1回目のセッションは失
   assert.notEqual(first.cookie, second.cookie)
 
   const stale = await request('/interview/calendar?start=' + slotDate, { cookie: first.cookie })
-  assert.equal(stale.status, 401, '1回目のセッションでは予約照会ができないこと')
+  assert.equal(stale.status, 200, '再引換だけで元のセッションを失効させないこと')
   expect(await request('/interview/calendar?start=' + slotDate, { cookie: second.cookie }), 200)
 
   const sessions = await read('SELECT token_hash FROM interview_session WHERE channel_id=$1 AND link_token_hash=$2',
     [connection, digest(raw)])
-  assert.equal(sessions.rowCount, 1, '同一リンク由来の有効セッションは1本だけであること')
+  assert.ok(sessions.rowCount>=2, 'ブラウザーを追い出さないこと')
+})
+
+test('24時間リンク・再発行クールダウン・10分確認・再照合・拒否を守る',async()=>{
+  await ageLinks();await ageRequests()
+  await inbound([postback(randomUUID(),user2)]);await worker();await worker()
+  const raw=pushesLog.filter(p=>p.to===user2&&p.messages[0].text?.includes('/reserve/')).at(-1).messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]
+  const row=(await read('SELECT * FROM interview_link_token WHERE token_hash=$1',[digest(raw)])).rows[0]
+  assert.ok(+row.expires_at-+row.created_at>23.99*3600000&&+row.expires_at-+row.created_at<=24.01*3600000)
+  const info=expect(await request('/interview-link/'+connection+'/reissue-info'),200)
+  assert.match(info.reissue,/^https:\/\/line.me\/R\/(oaMessage\/|nv\/chat)/)
+  const count=(await read('SELECT count(*)::int AS n FROM interview_link_token')).rows[0].n
+  await inbound([postback(randomUUID(),user2)]);await worker()
+  assert.equal((await read('SELECT count(*)::int AS n FROM interview_link_token')).rows[0].n,count)
+  const session=await post('/interview-link/'+connection+'/redeem',null,{token:raw});expect(session,200)
+  const input={slot:slotId,name:'確認用応募者B'}
+  const pending=expect(await post('/interview/bookings',session.cookie,input),202)
+  await worker()
+  await read('UPDATE interview_slot SET published=false WHERE id=$1',[slotId])
+  await inbound([confirmAction(pending.id,user2)]);await worker()
+  assert.equal(expect(await request('/interview/requests/'+pending.id,{cookie:session.cookie}),200).state,'failed')
+  assert.equal((await read("SELECT count(*)::int AS n FROM interview_booking WHERE status='confirmed' AND slot_id=$1",[slotId])).rows[0].n,0)
+  await read('UPDATE interview_slot SET published=true WHERE id=$1',[slotId])
+  await ageRequests()
+  const rejected=expect(await post('/interview/bookings',session.cookie,input),202)
+  await inbound([confirmAction(rejected.id,user2,'reject')]);await worker()
+  assert.equal(expect(await request('/interview/requests/'+rejected.id,{cookie:session.cookie}),200).state,'rejected')
+  await ageRequests()
+  const expired=expect(await post('/interview/bookings',session.cookie,input),202)
+  await read("UPDATE interview_line_request SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.id])
+  await inbound([confirmAction(expired.id,user2)]);await worker()
+  assert.equal(expect(await request('/interview/requests/'+expired.id,{cookie:session.cookie}),200).state,'expired')
+})
+
+test('連続変更・取消を管理者へ表示し、制限中でも本人の取消は可能',async()=>{
+  await ageLinks();await ageRequests()
+  const getLink=async()=>{
+    await ageLinks();await ageRequests()
+    await inbound([postback(randomUUID(),user)]);await worker();await worker()
+    const latest=pushesLog.filter(p=>p.to===user&&p.messages[0].text?.includes('/reserve/')).at(-1)
+    return (await post('/interview-link/'+connection+'/redeem',null,{token:latest.messages[0].text.match(/\?t=([A-Za-z0-9_-]{43})/)[1]})).cookie
+  }
+  const makeSlot=async(time)=>expect(await post('/stores/'+storeId+'/interviews/slots',admin,
+    {channel:connection,starts_at:slotDate+'T'+time+':00+09:00',ends_at:slotDate+'T'+time.replace(':00',':30')+':00+09:00',instructions:'架空の会場',published:true},idempotency()),201).id
+  const next=await makeSlot('19:00')
+  const later=await makeSlot('20:00')
+  let cookie=await getLink()
+  const complete=async(path,data)=>{
+    const result=expect(await (data.action?patch(path,cookie,data):post(path,cookie,data)),202)
+    await worker();await inbound([confirmAction(result.id,user)]);await worker()
+    assert.equal(expect(await request('/interview/requests/'+result.id,{cookie}),200).state,'confirmed')
+  }
+  await complete('/interview/bookings',{slot:slotId,name:'予約制限確認'})
+  const booking=async()=> (await read("SELECT * FROM interview_booking WHERE applicant_name='予約制限確認' ORDER BY updated_at DESC LIMIT 1")).rows[0]
+  for(const slot of [next,later]){
+    cookie=await getLink();const b=await booking()
+    await complete('/interview/bookings/'+b.id,{action:'reschedule',slot,revision:b.revision})
+  }
+  const b=await booking()
+  // 以前の取消と2回の変更で、同じ応募者の24時間内3回を満たす。
+  const root='/stores/'+storeId+'/interviews'
+  const flagged=expect(await request(root,{cookie:admin}),200).abuse.find(a=>a.applicant_key===b.applicant_key)
+  assert.ok(flagged&&flagged.changes>=3)
+  expect(await post(root+'/restrictions/'+connection,admin,{applicant:b.applicant_key,blocked:true}),200)
+  cookie=await getLink()
+  const refused=await patch('/interview/bookings/'+b.id,cookie,{action:'reschedule',slot:slotId,revision:b.revision})
+  assert.equal(refused.data.code,'INTERVIEW_BOOKING_RESTRICTED')
+  await complete('/interview/bookings/'+b.id,{action:'cancel',revision:b.revision})
+  assert.equal((await booking()).status,'cancelled')
+  cookie=await getLink()
+  assert.equal((await post('/interview/bookings',cookie,{slot:slotId,name:'予約制限確認'})).data.code,'INTERVIEW_BOOKING_RESTRICTED')
+  expect(await post(root+'/restrictions/'+connection,admin,{applicant:b.applicant_key,blocked:false}),200)
 })

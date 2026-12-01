@@ -15,7 +15,7 @@ import { contactAddress } from './rich-menus.js'
 import { issueInterviewLinkToken } from './interview-link.js'
 import { storeHolidayStatus } from './japan-holidays.js'
 
-type Kind='interview_confirm'|'interview_reminder'|'interview_waitlist'|'chat_reply'|'interview_link'|'customer_link'|'intake_prompt'|'interview_reminder_3h'
+type Kind='interview_confirm'|'interview_reminder'|'interview_waitlist'|'chat_reply'|'interview_link'|'customer_link'|'intake_prompt'|'interview_reminder_3h'|'interview_request'|'interview_request_result'
 type Scheduled={kind:Kind;object:string;revision:number;due:Date;expiry:Date;body?:string;actor?:string}
 type ServiceJob=WorkflowSubject & {id:string;kind:Kind;object_id:string;object_revision:number;body_box:string|null;
   actor_id:string|null;generation:number;scope_version:string;status:string;attempt:number;next_at:Date|number;expires_at:Date;
@@ -48,7 +48,7 @@ async function testRecipient(db:DB,connection:Channel,userKey:string) {
   return !!rowCount
 }
 
-type Outbound={userKey:string;to:string;body:string;rich?:RichFormat;quickReplies?:{label:string;text:string}[]}
+type Outbound={userKey:string;to:string;body:string;rich?:RichFormat;quickReplies?:{label:string;text:string}[];interviewRequest?:string}
 async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connection:Channel,verificationOnly:boolean):Promise<Outbound|undefined>{
   if(job.kind==='chat_reply'){
     const {rows:[thread]}=await db.query<{address_box:string;user_key:string}>(`
@@ -70,7 +70,7 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
   [job.channel_id,job.purpose,job.subject])
   if(!contact)return
   // 本人が依頼したリンクの返信には、面談通知のオプトインを要求しない。
-  if(job.kind!=='interview_link'&&job.kind!=='customer_link'&&job.kind!=='intake_prompt'&&!contact.notices)return
+  if(!['interview_link','customer_link','intake_prompt','interview_request','interview_request_result'].includes(job.kind)&&!contact.notices)return
   if(verificationOnly&&job.kind!=='interview_link'&&job.kind!=='customer_link'&&!await testRecipient(db,connection,contact.user_key))return
   const {rows:[activity]}=await db.query<{kind:string|null;following:boolean|null;stop:boolean;recent_message:boolean}>(`SELECT
     EXISTS (SELECT 1 FROM webhook_event WHERE channel_id=$1 AND user_key=$2 AND generation=$4
@@ -91,6 +91,13 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
     const quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
       run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:undefined
     return {userKey:contact.user_key,to,body:unseal(cfg,'service:'+job.id,job.body_box),quickReplies}
+  }
+  if(job.kind==='interview_request'||job.kind==='interview_request_result'){
+    const {rows:[r]}=await db.query<{state:string;valid:boolean}>(`SELECT r.state,(r.expires_at>now() AND t.expires_at>now() AND t.revoked_at IS NULL AND t.used_at IS NULL) AS valid
+      FROM interview_line_request r JOIN interview_link_token t ON t.token_hash=r.link_token_hash
+      WHERE r.id=$1 AND r.channel_id=$2 AND r.applicant_key=$3 AND r.user_key=$4 AND r.generation=$5`,[job.object_id,job.channel_id,job.subject,contact.user_key,connection.generation])
+    if(!r||!job.body_box||job.kind==='interview_request'&&(r.state!=='pending'||!r.valid)||job.kind==='interview_request_result'&&r.state==='pending')return
+    return {userKey:contact.user_key,to,body:unseal(cfg,'service:'+job.id,job.body_box),interviewRequest:job.kind==='interview_request'?job.object_id:undefined}
   }
   if(job.kind==='interview_link'||job.kind==='customer_link'){
     if(!job.body_box)return
@@ -195,7 +202,7 @@ export async function retryService(db:DB,cfg:Config,actor:Actor,store:string,pur
 }
 
 async function markStopped(db:DB,job:ServiceJob,reason:string){
-  await db.query("UPDATE service_delivery SET status=$2,next_at='infinity',reason=$3,body_box=CASE WHEN kind='intake_prompt' THEN NULL ELSE body_box END WHERE id=$1",
+  await db.query("UPDATE service_delivery SET status=$2,next_at='infinity',reason=$3,body_box=CASE WHEN kind IN ('intake_prompt','interview_request','interview_request_result') THEN NULL ELSE body_box END WHERE id=$1",
     [job.id,job.attempt>1?'unknown':'cancelled',reason])
 }
 
@@ -214,7 +221,7 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
     if(!pending)return
     if(pending.attempt>=3||+pending.expires_at<=Date.now()||
       pending.first_attempt_at&&Date.now()-+pending.first_attempt_at>=30*60000){
-      await db.query("UPDATE service_delivery SET status=$2,next_at='infinity',reason='配信期限切れ',body_box=CASE WHEN kind='intake_prompt' THEN NULL ELSE body_box END WHERE id=$1",
+      await db.query("UPDATE service_delivery SET status=$2,next_at='infinity',reason='配信期限切れ',body_box=CASE WHEN kind IN ('intake_prompt','interview_request','interview_request_result') THEN NULL ELSE body_box END WHERE id=$1",
         [pending.id,pending.attempt?'unknown':'cancelled'])
       return null
     }
@@ -234,12 +241,12 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
     const location=await locationOf(db,r.store_id)
     const features=await storeFeatures(db,r.store_id)
     const enabled=job.kind==='chat_reply'?features.inbox_enabled:
-      job.kind==='interview_link'?features.interviews_enabled&&features.token_interviews_enabled:
+      ['interview_link','interview_request','interview_request_result'].includes(job.kind)?features.interviews_enabled&&features.token_interviews_enabled:
       job.kind==='customer_link'?features.token_customers_enabled:
       job.kind==='intake_prompt'?features.forms_enabled&&features.recruitment_enabled&&features.interviews_enabled&&features.token_interviews_enabled:
       job.kind==='interview_waitlist'?features.waitlist_enabled&&features.interviews_enabled:features.reminders_enabled
     const belongs=connection.purpose==='shared'||connection.purpose===job.purpose
-    const connected=job.kind==='chat_reply'||job.kind==='interview_link'||job.kind==='customer_link'?messagingReady(connection):channelReady(connection)
+    const connected=['chat_reply','interview_link','customer_link','interview_request','interview_request_result'].includes(job.kind)?messagingReady(connection):channelReady(connection)
     const verificationOnly=!connected&&job.kind==='interview_confirm'&&testDeliveryConfirmed(connection)
     const ready=enabled&&belongs&&(connected||verificationOnly)&&job.generation===connection.generation&&
       !connection.stopped&&!location.stopped&&!location.tenant_stopped&&location.contract_active&&!!location.eligible_at
@@ -253,7 +260,7 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
       await messageBudget(db,location,null,undefined,job.id)||
       (quota===null?'LINEの通数を確認できません':quota<=0?'LINEの月間通数に達しました':null)
     if(!message||hold){await markStopped(db,fresh,hold??'通知対象外');return}
-    return {promise:api.push(channelCredentials(cfg,connection),message.to,job.id,message.body,message.rich,message.quickReplies)
+    return {promise:api.push(channelCredentials(cfg,connection),message.to,job.id,message.body,message.rich,message.quickReplies,message.interviewRequest)
       .catch(()=>({status:'unknown',requestId:null,authError:false,statusCode:undefined}))}
   })
   if(!send)return true
@@ -266,7 +273,7 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
     await db.query(`UPDATE service_delivery SET status=$3,line_request_id=$4,
       accepted_at=CASE WHEN $3='accepted' THEN now() ELSE accepted_at END,
       next_at=CASE WHEN $3='unknown' AND $6 AND attempt<3 AND next_at<>'infinity' THEN now()+interval '1 minute' ELSE 'infinity' END,
-      reason=coalesce(reason,$5),body_box=CASE WHEN kind='intake_prompt' AND $3 IN ('accepted','failed') THEN NULL ELSE body_box END
+      reason=coalesce(reason,$5),body_box=CASE WHEN kind IN ('intake_prompt','interview_request','interview_request_result') AND $3 IN ('accepted','failed') THEN NULL ELSE body_box END
       WHERE id=$1 AND attempt=$2 AND status='submitting'`,
     [job.id,job.attempt,status,result.requestId,reason,result.status==='unknown'])
   })

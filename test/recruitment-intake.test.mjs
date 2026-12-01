@@ -1,3 +1,4 @@
+import {finishInterview,freshInterviewCookie} from './helpers/interview-confirm.mjs'
 import {previousCode} from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
 import {createHmac,randomBytes,randomUUID} from 'node:crypto'
@@ -121,7 +122,9 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   const redeemed=await call('/interview-link/'+connection+'/redeem',{cookie:null,method:'POST',data:{token}})
   expect(redeemed,200)
   assert.equal(expect(await call('/interview/form',{cookie:redeemed.cookie}),200),null)
-  const booking=expect(await call('/interview/bookings',{cookie:redeemed.cookie,method:'POST',data:{slot:slot.id,name:'架空応募者'}}),201)
+  const input={slot:slot.id,name:'架空応募者'}
+  const result=await call('/interview/bookings',{cookie:redeemed.cookie,method:'POST',data:input})
+  const booking=expect(await finishInterview({pool,cfg,line,base,secret:lineSecret,cookie:redeemed.cookie,result,input}),201)
   await worker()
   assert.equal(latest(user).type,'flex')
   assert.deepEqual(latest(user).contents.footer.contents.map(b=>b.action.label),['予約の変更・キャンセル','よくある質問','お店の地図'])

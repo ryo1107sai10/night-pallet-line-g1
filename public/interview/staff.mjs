@@ -74,18 +74,39 @@ async function show(){
   $('#slot-batch').hidden=true
   hoursForm.hidden=true
   $('#slots').replaceChildren()
+  $('#interview-abuse').replaceChildren();$('#interview-abuse').hidden=true
   $('#slot-help').textContent=''
   $('#availability').replaceChildren()
   $('#interview-hosts').replaceChildren()
   $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[]},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
   if(current!==requestNumber)return
   const refresh=async message=>{
     if(selected.id!==store.id)return
     await show()
     if(selected.id===store.id)notice(message)
+  }
+  const abusePanel=$('#interview-abuse')
+  abusePanel.replaceChildren()
+  abusePanel.hidden=abuse.length===0
+  if(abuse.length){
+    const title=document.createElement('h3');title.textContent='要確認：連続の日程変更・取消';abusePanel.append(title)
+    const hint=document.createElement('p');hint.textContent='24時間内に3回以上の日程変更・取消があった応募者です。必要な場合のみ新規予約・変更を停止できます（取消は可能）。';abusePanel.append(hint)
+    for(const user of abuse){
+      const row=document.createElement('div');row.className='panel stack'
+      const label=document.createElement('p');label.textContent=(user.name||'応募者')+' / '+user.channel_label+' / 24時間内 '+user.changes+'回'+(user.blocked_at?' / 予約停止中':'')
+      row.append(label)
+      if(can_restrict){
+        const button=document.createElement('button');button.type='button';button.textContent=user.blocked_at?'予約制限を解除する':'新規予約・変更を停止する'
+        button.onclick=async()=>{if(!confirm(user.blocked_at?'予約制限を解除しますか？':'この応募者の新規予約・日程変更を停止しますか？'))return
+          button.disabled=true
+          try{await api(path(store)+'/restrictions/'+encodeURIComponent(user.channel_id),'POST',{applicant:user.applicant_key,blocked:!user.blocked_at});await refresh('予約制限を更新しました。')}catch(e){notice(e.message);button.disabled=false}}
+        row.append(button)
+      }
+      abusePanel.append(row)
+    }
   }
   if(interviewers_enabled)drawHosts($('#interview-hosts'),hosts,store,refresh)
   $('#host-field').hidden=!interviewers_enabled
@@ -213,6 +234,16 @@ async function show(){
       (slot.google_status?' · '+slotReasons[slot.google_status]:'')))
     if(slot.guest_email)section.append(el('p','連絡先 '+slot.guest_email))
     if(slot.host_name)section.append(el('p','担当 '+slot.host_name))
+    if(can_restrict&&slot.applicant_key&&slot.booking_id){
+      const blocked=!!slot.applicant_blocked_at,button=el('button',blocked?'予約制限を解除する':'新規予約・変更を停止する')
+      button.type='button'
+      button.onclick=async()=>{
+        if(!confirm(blocked?'この応募者の制限を解除しますか？':'この応募者の新規予約・変更を停止しますか？（取消は可能）'))return
+        button.disabled=true
+        try{await api(path(store)+'/restrictions/'+slot.channel_id,'POST',{applicant:slot.applicant_key,blocked:!blocked});await refresh('予約制限を更新しました。')}catch(e){notice(e.message);button.disabled=false}
+      }
+      section.append(button)
+    }
     if(slot.calendar_status)section.append(el('p','Googleカレンダー '+({queued:'反映待ち',synced:'反映済み',failed:'反映できませんでした'}[slot.calendar_status])+
       (slot.calendar_error?' · '+slot.calendar_error:'')))
     else if(slot.booking_id&&availability.google.connected&&availability.google_enabled!==false){

@@ -5,6 +5,12 @@ import { mountInterview } from './calendar.mjs'
 const connection = location.pathname.split('/').filter(Boolean).at(-1)
 const status = document.querySelector('#status')
 const fallback = document.querySelector('#fallback')
+let lineInfo={chat:'https://line.me/R/nv/chat',reissue:'https://line.me/R/nv/chat'}
+try {
+  const res=await fetch('/api/v1/interview-link/'+encodeURIComponent(connection)+'/reissue-info')
+  if(res.ok)lineInfo=await res.json()
+} catch {}
+document.querySelector('#reissue').href=lineInfo.reissue
 const formId = new URLSearchParams(location.search).get('form') ?? undefined
 
 function item(tag, text) {
@@ -26,10 +32,11 @@ function guarded(fn) {
 
 async function request(path, method = 'GET', body) {
   const response = await fetch('/api/v1/interview' + path, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {},
+    method, headers: { 'X-Interview-Connection': connection, ...(body?{'Content-Type':'application/json'}:{}) },
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await response.json()
+  if (!response.ok && response.status===401 && !path.startsWith('/requests/')) showFallback(data.code)
   if (!response.ok) throw Object.assign(new Error(data.message ?? '操作できませんでした。'), { status: response.status, code: data.code })
   return data
 }
@@ -45,6 +52,7 @@ function showFallback(code) {
   document.querySelector('#fallback-reason').textContent =
     fallbackReasons[code] ?? 'この予約URLは有効期限が切れているか、すでに予約が完了しています。'
   fallback.hidden = false
+  for(const id of ['interview','interview-notices','workflow-form'])document.querySelector('#'+id).hidden=true
 }
 
 async function showInterviewNotices() {
@@ -146,28 +154,30 @@ async function showWorkflowForm() {
 
 try {
   const raw = new URLSearchParams(location.search).get('t')
-  if (!raw) {
-    showFallback('LINK_INVALID')
-  } else {
-    const response = await fetch('/api/v1/interview-link/' + encodeURIComponent(connection) + '/redeem', {
+  {
+    const response = raw ? await fetch('/api/v1/interview-link/' + encodeURIComponent(connection) + '/redeem', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: raw }),
-    })
+    }) : await fetch('/api/v1/interview/calendar',{headers:{'X-Interview-Connection':connection}})
     const data = await response.json()
     if (!response.ok) {
       showFallback(data.code)
     } else {
       // トークンをアドレスバーと履歴に残さない。
-      history.replaceState(null, '', location.pathname)
+      if(raw)history.replaceState(null, '', location.pathname)
       const root = document.querySelector('#interview')
       await mountInterview(root, {
         calendar: start => request('/calendar' + (start ? '?start=' + encodeURIComponent(start) : '')),
         book: input => request('/bookings', 'POST', input),
         change: (id, input) => request('/bookings/' + encodeURIComponent(id), 'PATCH', input),
+        requiresLineConfirmation: true,
+        lineChat: lineInfo.chat,
+        reissue: lineInfo.reissue,
+        requestStatus: id => request('/requests/'+encodeURIComponent(id)),
       })
       document.body.classList.add('has-interviews')
       root.hidden = false
       document.querySelector('#heading').hidden = true
-      status.textContent = '本人確認が完了しました。予約が確定すると、内容をLINEにもお送りします。'
+      status.textContent = '日時を選んだ後、元の応募者のLINEに届く確認ボタンを押すと予約が確定します。'
       await showInterviewNotices()
       await showWorkflowForm()
     }

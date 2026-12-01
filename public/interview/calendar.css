@@ -104,3 +104,13 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 .interview-app .time-fields:has(> label[hidden]){grid-template-columns:minmax(0,1fr)}
 .interview-app .field,.interview-app .field input,.interview-app .field select{min-width:0;max-width:100%}
 @media(max-width:480px){.interview-app #availability .time-fields{grid-template-columns:minmax(0,1fr)}}
+/* The applicant can safely return to LINE on narrow mobile screens. */
+.interview-line-action{display:flex;box-sizing:border-box;align-items:center;justify-content:center;min-height:52px;padding:12px 16px;border-radius:14px;background:#08765c;color:white!important;text-decoration:none;text-align:center;line-height:1.45;font-weight:750;overflow-wrap:anywhere;margin:12px 0}
+.interview-line-action:hover{background:#065c48;color:#fff}
+.interview-line-action:focus-visible{outline:3px solid #7351aa;outline-offset:3px}
+@media(max-width:440px){
+  .interview-app .line-confirm-flow{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+  .interview-app .line-confirm-flow li{min-width:0;white-space:normal}
+  .interview-app .line-confirm-flow li::after{display:none}
+  .interview-app .line-confirm-flow b{flex-shrink:0}
+}

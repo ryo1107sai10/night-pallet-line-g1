@@ -48,7 +48,7 @@ export const interviewChange=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('reschedule'),revision,slot:uuid}),
   z.strictObject({action:z.literal('cancel'),revision}),
 ])
-type Applicant = {tenant_id:string;store_id:string;channel_id:string;applicant_key:string;guest?:true;
+export type Applicant = {tenant_id:string;store_id:string;channel_id:string;applicant_key:string;guest?:true;
   link_token_hash?:string|null}
 export const recruitmentSubject=(a:Applicant):WorkflowSubject=>({...a,purpose:'recruitment',subject:a.applicant_key})
 type Booking = {id:string;slot_id:string;status:'confirmed'|'cancelled'|'completed';revision:number;applicant_name:string;
@@ -96,7 +96,7 @@ export async function startGuestInterviewSession(db:DB,cfg:Config,connection:str
   return `night_guest_interview=${c.id}.${raw}; Path=/api/v1/guest-interview/${c.id}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`
 }
 
-export async function interviewApplicant(db:DB,credential:string|undefined,write=false,guestConnection?:string) {
+export async function interviewApplicant(db:DB,credential:string|undefined,write=false,guestConnection?:string,allowEnded=false) {
   const [channelId,key,extra]=(credential??'').split('.')
   const invalid=guestConnection?guestUnauthorized:unauthorized
   if (extra!==undefined || !uuid.safeParse(channelId).success || !opaque.safeParse(key).success ||
@@ -107,8 +107,11 @@ export async function interviewApplicant(db:DB,credential:string|undefined,write
   const {rows:[applicant]}=await db.query<Applicant>(`SELECT s.tenant_id,s.store_id,s.channel_id,s.applicant_key,s.link_token_hash
     FROM interview_session s JOIN channel c ON c.id=s.channel_id AND (s.audience='guest' OR c.generation=s.generation)
     WHERE s.token_hash=$1 AND s.channel_id=$2 AND s.audience=ANY($3) AND s.expires_at>now()
-      AND c.purpose<>'customer' AND (s.audience='guest' OR NOT c.stopped)`,
-    [digest(key),channelId,guestConnection?['guest']:['token']])
+      AND c.purpose<>'customer' AND (s.audience='guest' OR NOT c.stopped)
+      AND (s.audience='guest' OR $4::boolean OR EXISTS(SELECT 1 FROM interview_link_token t WHERE t.token_hash=s.link_token_hash
+        AND t.channel_id=s.channel_id AND t.applicant_key=s.applicant_key AND t.generation=s.generation
+        AND t.revoked_at IS NULL AND t.used_at IS NULL AND t.expires_at>now()))`,
+    [digest(key),channelId,guestConnection?['guest']:['token'],allowEnded])
   if (!applicant) throw invalid()
   return guestConnection?{...applicant,guest:true as const}:applicant
 }
@@ -172,11 +175,14 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
     r.weekdays,r.start_minute,r.end_minute,r.minutes,r.enabled,r.revision,r.last_status
     FROM interview_recurring_rule r JOIN channel c ON c.id=r.channel_id WHERE r.store_id=$1 ORDER BY c.label`,[store])
   const {rows:slots}=await db.query(`SELECT f.*,c.label AS channel_label,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
+    CASE WHEN b.guest_email_box IS NULL THEN b.applicant_key END AS applicant_key,
+    a.blocked_at AS applicant_blocked_at,
     CASE WHEN b.arrival_confirmed_revision=b.revision THEN b.arrival_confirmed_at END AS arrival_confirmed_at,
     g.status AS calendar_status,g.last_error AS calendar_error
     FROM interview_slot f JOIN channel c ON c.id=f.channel_id
     LEFT JOIN interview_booking b ON b.slot_id=f.id AND b.status='confirmed'
     LEFT JOIN interview_host h ON h.id=f.host_id LEFT JOIN interview_google_sync g ON g.booking_id=b.id
+    LEFT JOIN interview_abuse_control a ON a.channel_id=b.channel_id AND a.applicant_key=b.applicant_key
     WHERE f.store_id=$1 AND f.ends_at>now()-interval '1 day' AND (f.method='onsite' OR b.id IS NOT NULL)
     ORDER BY f.starts_at LIMIT 500`,[store])
   const holiday=await holidayStatuses(db,location,slots)
@@ -577,7 +583,7 @@ export async function interviewCalendar(db:DB,a:Applicant,google:InterviewGoogle
   }
   return {store:location.name,timezone:location.timezone,today:location.today,hours:location.hours,
     interviews_enabled:accepting,availability_warning:googleUnavailable,
-    slots:visible.map(({calendar_id,...slot})=>slot),bookings:bookings.map(visibleBooking)}
+    slots:visible.map(({calendar_id,...slot})=>slot),bookings:bookings.map(b=>a.guest?visibleBooking(b):{...visibleBooking(b),applicant_name:"",instructions:null})}
 }
 
 function visibleBooking(booking:Booking) {
@@ -651,7 +657,7 @@ export async function updateInterview(db:DB,cfg:Config,a:Applicant,id:string,inp
   const subject=recruitmentSubject(a)
   if(!a.guest)await refreshMenu(db,subject)
   await onInterviewReleased(db,cfg,subject,existing)
-  if(!a.guest&&input.action==='reschedule')await scheduleInterviewNotices(db,cfg,subject)
+  if(!a.guest&&input.action==='reschedule')await scheduleInterviewNotices(db,cfg,subject,a.link_token_hash?await issueManageInterviewLink(db,cfg,subject,id):undefined)
   if(!a.guest){
     // 採用シナリオの実配信（026）: 面談の変更・取消を開始イベントとして発行する。
     const nextRevision=existing.revision+1
