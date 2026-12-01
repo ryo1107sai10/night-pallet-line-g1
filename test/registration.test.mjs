@@ -489,3 +489,17 @@ test('監督画面で代理店を店舗ゼロから作り、招待・代理店�
     assert.equal(await automationForScopedStore(db,restricted,b.store.id),false)
   })
 })
+
+test('本番Google認証向けの公開サービス案内とプライバシーポリシーはログイン不要で閲覧できる',async()=>{
+  const about=await send('/about/')
+  assert.equal(about.status,200)
+  assert.match(await about.text(),/href="\/privacy\/"[\s\S]*Google/)
+  const privacy=await send('/privacy/')
+  assert.equal(privacy.status,200)
+  assert.match(privacy.headers.get('content-type'),/text\/html/)
+  const body=await privacy.text()
+  assert.match(body,/Google API Services User Data Policy/)
+  assert.match(body,/Limited Use/)
+  assert.match(body,/サードパーティとの接続/)
+  assert.doesNotMatch(body,/refresh_box|client_secret|access_token=/)
+})

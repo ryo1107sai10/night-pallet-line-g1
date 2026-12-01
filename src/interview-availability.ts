@@ -35,7 +35,7 @@ export class InterviewGoogle {
   private readonly sharedTokens=new Map<string,{access:string;expires:number}>()
   private readonly sharedCalendars:Map<string,SharedCalendar>
   constructor(private readonly cfg:Config, private readonly settings?:GoogleSetup, private readonly request=fetch,
-    shared:SharedCalendar|SharedCalendar[]=[],readonly managedAccount?:string){
+    shared:SharedCalendar|SharedCalendar[]=[],readonly managedAccount?:string,readonly userOAuthWriteAllowed=true){
     this.redirect=cfg.origin+'/interview/google-return.html'
     const entries=Array.isArray(shared)?shared:[shared]
     this.sharedCalendars=new Map(entries.map(entry=>[entry.store,entry]))
@@ -110,6 +110,7 @@ export class InterviewGoogle {
 
   authorization(store:string,raw:string,verifier:string,write=false,discover=false){
     if(!this.configured || !this.settings)throw unavailable()
+    if(write&&!discover&&!this.userOAuthWriteAllowed)throw new Fault(409,'GOOGLE_SHARED_WRITE_REQUIRED','予定の登録は店舗専用カレンダーの共有設定から有効にしてください。')
     const challenge=createHash('sha256').update(verifier).digest('base64url')
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth')
     url.search=new URLSearchParams({client_id:this.settings.clientId,redirect_uri:this.redirect,response_type:'code',
@@ -256,7 +257,10 @@ export function googleFromEnvironment(cfg:Config){
   const extra=process.env.GOOGLE_SHARED_CALENDARS
   const shared=extra?z.array(sharedCalendarSettings).max(100).parse(JSON.parse(extra)):[]
   if(store||calendar||account)shared.push(sharedCalendarSettings.parse({store,calendar,account}))
-  return new InterviewGoogle(cfg,clientId&&secret?{clientId,secret}:undefined,fetch,shared,process.env.GOOGLE_STORE_CALENDAR_ACCOUNT?serviceAccount.parse(process.env.GOOGLE_STORE_CALENDAR_ACCOUNT):undefined)
+  const managed=process.env.GOOGLE_STORE_CALENDAR_ACCOUNT?serviceAccount.parse(process.env.GOOGLE_STORE_CALENDAR_ACCOUNT):undefined
+  // In managed production, personal OAuth only needs non-sensitive scopes.
+  // Event writes use explicit calendar sharing; legacy OAuth tokens remain readable.
+  return new InterviewGoogle(cfg,clientId&&secret?{clientId,secret}:undefined,fetch,shared,managed,!managed)
 }
 export async function beginCalendarLink(db:DB,actor:Actor,store:string,calendar:string,google:InterviewGoogle,discover=false){
   const state=token(),verifier=token()
@@ -432,7 +436,7 @@ export async function availabilityOverview(db:DB,store:string,google:InterviewGo
     WHERE store_id=$1 AND ends_at>now() ORDER BY starts_at LIMIT 200`,[store])
   const connection=shared?{configured:shared.managed?!!google.managedAccount:true,connected:true,calendar_id:shared.calendar_id,shared:true}:
     {configured:google.configured,connected:!!record,calendar_id:record?.calendar_id??null}
-  return {google:connection,
+  return {google:connection,user_oauth_write_available:google.userOAuthWriteAllowed,
     ...(canManage&&google.canManageLink(store)?{managed_calendar_account:google.managedAccount,calendar_picker_available:google.configured}:{}),
     google_enabled:features.google_calendar_enabled,google_write_enabled:features.google_write_enabled,
     managed_calendar_linked:shared?.managed??false,managed_calendar_write_granted:!!shared?.write_granted,

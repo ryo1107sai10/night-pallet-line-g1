@@ -38,7 +38,8 @@ export function drawAvailability(root,state,zone,controls){
     if(state.calendar_picker_available&&controls.discoverShared){
       const card=el('div',null,'calendar-picker-card stack')
       const pick=button('Googleからカレンダーを選ぶ',event=>run(event.currentTarget,controls.discoverShared));pick.className='primary'
-      card.append(el('strong','おすすめ · IDの入力不要'),el('p','Googleアカウントを選び、店舗用カレンダーの名前をタップするだけ。空き時間の共有設定は初回のみ必要です。'),pick)
+      const privacy=el('a','Googleデータの取扱い（プライバシーポリシー）');privacy.href='/privacy/';privacy.target='_blank';privacy.rel='noopener noreferrer'
+      card.append(el('strong','おすすめ · IDの入力不要'),el('p','Googleアカウントから一覧参照だけを許可し、店舗用カレンダーを選びます。予定の書き込みは選択したカレンダーの共有設定で許可します。'),pick,privacy)
       layout.append(card)
     }
     layout.append(external('店舗用カレンダーを新しく作成する ↗','https://calendar.google.com/calendar/u/0/r/settings/createcalendar'))
@@ -65,7 +66,7 @@ export function drawAvailability(root,state,zone,controls){
     write.append(el('summary','予約をGoogleカレンダーにも自動登録する'),el('p','既に確定している今後の予約も登録します。初期設定では予定名に応募者名を表示します（後から変更できます）。'),shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id,true).box,button('書き込み権限を確認して有効にする',event=>run(event.currentTarget,controls.enableSharedWrite)))
     busyList.append(write)
   }
-  if(!controls.demo&&state.google_enabled!==false&&state.google.configured&&!state.managed_calendar_linked&&(!state.google.shared||state.google_write_enabled)&&(!state.managed_calendar_account||state.google_write_enabled)){
+  if(!controls.demo&&state.google_enabled!==false&&state.google.configured&&(!state.google_write_enabled||state.user_oauth_write_available!==false)&&!state.managed_calendar_linked&&(!state.google.shared||state.google_write_enabled)&&(!state.managed_calendar_account||state.google_write_enabled)){
     const link=el('form',null,'stack')
     const calendar=field('GoogleカレンダーID','text','calendar_id',state.google.calendar_id??'primary',250)
     calendar.querySelector('input').required=true
@@ -80,7 +81,7 @@ export function drawAvailability(root,state,zone,controls){
   }else if(!controls.demo&&state.google_enabled!==false&&!state.google.shared&&!state.managed_calendar_account)busyList.append(el('p','Google OAuth クライアントをアプリに設定すると連携できます。'))
   if(state.google_enabled!==false&&state.google_write_enabled){
     busyList.append(el('p',state.google_write_granted?(state.google_write_include_name?'面談が確定すると「【面接予約】(応募者名)」でGoogleカレンダーに予定を登録します。':'面談が確定すると、応募者名を含めずGoogleカレンダーに予定を登録します。'):
-      state.managed_calendar_linked?'上の共有権限を確認して、有効にしてください。':'予定の登録・変更を行うには「Googleで連携」から書き込み権限を許可してください。'))
+      state.managed_calendar_linked?'上の共有権限を確認して、有効にしてください。':state.user_oauth_write_available===false?'店舗専用カレンダーを共有し、書き込み権限を確認して有効にしてください。':'予定の登録・変更を行うには「Googleで連携」から書き込み権限を許可してください。'))
     if(state.google_write_granted){
       if(state.google_title_manage&&controls.saveTitle){
         const title=el('div',null,'record stack'),label=el('label','予定名に応募者名を表示する'),input=el('input');input.type='checkbox';input.checked=!!state.google_write_include_name;label.prepend(input)

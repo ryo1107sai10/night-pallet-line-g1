@@ -168,6 +168,8 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     else next()
   })
   app.get(['/api/health','/healthz'],async(_req,res)=>{ await pool.query('SELECT 1');res.json({status:'ok'}) })
+  app.get('/about/',(_req,res)=>res.sendFile(here('../public/about.html')))
+  app.get('/privacy/',(_req,res)=>res.sendFile(here('../public/privacy.html')))
   app.get('/',(_req,res)=>{
     if (cfg.publicBookingConnection) res.redirect(302,'/book/'+cfg.publicBookingConnection)
     else res.sendFile(here('../public/home.html'))

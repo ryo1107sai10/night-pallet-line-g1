@@ -39,3 +39,16 @@ test('共有連携は権限確認と書き込みを別の短期権限で実行�
   assert.deepEqual(issued,['https://www.googleapis.com/auth/calendar.acls.readonly','https://www.googleapis.com/auth/calendar.events'])
   assert.deepEqual(calls,['PATCH','POST','PATCH','DELETE'])
 })
+
+test('本番共有方式のGoogle認証は一覧と空き時間の参照だけを許可し、個人OAuthの予定編集を要求しない',()=>{
+  const account='store-calendar@project.iam.gserviceaccount.com'
+  const google=new InterviewGoogle({origin:'https://example.test'},{clientId:'test-client',secret:'test-secret'},fetch,[],account,false)
+  const scopes=(write,discover)=>new URL(google.authorization('store','state','verifier',write,discover)).searchParams
+  const list=scopes(false,true)
+  assert.equal(list.get('scope'),'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
+  assert.equal(list.get('access_type'),'online')
+  assert.equal(list.get('code_challenge_method'),'S256')
+  assert.equal(scopes(false,false).get('scope'),'https://www.googleapis.com/auth/calendar.events.freebusy')
+  assert.throws(()=>scopes(true,false),{code:'GOOGLE_SHARED_WRITE_REQUIRED'})
+  assert.ok(google.canManageLink('store'))
+})

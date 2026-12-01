@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>プライバシーポリシー | Night PRO LINE</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div class="header-inner"><a class="brand" href="/about/">Night <strong>PRO LINE</strong></a></div></header>
+<main>
+  <section class="panel stack">
+    <h1>プライバシーポリシー</h1>
+    <p class="muted">Night PRO LINE ／ Googleカレンダー連携を含むデータの取扱い</p>
+    <h2>事業目的と利用する情報</h2>
+    <p>本サービスは、契約店舗の採用・応募者対応・対面面談予約を管理するため、管理アカウント情報、店舗情報、応募者が入力した応募・連絡先情報、LINE連携に必要な識別情報、予約情報を処理します。利用目的は管理画面の提供、応募受付、予約調整、通知、運用・障害対応です。</p>
+    <h2>Googleカレンダーのデータ</h2>
+    <ul>
+      <li>管理者が「Googleからカレンダーを選ぶ」を選択し許可した場合、一覧のカレンダーID・名称・共有可否等を一時的に取得し、店舗専用カレンダーの選択に使用します。一覧全体や一覧取得のアクセストークンを継続的な保存対象にはしません。</li>
+      <li>選択した店舗専用カレンダーのIDと連携設定を店舗ごとに保存します。空き時間照合のため、予定の時間帯（開始・終了）を取得します。Googleの既存予定のタイトル・本文・参加者を読むことを目的としていません。</li>
+      <li>予約の書き込みは、店舗用カレンダーの所有者が指定のサービスアカウントに書き込み権限を共有し、管理者が予定書き込みを有効にした場合に実行します。アプリで確定した面談の日時、予定名（設定によって応募者名）、Googleの予定ID等を用いて登録・変更・取消を行います。</li>
+      <li>従来の直接認可方式で連携している場合、継続的な空き照合等に必要な認証情報を暗号化して保存することがあります。管理者は連携状態を管理画面で確認できます。</li>
+    </ul>
+    <h2>利用・保存・共有の制限</h2>
+    <p>Google APIから取得した情報は、選択、空き時間照合、面談予定の同期、これらの安全な機能提供と保守に必要な用途に限定します。Googleのユーザーデータを販売したり、広告配信や広告プロファイル、一般的なAIモデルの学習に使用したりしません。</p>
+    <p>データは認証済みの権限者と担当店舗の範囲で扱い、必要な運用処理のためのクラウド基盤（Google CloudおよびSupabase）上で処理・保存します。Googleカレンダーとの通信、LINE通知等の各機能は、それぞれ連携先で許可された範囲で行います。Googleユーザーデータの取扱いは、<a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener noreferrer">Google API Services User Data Policy</a>（Limited Use要件を含む）に従います。</p>
+    <h2>情報の管理・アクセスの取り消し</h2>
+    <p>通信にはHTTPSを使用し、保存する認証情報は暗号化し、法人・店舗ごとのアクセス制御を適用します。連携を停止する場合、Googleアカウントの<a href="https://myaccount.google.com/connections" rel="noopener noreferrer">サードパーティとの接続</a>から許可を取り消すことができます。店舗用カレンダーを共有している場合はGoogleカレンダーの「設定と共有」で指定共有先を削除してください。共有や認可を取り消した後は照合や同期が利用できなくなります。</p>
+    <p>連携設定、保存データの取扱い・削除や情報の修正については、下記窓口へお問い合わせください。予約情報や運用記録はサービス提供、契約・法令上必要な範囲で管理します。</p>
+    <h2>お問い合わせ</h2>
+    <p>Night PRO LINE 管理窓口：<a href="mailto:nightpalette.cs@gmail.com">nightpalette.cs@gmail.com</a></p>
+    <p><a href="/about/">サービス概要へ戻る</a></p>
+  </section>
+  <section class="panel stack" lang="en">
+    <h2>Privacy Policy — Google user data</h2>
+    <p>Night PRO LINE processes recruitment and booking data for management of contract stores. When an authorized administrator consents to Google Calendar discovery, the service retrieves calendar list metadata (calendar identifiers, names and access role) for selection only. It does not persist the full discovered list or the discovery access token. The selected store calendar ID and connection settings are stored; free/busy time intervals are accessed only to prevent overlapping interview bookings.</p>
+    <p>For appointment synchronization, the calendar owner explicitly shares a dedicated store calendar with the service account and an administrator enables writing. The application creates, updates or removes only its own interview appointment records, including their times, title (optionally the applicant's name) and event ID. Older direct OAuth connections may retain an encrypted credential to continue the authorized functionality.</p>
+    <p>Google user data is used only to provide, secure and maintain the scheduling and calendar features described here. We do not sell Google user data, use it for advertising or train general-purpose AI models on it. Access is limited to authorized operators for the relevant agency and store; Google Cloud and Supabase infrastructure processes and stores the data necessary for these functions. Night PRO LINE's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+    <p>You can revoke OAuth permissions from your <a href="https://myaccount.google.com/connections">Google Account connections</a> or remove the designated service account from the calendar's sharing settings. Revocation stops continued access. Contact <a href="mailto:nightpalette.cs@gmail.com">nightpalette.cs@gmail.com</a> for questions, corrections or deletion of stored connection information and related data.</p>
+  </section>
+</main>
+</body>
+</html>
