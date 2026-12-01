@@ -21,21 +21,23 @@ try{
   })
   const data=await response.json()
   if(!response.ok)throw new Error(data.message??'連携できませんでした。')
-  forgetReturnWorkspace('google')
   if(Array.isArray(data.calendars)){
     status.textContent='Googleからカレンダー一覧を取得しました。連携先を選んでください。'
     const picker=document.querySelector('#google-picker');picker.hidden=false
     drawCalendarPicker(picker,data,{connect:async choice=>{
       const calendar_id=choice.id
-      const linked=await fetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google/shared',{
+      const route=choice.primary?'/primary':'/shared'
+      const linked=await fetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google'+route,{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({calendar_id,...(choice.primary?{primary_selection:choice.primary_selection}:{})}),
       })
       const result=await linked.json()
       if(!linked.ok)throw new Error(result.message??'連携できませんでした。')
+      if(choice.primary){location.assign(result.url);return}
+      forgetReturnWorkspace('google')
       status.textContent='「'+data.calendars.find(c=>c.id===calendar_id).name+'」の空き時間を確認し、'+data.store_name+'に連携しました。'
       status.className='success wrap'
       picker.hidden=true
       back.href+='&google=connected#availability'
     }})
-  }else location.replace(back.href+'&google=connected')
+  }else{forgetReturnWorkspace('google');location.replace(back.href+'&google=connected#availability')}
 }catch(error){status.textContent=error.message+' 面談枠の管理に戻り、URL・IDから連携する方法もご利用ください。'}

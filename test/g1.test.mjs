@@ -295,7 +295,11 @@ before(async ()=>{
       if(grant==='authorization_code') {
         assert.match(options.body.get('code_verifier'),/^[A-Za-z0-9_-]{43}$/)
         assert.equal(options.body.get('redirect_uri'),origin+'/interview/google-return.html')
-      } else assert.equal(options.body.get('refresh_token'),red?'red-refresh-secret':'calendar-refresh-secret')
+      } else if(options.body.get('refresh_token')!=='primary-refresh-secret')assert.equal(options.body.get('refresh_token'),red?'red-refresh-secret':'calendar-refresh-secret')
+      if(['test-primary-link-code','test-primary-wrong-code','test-primary-no-freebusy'].includes(options.body.get('code'))||options.body.get('refresh_token')==='primary-refresh-secret'){
+        return Response.json({access_token:options.body.get('code')==='test-primary-wrong-code'?'wrong-primary-access':'primary-access-secret',
+          refresh_token:'primary-refresh-secret',expires_in:3600,scope:options.body.get('code')==='test-primary-no-freebusy'?'https://www.googleapis.com/auth/calendar.calendarlist.readonly':'https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.freebusy'})
+      }
       if(options.body.get('code')==='test-calendar-list-code')return Response.json({
         access_token:'list-only-secret',expires_in:3600,scope:'https://www.googleapis.com/auth/calendar.calendarlist.readonly'
       })
@@ -306,6 +310,10 @@ before(async ()=>{
         'https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/calendar.events':undefined
       return Response.json({access_token:red?'red-access-secret':'calendar-access-secret',
         refresh_token:red?'red-refresh-secret':'calendar-refresh-secret',expires_in:3600,scope})
+    }
+    if(url.startsWith('https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?')){
+      assert.ok(['Bearer primary-access-secret','Bearer wrong-primary-access'].includes(options.headers.Authorization))
+      return Response.json({id:options.headers.Authorization==='Bearer wrong-primary-access'?'wrong@example.test':'personal@example.test',primary:true,accessRole:'owner'})
     }
     if(url.startsWith('https://www.googleapis.com/calendar/v3/users/me/calendarList?')){
       const address=new URL(url)
@@ -342,6 +350,10 @@ before(async ()=>{
     assert.equal(url,'https://www.googleapis.com/calendar/v3/freeBusy')
     const query=JSON.parse(options.body)
     googleCalls.push(query)
+    if(query.items[0].id==='personal@example.test'){
+      assert.equal(options.headers.Authorization,'Bearer primary-access-secret')
+      return Response.json({calendars:{'personal@example.test':{busy:[{start:new Date(Date.parse(query.timeMin)+600000).toISOString(),end:new Date(Date.parse(query.timeMin)+1200000).toISOString()}]}}})
+    }
     if (query.items[0].id===redCalendar) {
       assert.equal(options.headers.Authorization,'Bearer red-access-secret')
       return Response.json({calendars:{[redCalendar]:{busy:[]}}})
@@ -1987,22 +1999,42 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
     assert.ok(warnings.some(item=>item.section==='interviews'&&item.text.includes('未連携')))
     expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:businessCalendar}),422)
     assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.connected,false)
-    sharedPermission=true
-    expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:proof}),200)
-    assert.equal(expect(await request(calendarSettings,{cookie:admin}),200).google.calendar_id,primaryCalendar)
-    // A previously linked primary can be re-checked, but a new primary cannot
-    // be entered manually without the discovery proof.
+    // External sharing stays disabled throughout the primary OAuth test.
+    const startPrimary=async(path=calendarSettings,selection=proof)=>{
+      const result=expect(await post(path+'/google/primary',admin,{calendar_id:primaryCalendar,primary_selection:selection}),200)
+      const url=new URL(result.url)
+      assert.equal(url.searchParams.get('login_hint'),primaryCalendar)
+      assert.equal(url.searchParams.get('access_type'),'offline')
+      assert.deepEqual(url.searchParams.get('scope').split(' ').sort(),['https://www.googleapis.com/auth/calendar.calendarlist.readonly','https://www.googleapis.com/auth/calendar.events.freebusy'])
+      return url.searchParams.get('state').split('.')[1]
+    }
+    expect(await post(calendarSettings+'/google/primary',admin,{calendar_id:primaryCalendar}),422)
+    expect(await post(otherCalendarSettings+'/google/primary',admin,{calendar_id:primaryCalendar,primary_selection:proof}),422)
+    let primaryState=await startPrimary()
+    assert.equal(expect(await post(calendarSettings+'/google/complete',admin,{state:primaryState,code:'test-primary-wrong-code'}),422).code,'GOOGLE_PRIMARY_ACCOUNT')
+    primaryState=await startPrimary()
+    assert.equal(expect(await post(calendarSettings+'/google/complete',admin,{state:primaryState,code:'test-primary-no-freebusy'}),422).code,'GOOGLE_PERMISSION')
+    primaryState=await startPrimary()
+    expect(await post(calendarSettings+'/google/complete',admin,{state:primaryState,code:'test-primary-link-code'}),200)
+    const linked=expect(await request(calendarSettings,{cookie:admin}),200)
+    assert.equal(linked.google.calendar_id,primaryCalendar)
+    assert.equal(linked.primary_oauth,true)
+    assert.equal(linked.google_write_granted,false)
+    assert.doesNotMatch(JSON.stringify(linked),/primary-refresh-secret|primary-access-secret/)
+    expect(await post(calendarSettings+'/google/complete',admin,{state:primaryState,code:'test-primary-link-code'}),409)
     expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:primaryCalendar}),200)
     const duplicateStore=expect(await post('/stores',admin,storeData('メインカレンダー重複検証店'),idempotency()),201).id
     const duplicatePath='/stores/'+duplicateStore+'/interviews/availability'
     const duplicateState=await startList(duplicatePath)
     const duplicateList=expect(await post(duplicatePath+'/google/complete',admin,{state:duplicateState,code:'test-calendar-list-code'}),200)
-    expect(await post(duplicatePath+'/google/shared',admin,{calendar_id:primaryCalendar,primary_selection:duplicateList.calendars[0].primary_selection}),409)
+    const dupPrimaryState=await startPrimary(duplicatePath,duplicateList.calendars[0].primary_selection)
+    expect(await post(duplicatePath+'/google/complete',admin,{state:dupPrimaryState,code:'test-primary-link-code'}),409)
     assert.equal(expect(await request(duplicatePath,{cookie:admin}),200).google.connected,false)
     await tx(pool,async db=>{
       await scope(db,tenant.id,agencyShop)
-      assert.deepEqual(await googleBusy(db,google,agencyShop,range,undefined,true),[])
+      assert.deepEqual(await googleBusy(db,google,agencyShop,range,undefined,true),[{starts_at:new Date(+range.starts_at+600000),ends_at:new Date(+range.starts_at+1200000)}])
     })
+    sharedPermission=true
     google.sharedCalendar=id=>id===agencyShop?businessCalendar:originalSharedCalendar.call(google,id)
     google.legacyCalendarOwner=id=>id===businessCalendar?agencyShop:originalOwner.call(google,id)
     expect(await post(calendarSettings+'/google/shared',admin,{calendar_id:businessCalendar}),200)

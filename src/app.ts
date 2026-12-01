@@ -42,7 +42,7 @@ import { changeInterviewVisibility, confirmInterview, interviewAccess, interview
   interviewCreate, interviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
-import { addBlock, availabilityOverview, beginCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
+import { addBlock, availabilityOverview, beginCalendarLink, beginPrimaryCalendarLink, finishPrimaryCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
   googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, calendarTitleInput, saveCalendarTitle, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
 import { customerTagInput, listTags, saveCustomerTags, saveTagRule, tagFilter, tagRuleInput,
@@ -859,6 +859,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   }))
   api.post(availability+'/google/discover',interviewStaff((db,actor,req)=>
     beginCalendarLink(db,actor,idOf(req,'store'),calendarDiscoveryMarker,google,true)))
+  api.post(availability+'/google/primary',interviewStaff((db,actor,req)=>{
+    const {calendar_id,primary_selection}=managedCalendarInput.parse(req.body)
+    return beginPrimaryCalendarLink(db,cfg,actor,idOf(req,'store'),calendar_id,google,primary_selection)
+  }))
   api.post(availability+'/google',interviewStaff((db,actor,req)=>
     beginCalendarLink(db,actor,idOf(req,'store'),googleCalendarInput.parse(req.body).calendar_id,google)))
   api.post(availability+'/google/complete',async(req,res)=>{
@@ -874,6 +878,12 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       const calendars=await google.discoverCalendars(data.code,pending.verifier)
       const result=await tx(pool,async db=>finishCalendarDiscovery(db,cfg,await authorized(db),store,data.state,google,calendars))
       res.json(result)
+      return
+    }
+    if(pending.primary_requested){
+      const refresh=await google.exchangePrimary(data.code,pending.verifier,pending.calendar_id)
+      const linked=await tx(pool,async db=>finishPrimaryCalendarLink(db,cfg,await authorized(db),store,data.state,refresh,google))
+      res.json(linked)
       return
     }
     const refresh=await google.exchange(data.code,pending.verifier,pending.calendar_id,pending.write_requested)

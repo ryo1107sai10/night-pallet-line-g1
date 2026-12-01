@@ -56,10 +56,11 @@ export function drawCalendarPicker(root,data,controls){
   const {box,settings}=shareCalendarInstructions(data.account,'');box.hidden=true
   const role=el('p');role.hidden=true
   const primaryNotice=el('div',null,'calendar-share-help stack');primaryNotice.hidden=true
-  primaryNotice.append(el('strong','メインカレンダーに連携します'),el('p','このGoogleアカウントの予定と重なる時間は予約できなくなります。店舗専用のGoogleアカウントを推奨します。個人用の場合は、空き時間のみの共有にするか店舗専用カレンダーを選んでください。'))
+  primaryNotice.append(el('strong','メインカレンダーに連携します'),el('p','Googleで空き時間の参照を許可すれば連携できます。共有先の追加は不要です。予定の内容は取得しません。面談予定をGoogleにも書き込む場合は、連携後に別途設定できます。'))
   select.onchange=()=>{
     const chosen=data.calendars.find(c=>c.id===select.value)
-    link.disabled=!chosen;box.hidden=!chosen;role.hidden=!chosen||chosen.can_share;primaryNotice.hidden=!chosen?.primary
+    link.disabled=!chosen;box.hidden=!chosen||!!chosen.primary;role.hidden=!chosen||!!chosen.primary||chosen.can_share;primaryNotice.hidden=!chosen?.primary
+    link.textContent=chosen?.primary?'Googleで許可して連携する':'空き時間を確認して連携する'
     role.textContent='このカレンダーの共有設定は、Googleカレンダーの管理権限がある方に依頼してください。'
     settings.href=calendarSettingsUrl(chosen?.id)
     status.textContent='';status.className=''
@@ -70,7 +71,7 @@ export function drawCalendarPicker(root,data,controls){
     if(!data.calendars.some(c=>c.id===id))return
     if(data.connected_calendar_id&&data.connected_calendar_id!==id&&!confirm('この店舗の空き状況の照合先を変更します。よろしいですか？'))return
     link.disabled=true;select.disabled=true;status.textContent='空き時間を確認しています…';status.className=''
-    try{await controls.connect(data.calendars.find(c=>c.id===id))}catch(error){status.textContent=error.message??'連携できませんでした。';status.className='notice';box.hidden=false}
+    try{await controls.connect(data.calendars.find(c=>c.id===id))}catch(error){status.textContent=error.message??'連携できませんでした。';status.className='notice';box.hidden=!!data.calendars.find(c=>c.id===id)?.primary}
     finally{select.disabled=false;link.disabled=false}
   }
   form.append(label,primaryNotice,link,status,role,box);root.append(form);select.onchange()

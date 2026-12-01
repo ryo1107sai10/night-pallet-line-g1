@@ -24,7 +24,7 @@ export function drawAvailability(root,state,zone,controls){
   const busyList=el('section',null,'box stack')
   busyList.id='google-calendar'
   busyList.append(el('h2','Googleカレンダー連携'))
-  busyList.append(el('p',state.google_enabled===false?'この店舗ではGoogleカレンダーの照合を停止しています。':state.google.connected?(controls.demo?'サンプル予定を反映中 · 各日20:15〜21:00':state.google.shared?(state.google_write_enabled&&state.google_write_granted?'共有カレンダーの空き時間を照合し、面談予定を登録します。':'空き時間の照合のみ · 予約の反映は未設定です。'):'連携中 · '+state.google.calendar_id):
+  busyList.append(el('p',state.google_enabled===false?'この店舗ではGoogleカレンダーの照合を停止しています。':state.google.connected?(controls.demo?'サンプル予定を反映中 · 各日20:15〜21:00':state.primary_oauth?(state.google_write_enabled&&state.google_write_granted?'メインカレンダーの空き時間を照合し、面談予定を登録します。':'メインカレンダー連携済み · Googleの空き時間を直接照合しています。'):state.google.shared?(state.google_write_enabled&&state.google_write_granted?'共有カレンダーの空き時間を照合し、面談予定を登録します。':'空き時間の照合のみ · 予約の反映は未設定です。'):'連携中 · '+state.google.calendar_id):
     '連携すると、予定ありの時間帯と重なる面談枠を受付対象から外します。'))
   if(controls.demo){
     busyList.append(button(state.google.connected?'サンプル予定の反映を停止':'サンプル予定を反映',
@@ -39,14 +39,14 @@ export function drawAvailability(root,state,zone,controls){
       const card=el('div',null,'calendar-picker-card stack')
       const pick=button('Googleからカレンダーを選ぶ',event=>run(event.currentTarget,controls.discoverShared));pick.className='primary'
       const privacy=el('a','Googleデータの取扱い（プライバシーポリシー）');privacy.href='/privacy/';privacy.target='_blank';privacy.rel='noopener noreferrer'
-      card.append(el('strong','おすすめ · IDの入力不要'),el('p','Googleアカウントのメインカレンダーまたは店舗専用カレンダーを選べます。一覧参照だけを許可し、予定の書き込みは選択したカレンダーの共有設定で許可します。'),pick,privacy)
+      card.append(el('strong','おすすめ · IDの入力不要'),el('p','メインカレンダーならGoogleの空き時間参照を許可するだけで連携できます。店舗専用カレンダーは共有設定から連携できます。'),pick,privacy)
       layout.append(card)
     }
     layout.append(external('店舗用カレンダーを新しく作成する ↗','https://calendar.google.com/calendar/u/0/r/settings/createcalendar'))
     const manual=el('details');manual.open=!state.calendar_picker_available
     manual.append(el('summary','うまくいかない場合：URL・IDから連携'))
     const f=el('form',null,'stack')
-    const {box,settings}=shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id)
+    const {box,settings}=shareCalendarInstructions(state.managed_calendar_account,state.primary_oauth?null:state.google.calendar_id)
     settings.textContent='Googleカレンダーの設定を開く ↗'
     const calendar=field('カレンダーの設定ページURL または ID','text','calendar_id',state.google.calendar_id??'',1200)
     const input=calendar.querySelector('input');input.required=true;input.autocapitalize='off';input.spellcheck=false
@@ -64,7 +64,7 @@ export function drawAvailability(root,state,zone,controls){
   if(!controls.demo&&state.google_enabled!==false&&state.managed_calendar_account&&state.managed_calendar_linked&&controls.enableSharedWrite&&!(state.google_write_enabled&&state.google_write_granted)){
     const write=el('details');write.open=true
     write.append(el('summary','予約をGoogleカレンダーにも自動登録する'),el('p','既に確定している今後の予約も登録します。初期設定では予定名に応募者名を表示します（後から変更できます）。'),shareCalendarInstructions(state.managed_calendar_account,state.google.calendar_id,true).box,button('書き込み権限を確認して有効にする',event=>run(event.currentTarget,controls.enableSharedWrite)))
-    if(state.google.calendar_id&&!state.google.calendar_id.endsWith('@group.calendar.google.com'))write.append(el('p','メインカレンダーへの編集権限は他の予定にも及びます。店舗専用Googleアカウントの場合に有効化することを推奨します。'))
+    if(state.google.calendar_id&&!state.google.calendar_id.endsWith('@group.calendar.google.com'))write.append(el('p','予定の書き込みは任意です。Google Workspaceの管理者が外部共有を制限している場合は使用できません。空き時間の照合はそのまま利用できます。メインカレンダーの編集権限は他の予定にも及ぶため、店舗専用アカウントを推奨します。'))
     busyList.append(write)
   }
   if(!controls.demo&&state.google_enabled!==false&&state.google.configured&&(!state.google_write_enabled||state.user_oauth_write_available!==false)&&!state.managed_calendar_linked&&(!state.google.shared||state.google_write_enabled)&&(!state.managed_calendar_account||state.google_write_enabled)){
@@ -92,9 +92,9 @@ export function drawAvailability(root,state,zone,controls){
       busyList.append(button('予定の反映を再試行',event=>run(event.currentTarget,controls.retryWrites)))
     }
   }
-  if(!controls.demo&&state.google.connected&&(!state.google.shared||(!state.managed_calendar_linked&&state.google_write_granted))){
+  if(!controls.demo&&state.google.connected&&(state.primary_oauth||!state.google.shared||(!state.managed_calendar_linked&&state.google_write_granted))){
     const remove=el('details')
-    remove.append(el('summary','連携を解除する'),el('p','解除後はGoogleの予定を照合せず、店内の確定予約と受付停止時間で空きを判定します。'),
+    remove.append(el('summary','連携を解除する'),el('p','Google照合を有効にしている店舗では、解除後は再連携まで新規予約を受け付けられない場合があります。'),
       button('連携解除を確定',event=>run(event.currentTarget,controls.disconnect)))
     busyList.append(remove)
   }
