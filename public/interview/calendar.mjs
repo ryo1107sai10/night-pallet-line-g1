@@ -56,7 +56,10 @@ export async function mountInterview(root,service) {
     const notice=el('div',message,'notice')
     notice.setAttribute('role','status');notice.hidden=!message
     const body=el('div',null,'columns')
-    if(stage==='select')body.append(calendar(),selection())
+    if(stage==='select'){
+      if(hasActiveBooking())body.append(selection(),help())
+      else body.append(calendar(),selection())
+    }
     if(stage==='confirm')body.append(confirmation(),help())
     if(stage==='done')body.append(done(),help())
     if(stage==='pending')body.append(pendingPane())
@@ -198,19 +201,22 @@ export async function mountInterview(root,service) {
     active.focus({preventScroll:true})
   }
 
+  function hasActiveBooking(){
+    return service.requiresLineConfirmation&&!existing&&data.bookings.some(b=>b.status==='confirmed'&&Date.parse(b.starts_at)>Date.now())
+  }
   function selection(){
-    const panel=box(existing?'変更する日時':'選択した日時')
-    if(selected)panel.append(item(selected,data.timezone))
-    else panel.append(el('p','カレンダーの「○」から希望の日時を選んでください。'))
-    if(existing)panel.append(el('p','現在の面談 '+formatAppointment(existing,data.timezone)))
-    const next=action('予約内容を確認する',()=>{
-      message='';stage='confirm';show(true)
-    },'primary interview-review')
-    const activeBooking=service.requiresLineConfirmation&&!existing&&data.bookings.some(b=>b.status==='confirmed'&&Date.parse(b.starts_at)>Date.now())
-    next.disabled=!selected||activeBooking
-    if(activeBooking)panel.append(el('p','確定済みの面談があります。下の「日程変更」または「取り消す」をお使いください。'))
-    panel.append(next)
-    if(existing)panel.append(action('日程変更をやめる',()=>{existing=null;selected=null;message='';show()}))
+    const activeBooking=hasActiveBooking()
+    const panel=box(activeBooking?'確定済みの面談':existing?'変更する日時':'選択した日時')
+    if(activeBooking)panel.append(el('p','すでに予約が確定しています。日程変更・取り消しからお手続きください。'))
+    else {
+      if(selected)panel.append(item(selected,data.timezone))
+      else panel.append(el('p','カレンダーの「○」から希望の日時を選んでください。'))
+      if(existing)panel.append(el('p','現在の面談 '+formatAppointment(existing,data.timezone)))
+      const next=action('予約内容を確認する',()=>{message='';stage='confirm';show(true)},'primary interview-review')
+      next.disabled=!selected
+      panel.append(next)
+      if(existing)panel.append(action('日程変更をやめる',()=>{existing=null;selected=null;message='';show()}))
+    }
     const list=el('section')
     list.append(el('h3','自分の面談'))
     for(const booking of data.bookings){
