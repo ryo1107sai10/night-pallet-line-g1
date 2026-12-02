@@ -24,19 +24,36 @@ export function lineConsoleId(value,type) {
 export function lineBasicId(value) {
   const input=plain(value)
   if(/^@?[a-zA-Z0-9._-]{1,30}$/.test(input))return input.startsWith('@')?input:'@'+input
+  const friendPath=officialPath(input,'https://line.me')
+  const friend=/^\/(?:R\/)?ti\/p\/(?:@|%40)([a-zA-Z0-9._-]{1,30})\/?$/i.exec(friendPath)
+  if(friend)return '@'+friend[1]
+  // Previously shared manager URLs remain usable as an optional hint.
   const path=officialPath(input,'https://manager.line.biz')
   const match=/^\/account\/(?:@|%40)([a-zA-Z0-9._-]{1,30})(?:\/[a-zA-Z0-9_-]+)*\/?$/i.exec(path)
   return match?'@'+match[1]:''
+}
+
+export function lineFriendAddUrl(value) {
+  const input=plain(value)
+  const id=lineBasicId(input)
+  if(id)return 'https://line.me/R/ti/p/'+encodeURIComponent(id)
+  const path=officialPath(input,'https://lin.ee')
+  // The short URL is opaque and cannot be used to infer the account's
+  // Basic ID, provider or channel. Never resolve it automatically.
+  const short=/^\/([a-zA-Z0-9_-]{1,100})\/?$/.exec(path)
+  return short?'https://lin.ee/'+short[1]:''
 }
 
 export function lineSetupLinks({provider_id, messaging_id, basic_id} = {}) {
   const provider = lineConsoleId(provider_id,'provider')
   const messaging = lineConsoleId(messaging_id,'channel')
   const basic = lineBasicId(basic_id)
+  const friendAdd = lineFriendAddUrl(basic_id)
   const providerPage = provider ? consoleHome + 'provider/' + provider : consoleHome
   const messagingPage = messaging ? consoleHome + 'channel/' + messaging : ''
   return {
     manager: managerHome,
+    friendAdd,
     managerMessaging: basic ? managerHome+'account/'+basic+'/setting/messaging-api' : managerHome,
     console: consoleHome,
     create: 'https://entry.line.biz/form/entry/unverified',

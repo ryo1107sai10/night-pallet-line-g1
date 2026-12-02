@@ -42,6 +42,10 @@ function updateLinks(){
   const links=lineSetupLinks({basic_id:$('basic-id').value,provider_id:registration.elements.provider_id.value,messaging_id:registration.elements.messaging_id.value})
   $('manager-link').href=links.managerMessaging;$('developer-link').href=links.provider
   $('basic-link').href=links.messagingBasics;$('token-link').href=links.messagingSettings
+  const add=$('friend-add-link')
+  add.hidden=!links.friendAdd
+  if(links.friendAdd)add.href=links.friendAdd
+  else add.removeAttribute('href')
 }
 registration.addEventListener('input',updateLinks)
 registration.onsubmit=event=>{
@@ -71,6 +75,7 @@ async function renderConnection(){
   linksRow.append(link('Webhook設定を開く',links.messagingSettings),link('LINEの応答設定',links.responseHelp),action('Webhook URLをコピー',async()=>{
     await navigator.clipboard.writeText(current.webhook_url);status.textContent='Webhook URLをコピーしました。'
   }))
+  if(links.friendAdd)linksRow.append(link('友だち追加リンクを開く',links.friendAdd))
   detail.append(url,linksRow)
   const records=element('div');for(const [key,label] of Object.entries(proofFlags)){
     const row=element('div',undefined,'record actions');row.append(element('span',label+'：'+(checks[key]?'確認済':'未確認')))

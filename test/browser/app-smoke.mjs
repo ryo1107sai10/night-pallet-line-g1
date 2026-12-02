@@ -105,6 +105,18 @@ try{
    })
    for(const [label,path] of [['北村 店舗管理','/master/'+q],['北村 ステップ','/studio/'+q],['北村 面談','/interview/staff.html'+q],['北村 応募','/workflows/'+q+'&use=recruitment&tab=forms'],['北村 顧客台帳','/operations/'+q]])await check(supervisorCtx,label,scope+path)
    await check(supervisorCtx,'北村 ツアー編集','/platform/tours/')
+   await check(supervisorCtx,'北村 LINE友だち追加リンク入力',scope+'/master/'+q+'#line-register',async p=>{
+     const register=p.locator('#line-register')
+     await register.locator('input[placeholder="https://lin.ee/xxxx または @xxxx"]').fill('https://lin.ee/TestExample')
+     const preview=register.getByRole('link',{name:'友だち追加リンクを開く',exact:true})
+     assert.equal(await preview.getAttribute('href'),'https://lin.ee/TestExample')
+     await register.getByLabel('チャネルアクセストークン（長期）',{exact:true}).waitFor()
+     assert.equal(await register.locator('[name=provider_id]').inputValue(),'')
+     assert.equal(await register.locator('[name=messaging_id]').inputValue(),'')
+     await register.locator('input[placeholder="https://lin.ee/xxxx または @xxxx"]').fill('https://line.me/R/ti/p/%40testshop')
+     assert.equal(await preview.getAttribute('href'),'https://line.me/R/ti/p/%40testshop')
+     return '長期トークン表示・公式友だち追加リンクの入力とプレビュー'
+   })
    await check(supervisorCtx,'ピヨ丸 相談から接続解除ツアー','/platform/',async p=>{
      await p.getByRole('button',{name:'ピヨ丸に質問する'}).click()
      await p.getByRole('textbox',{name:'ピヨ丸への質問'}).fill('公式LINEの接続を解除したい')
@@ -170,7 +182,18 @@ try{
      assert.equal(await p.locator('#npl-tour').count(),0)
      return '解除は監督者のみ'
    })
-   for(const [label,path] of setupPages)await check(agencyCtx,'エール '+label,path)
+   for(const [label,path] of setupPages)await check(agencyCtx,'エール '+label,path,label==='接続設定'?async p=>{
+     const register=p.locator('#line-register'),preview=p.locator('#friend-add-link')
+     assert.equal(await preview.isVisible(),false)
+     await register.locator('#basic-id').fill('https://lin.ee/TestExample')
+     assert.equal(await preview.getAttribute('href'),'https://lin.ee/TestExample')
+     await register.getByLabel('チャネルアクセストークン（長期）',{exact:true}).waitFor()
+     assert.equal(await register.locator('[name=provider_id]').inputValue(),'')
+     assert.equal(await register.locator('[name=messaging_id]').inputValue(),'')
+     await register.locator('#basic-id').fill('@testshop')
+     assert.equal(await preview.getAttribute('href'),'https://line.me/R/ti/p/%40testshop')
+     return '友だち追加リンクと長期トークンの表示'
+   }:undefined)
    // Use browser controls for real local writes; no approved live delivery.
    if(engine===chromium){
      await check(agencyCtx,'基本ステップの下書き保存','/studio/'+q,async p=>{

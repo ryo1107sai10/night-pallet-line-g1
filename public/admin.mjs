@@ -1,6 +1,6 @@
 import {jsonFetch,apiError} from './api-client.mjs'
 import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
-import {lineSetupLinks,lineConsoleId,lineBasicId} from './line-setup.mjs'
+import {lineSetupLinks,lineConsoleId,lineFriendAddUrl} from './line-setup.mjs'
 import {mountDashboard} from '/static/dashboard.mjs'
 import {masterTeam} from '/static/master-team.mjs'
 
@@ -206,17 +206,32 @@ function lineShortcutGrid(...links){
 const mobileLineHelp='スマートフォンでも各リンクはブラウザーで開けます。Messaging APIの有効化はLINE公式のWeb管理画面（PC版）の機能です。スマホで設定が表示されない場合はPC用サイト表示、またはパソコンから続けてください。'
 
 function basicIdField(value=''){
-  const label=el('label','公式LINEの@ID または管理画面URL（任意）','line-full-field')
+  const wrapper=el('div',null,'line-full-field')
+  const label=el('label','公式LINEの友だち追加リンク（任意・@IDも可）')
   const input=el('input')
   input.type='text'
   input.autocomplete='off'
   input.autocapitalize='off'
   input.spellcheck=false
-  input.placeholder='@123abcd または LINE公式の管理画面URL'
-  input.value=lineBasicId(value)
-  label.append(input,el('small','入力すると対象公式LINEの設定ページへ直接移動できます。','muted'))
-  // This is only a navigation hint, not connection credentials or form data.
-  return {label,input}
+  input.inputMode='url'
+  input.maxLength=500
+  input.placeholder='https://lin.ee/xxxx または @xxxx'
+  input.value=lineFriendAddUrl(value)
+  const preview=lineLink('友だち追加リンクを開く','https://manager.line.biz/')
+  const update=()=>{
+    const url=lineFriendAddUrl(input.value)
+    preview.hidden=!url
+    if(url)preview.href=url
+    else preview.removeAttribute('href')
+  }
+  input.addEventListener('input',update)
+  update()
+  const actions=el('div',null,'actions')
+  actions.append(preview,lineLink('友だち追加リンクの取得方法','https://www.lycbiz.com/jp/manual/OfficialAccountManager/gain-friends/'))
+  label.append(input,el('small','友だち追加リンクは対象LINEの確認用です。連携に必要なプロバイダーID・チャネルIDは別途入力します。','muted'))
+  wrapper.append(label,actions)
+  // A short link is only a preview; the channel identity is verified via LINE.
+  return {label:wrapper,input}
 }
 
 function lineStep(title, instruction, links, ...fields) {
@@ -235,7 +250,7 @@ function lineRegistration(base) {
   const provider = lineShortcut('プロバイダーIDを確認','プロバイダーの設定画面',destinations.provider)
   const basics = lineShortcut('チャネルID・シークレットを確認','チャネル基本設定',destinations.messagingBasics)
   const secretLink = lineShortcut('チャネルシークレットを取得','チャネル基本設定',destinations.messagingBasics)
-  const messaging = lineShortcut('アクセストークンを確認・発行','Messaging API設定',destinations.messagingSettings)
+  const messaging = lineShortcut('アクセストークン（長期）を確認・発行','Messaging API設定',destinations.messagingSettings)
   const webhook = lineShortcut('Webhook設定を開く','接続情報を登録した後に使用',destinations.messagingSettings)
   const form = formOf([
     el('div',mobileLineHelp,'line-device-note'),
@@ -249,7 +264,7 @@ function lineRegistration(base) {
       [lineShortcut('LINE Developersを開く','プロバイダー・チャネル一覧',destinations.console),provider,basics],
       template('messaging-fields')),
     lineStep('3　接続に必要な情報を取得',
-      'チャネル基本設定の「チャネルシークレット」とMessaging API設定の「チャネルアクセストークン」を下の専用欄へ貼り付けます。既に有効なトークンの再発行は、他の連携ツールに影響するため必要な場合だけ行ってください。',
+      'チャネル基本設定の「チャネルシークレット」とMessaging API設定の「チャネルアクセストークン（長期）」を下の専用欄へ貼り付けます。既に有効なトークンの再発行は、他の連携ツールに影響するため必要な場合だけ行ってください。',
       [secretLink,messaging,lineShortcut('シークレットの確認方法','LINE公式マニュアル',destinations.secretHelp),
         lineShortcut('トークンの発行方法','LINE公式マニュアル',destinations.tokenHelp)],template('credentials-fields')),
     lineStep('4　店舗での利用情報',
@@ -275,7 +290,7 @@ function lineRegistration(base) {
     updateShortcut(provider,'プロバイダーIDを確認',links.hasProvider?'対象プロバイダーの設定':'未入力：プロバイダーを選択',links.provider)
     updateShortcut(basics,'チャネルID・シークレットを確認',links.hasMessaging?'対象チャネルの基本設定':'未入力：対象チャネルを選択',links.messagingBasics)
     updateShortcut(secretLink,'チャネルシークレットを取得',links.hasMessaging?'対象チャネルの基本設定':'未入力：対象チャネルを選択',links.messagingBasics)
-    updateShortcut(messaging,'アクセストークンを確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'未入力：チャネル選択後、Messaging API設定',links.messagingSettings)
+    updateShortcut(messaging,'アクセストークン（長期）を確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'未入力：チャネル選択後、Messaging API設定',links.messagingSettings)
     updateShortcut(webhook,'Webhook設定を開く',links.hasMessaging?'対象チャネルのMessaging API設定':'未入力：対象チャネルを選択',links.messagingSettings)
   }
   form.addEventListener('input',updateLinks)
@@ -446,8 +461,9 @@ function connectedPanel(base, c, testers) {
   urls.open = c.status!=='connected'
   const shortcuts = el('div',null,'actions')
   shortcuts.append(lineLink('チャネルID・シークレットを確認',links.messagingBasics),
-    lineLink('アクセストークン・Webhook設定',links.messagingSettings),
+    lineLink('アクセストークン（長期）・Webhook設定',links.messagingSettings),
     lineLink('応答設定の公式手順',links.responseHelp))
+  if(links.friendAdd)shortcuts.append(lineLink('友だち追加リンクを開く',links.friendAdd))
   box.append(shortcuts,urls,el('p','設定記録を保存し、トークンとWebhookを確認してからテスト利用者を登録します。','muted'))
   const consoleInputs = Object.entries(checks)
     .map(([key,label])=>[key,key==='provider_verified'?'Messaging APIが法人のプロバイダー内にある':label])
@@ -524,6 +540,7 @@ function lineNavigationPanel(store, current, registration) {
     switchAccount.href='#line-account-picker'
     box.append(switchAccount)
     const links=lineSetupLinks(current)
+    if(links.friendAdd)box.append(lineLink('友だち追加リンクを開く',links.friendAdd))
     const manager=lineShortcut('公式LINEのMessaging API設定',links.hasBasic?'対象の公式LINE設定':'公式LINE一覧 → 対象の店舗 → 設定',links.managerMessaging)
     if(!links.hasBasic){
       const {label,input}=basicIdField()
@@ -536,7 +553,7 @@ function lineNavigationPanel(store, current, registration) {
     box.append(lineShortcutGrid(manager,
       lineShortcut('プロバイダーIDを確認',links.hasProvider?'対象プロバイダーの設定':'プロバイダー一覧',links.provider),
       lineShortcut('チャネルID・シークレットを確認',links.hasMessaging?'対象チャネルの基本設定':'チャネル一覧',links.messagingBasics),
-      lineShortcut('アクセストークンを確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'チャネル一覧',links.messagingSettings),
+      lineShortcut('アクセストークン（長期）を確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'チャネル一覧',links.messagingSettings),
       lineShortcut('Webhook設定を開く','Webhookの設定・検証・再送',links.messagingSettings),
       lineShortcut('応答設定の確認方法','重複応答・手動返信の公式手順',links.responseHelp)),
       connectionSetting('Webhook URL',current.webhook_url,'Webhook設定を開く',links.messagingSettings))

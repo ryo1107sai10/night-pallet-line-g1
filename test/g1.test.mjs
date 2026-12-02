@@ -21,7 +21,7 @@ import { issueInterviewLinkToken } from '../dist/interview-link.js'
 import { issueCustomerLinkToken } from '../dist/customer-link.js'
 import { starter } from '../public/studio/engine.mjs'
 import { reorderStep } from '../public/studio/step-order.mjs'
-import { lineSetupLinks,lineConsoleId,lineBasicId } from '../public/line-setup.mjs'
+import { lineSetupLinks,lineConsoleId,lineBasicId,lineFriendAddUrl } from '../public/line-setup.mjs'
 
 const origin = 'https://example.test'
 const cfg = { origin, master:randomBytes(32), external:true, automation:true }
@@ -141,6 +141,23 @@ test('公式LINE設定ナビはIDや正規の設定URLから移動先を再構�
   assert.equal(lineConsoleId(root+'provider/2000000010','channel'),'')
   assert.equal(lineBasicId('@test/shop'),'')
 })
+
+test('友だち追加リンクは公式LINEの確認用で、チャネル・プロバイダーのIDと混同しない',()=>{
+  const add='https://line.me/R/ti/p/%40testshop'
+  assert.equal(lineBasicId(add),'@testshop')
+  assert.equal(lineFriendAddUrl('@testshop'),add)
+  assert.equal(lineFriendAddUrl('https://line.me/R/ti/p/@testshop?ignored=1'),add)
+  assert.equal(lineFriendAddUrl('https://lin.ee/TestExample'), 'https://lin.ee/TestExample')
+  const short=lineSetupLinks({basic_id:'https://lin.ee/TestExample'})
+  assert.equal(short.friendAdd,'https://lin.ee/TestExample')
+  assert.equal(short.managerMessaging,'https://manager.line.biz/')
+  assert.equal(short.hasBasic,false)
+  assert.equal(lineSetupLinks({basic_id:add}).managerMessaging,'https://manager.line.biz/account/@testshop/setting/messaging-api')
+  assert.equal(lineConsoleId(add,'provider'),'')
+  assert.equal(lineConsoleId('https://lin.ee/TestExample','channel'),'')
+  for(const value of ['https://example.test/TestExample','https://line.me.example.test/R/ti/p/@testshop','http://lin.ee/TestExample','https://lin.ee/a/b'])assert.equal(lineFriendAddUrl(value),'')
+})
+
 
 // 本人確認はトークン方式に一本化した。セッションはリンク発行→引換APIで取得する。
 // Token発行のみの関数を使うため、Pushジョブは積まれずテストの送信検証と混ざらない。
