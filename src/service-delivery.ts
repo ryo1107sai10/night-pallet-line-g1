@@ -1,4 +1,4 @@
-import {activeIntake,intakePromptLive,intakeAck} from './recruitment-intake.js'
+import {activeIntake,intakePromptLive,intakeAck,intakeAgePromptMenu} from './recruitment-intake.js'
 import {intakeVariable} from '../public/studio/interview-intake-template.mjs'
 import type {RichFormat} from '../public/studio/message-format.mjs'
 import {issueManageInterviewLink} from './interview-link.js'
@@ -89,15 +89,15 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
   if(job.kind==='intake_prompt'){
     const run=await intakePromptLive(db,cfg,connection,contact.user_key,job)
     if(!run||!job.body_box)return
-    const quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
+    let quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
       run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:undefined
     let body=unseal(cfg,'service:'+job.id,job.body_box)
-    // LINE's native chat has no age dropdown. Link to a read-only picker;
-    // only the applicant's own subsequent LINE message records the answer.
+    // Native choices stay inside LINE. The old read-only page remains usable
+    // for already-delivered links, and direct numeric replies still work.
     if(run.stage==='age'){
-      if(cfg.external&&connection.basic_id&&/^@[a-zA-Z0-9_.-]{1,40}$/.test(connection.basic_id))
-        body+='\n\n▼ 年齢を選択（プルダウン）\n'+cfg.origin+'/age/'+connection.id+'\n選択してLINEに戻り、送信してください。\n数字のみの直接送信もできます。'
-      else body+='\n年齢は数字のみで送信してください。'
+      const menu=intakeAgePromptMenu(cfg,run)
+      quickReplies=menu.options.map(({label,text})=>({label,text}))
+      body+='\n\n'+menu.hint+'\n数字のみの直接送信もできます。'
     }
     return {userKey:contact.user_key,to,body,quickReplies}
   }

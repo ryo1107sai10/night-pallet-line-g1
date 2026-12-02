@@ -33,3 +33,48 @@ export function validIntakeAgeGate(gate){
 }
 export function matchesIntakeAgeGate(gate,age){return validIntakeAgeGate(gate)&&Number.isInteger(age)&&age>=1&&age<=120&&(gate.minAge===undefined||age>=gate.minAge)&&(gate.maxAge===undefined||age<=gate.maxAge)}
 export function intakeAgeLabel(gate){return [gate.minAge===undefined?null:gate.minAge+'歳以上',gate.maxAge===undefined?null:gate.maxAge+'歳以下'].filter(Boolean).join('・')||'年齢条件未設定'}
+
+// LINE allows at most 13 quick replies per message. Common ages take two taps;
+// the remaining ranges use one further choice so every age 1–120 is available.
+const ageGroups={
+  root:{children:['under18','18-24','25-29','30-39','40plus']},
+  under18:{label:'17歳以下',children:['1-12','13-17']},
+  '18-24':{label:'18〜24歳',min:18,max:24},
+  '25-29':{label:'25〜29歳',min:25,max:29},
+  '30-39':{label:'30〜39歳',min:30,max:39},
+  '1-12':{label:'1〜12歳',min:1,max:12},
+  '13-17':{label:'13〜17歳',min:13,max:17},
+  '40plus':{label:'40歳以上',children:Array.from({length:8},(_,i)=>{const min=40+i*10;return min+'-'+(min===110?120:min+9)})},
+}
+for(const range of ageGroups['40plus'].children){
+  const [min,max]=range.split('-').map(Number)
+  ageGroups[range]={label:min+'〜'+max+'歳',min,max}
+}
+const ageChoicePrefix='年齢選択：'
+export function intakeAgeMenu(group){
+  const id=typeof group==='string'&&Object.hasOwn(ageGroups,group)?group:'root'
+  const g=ageGroups[id]
+  const options=g.children?g.children.map(key=>({label:ageGroups[key].label,group:key})):
+    Array.from({length:g.max-g.min+1},(_,i)=>({label:(g.min+i)+'歳',age:String(g.min+i)}))
+  if(id!=='root')options.push({label:'年齢層に戻る',group:'root'})
+  return {group:id,hint:g.children?'下のボタンで年齢層を選択してください。':'下のボタンで正確な年齢を選択してください。',options:options.map(o=>({...o,text:ageChoicePrefix+o.label}))}
+}
+export const isIntakeAgeSelection=phrase=>typeof phrase==='string'&&phrase.startsWith(ageChoicePrefix)
+export function selectedIntakeAge(phrase,group){
+  return intakeAgeMenu(group).options.find(o=>o.text===phrase)??null
+}
+export function intakeAgePath(age){
+  const value=Number(age)
+  if(!Number.isInteger(value)||value<1||value>120)return []
+  const contains=id=>{const g=ageGroups[id];return g.children?g.children.some(contains):value>=g.min&&value<=g.max}
+  const path=[]
+  let group='root'
+  while(group){
+    const menu=intakeAgeMenu(group)
+    const choice=menu.options.find(o=>o.age===String(value)||o.group&&o.group!=='root'&&contains(o.group))
+    if(!choice)break
+    path.push({menu,choice})
+    group=choice.group
+  }
+  return path
+}

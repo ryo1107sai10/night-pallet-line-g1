@@ -1,5 +1,5 @@
 import {jsonFetch,apiError} from '/static/api-client.mjs'
-import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel} from './interview-intake-template.mjs'
+import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeAgePath,intakeAgeMenu} from './interview-intake-template.mjs?v=age-buttons-20261202'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,isAgeCondition,validAgeThreshold,timelineActions} from './engine.mjs'
 import {reorderGroups,reorderStep,adjacentMove} from './step-order.mjs'
@@ -1569,7 +1569,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
   function draw(){
     notice.textContent=record.active?'● 公開中'+(record.revision!==record.live_revision+1?' · 未公開の変更あり':''):record.stopped?'○ 停止中（下書き保存済み）':record.revision?'○ 未公開（下書き保存済み）':'○ 未保存（配信していません）'
     const fields=node('div',null,'intake-fields'),preview=node('section',null,'intake-preview'),actions=node('div',null,'intake-actions')
-    const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（プルダウン）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
+    const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（選択ボタン）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
     const mark=()=>{changed=true;checked=false;refresh()}
     const isReturn=editorMode==='refollow',alternate=unblockSettings(draft)
     modeTabs.replaceChildren(...[['basic','新規友だち追加'],['refollow','ブロック解除時のステップ']].map(([mode,label])=>{const b=button(label,()=>{if(pending||mode===editorMode)return;editorMode=mode;checked=false;draw()});b.setAttribute('aria-pressed',String(mode===editorMode));return b}))
@@ -1584,7 +1584,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
       for(const [key,title] of steps){
         fields.append(field(title,draft[key],v=>{draft[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}))
         if(key==='age'){
-          fields.append(node('p','LINEの年齢質問には選択ページのリンクが自動で付きます。応募者はプルダウンで年齢を選び、LINEで数値を送信します。','field-hint'))
+          fields.append(node('p','LINEトーク内に年齢層と正確な年齢の選択ボタンを自動表示します。別ページに移動せず、ボタンをタップするだけで回答できます。数字の直接送信にも対応します。','field-hint'))
           const gate=node('section',null,'rule-row age-condition');gate.append(node('strong','年齢で分岐（任意）'),node('p','年齢の回答に応じて、そのまま面談案内に進むか担当者確認に分けます。未確認の方に予約URLを自動送信しません。','field-hint'))
           if(!draft.ageGate)gate.append(button('＋ 年齢で分岐を追加',()=>{draft.ageGate={...defaultAgeGate};changed=true;checked=false;draw()},'age-quick'))
           else{
@@ -1615,7 +1615,15 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
       const bubble=(title,text,mine=false)=>{const c=node('div',null,'intake-bubble'+(mine?' mine':''));c.append(node('small',title),node('p',text));preview.append(c)}
       bubble('店舗',intakeVariable(messages.greeting,example));bubble('応募者','応募する',true);bubble('店舗',consentPrompt);bubble('応募者','通知ありで応募',true)
       if(draft.ageGate)preview.append(field('プレビュー用の年齢',previewAge,v=>{previewAge=v;checked=false;refresh()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))
-      for(const [key,value] of [['name','応募者サンプル'],['station','サンプル駅'],['age',String(previewAge)]]){bubble('店舗',messages[key]);bubble('応募者',value,true)}
+      for(const [key,value] of [['name','応募者サンプル'],['station','サンプル駅']]){bubble('店舗',messages[key]);bubble('応募者',value,true)}
+      const agePath=intakeAgePath(previewAge)
+      if(!agePath.length)bubble('店舗',messages.age+'\n'+intakeAgeMenu().hint)
+      for(const [i,{menu,choice}] of agePath.entries()){
+        bubble('店舗',(i?'ご年齢を選択してください。':messages.age)+'\n'+menu.hint)
+        const options=node('div',null,'intake-age-options')
+        for(const option of menu.options)options.append(node('span',option.label,'intake-age-option'+(option.text===choice.text?' selected':'')))
+        preview.append(options);bubble('応募者',choice.text,true)
+      }
       if(draft.ageGate){const passed=matchesIntakeAgeGate(draft.ageGate,previewAge);preview.append(node('p',intakeAgeLabel(draft.ageGate)+'：面談案内 ／ 条件外・未確認：担当者確認','field-hint'));if(!passed){bubble('店舗',draft.ageGate.holdMessage);proofCheck.checked=checked;refreshButtons();return}}
       bubble('店舗',intakeVariable(messages.thanks,example)+'\n［この店舗専用の予約URL］')
       bubble('予約確定',intakeVariable(draft.confirm,example)+'\n［予約の変更・キャンセル］'+(draft.faqUrl?'\n［よくある質問］':'')+(draft.mapUrl?'\n［お店の地図］':''))

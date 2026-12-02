@@ -10,11 +10,11 @@ import {before,after,test} from 'node:test'
 import EmbeddedPostgres from 'embedded-postgres'
 import {Secret,TOTP} from 'otpauth'
 import {createApp} from '../dist/app.js'
-import {keyed,poolFor,scope,tx,unseal} from '../dist/core.js'
+import {keyed,poolFor,scope,tx,seal,unseal} from '../dist/core.js'
 import {bootstrap,migrate} from '../dist/setup.js'
 import {LineAPI} from '../dist/line.js'
 import {workOnce} from '../dist/jobs.js'
-import {intakeTemplate,normalizeAnswer,unblockSettings} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,normalizeAnswer,unblockSettings,intakeAgeMenu,intakeAgePath,selectedIntakeAge} from '../public/studio/interview-intake-template.mjs'
 
 const origin='https://example.test',cfg={origin,master:randomBytes(32),external:true,automation:true}
 const bot='U'+'1'.repeat(32),user='U'+'2'.repeat(32),other='U'+'3'.repeat(32)
@@ -48,6 +48,15 @@ async function inbound(who,type,text,eventId=randomUUID(),follow){
   const response=await fetch(base+'/api/v1/webhooks/line/'+connection,{method:'POST',headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256',lineSecret).update(raw).digest('base64')},body:raw})
   assert.equal(response.status,200)
   await worker()
+}
+const ageChoices=who=>latest(who).quickReply.items.map(item=>item.action)
+async function chooseAge(who,label,eventId=randomUUID()){
+  const actions=ageChoices(who)
+  assert.ok(actions.length<=13,'LINE quick-reply limit')
+  const selected=actions.find(a=>a.label===label)
+  assert.ok(selected,'Displayed choice: '+label)
+  assert.equal(selected.type,'message')
+  await inbound(who,'message',selected.text,eventId)
 }
 before(async()=>{
   const probe=createServer().listen(0,'127.0.0.1')
@@ -97,6 +106,9 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   assert.match(latest(user).text,/氏名・最寄駅・年齢/)
   await inbound(user,'message','通知ありで応募')
   assert.match(latest(user).text,/お名前/)
+  const beforeOldChoice=sent(user).length
+  await inbound(user,'message','年齢選択：25歳')
+  assert.equal(sent(user).length,beforeOldChoice,'A stale age choice cannot be stored as a name')
   const nameEvent=randomUUID()
   await inbound(user,'message','架空応募者', nameEvent)
   assert.match(latest(user).text,/最寄駅/)
@@ -105,17 +117,31 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   assert.equal(sent(user).length,count,'同じWebhookを二度処理しない')
   await inbound(user,'message','架空駅')
   assert.match(latest(user).text,/ご年齢/)
-  assert.ok(latest(user).text.includes(origin+'/age/'+connection))
-  assert.match(latest(user).text,/年齢を選択（プルダウン）/)
+  assert.ok(!latest(user).text.includes(origin+'/age/'+connection))
+  assert.deepEqual(ageChoices(user).map(a=>a.label),['17歳以下','18〜24歳','25〜29歳','30〜39歳','40歳以上'])
+  // Previously issued URLs and legacy in-flight encrypted answers remain valid.
   const picker=await fetch(base+'/age/'+connection)
   assert.equal(picker.status,200)
   assert.equal(picker.headers.get('referrer-policy'),'no-referrer')
   assert.match(await picker.text(),/id="applicant-age"/)
   assert.equal(expect(await call('/interview-link/'+connection+'/reissue-info',{cookie:null}),200).chat,'https://line.me/R/oaMessage/%40agefixture')
-  assert.equal((await read('SELECT stage FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2',[connection,keyed(cfg,'interview:'+connection+':'+user)])).rows[0].stage,'age','選択ページを開くだけでは回答を記録しない')
+  const run=(await read('SELECT id,stage FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2',[connection,keyed(cfg,'interview:'+connection+':'+user)])).rows[0]
+  assert.equal(run.stage,'age','選択ページを開くだけでは回答を記録しない')
+  await read('UPDATE recruitment_intake_run SET answers_box=$2 WHERE id=$1',[run.id,seal(cfg,'intake-run:'+run.id,JSON.stringify({name:'架空応募者',station:'架空駅'}))])
   await inbound(user,'message','二十五歳')
   assert.match(latest(user).text,/数字のみ/)
-  await inbound(user,'message','２５')
+  const rangeEvent=randomUUID()
+  await chooseAge(user,'25〜29歳',rangeEvent)
+  assert.deepEqual(ageChoices(user).map(a=>a.label),['25歳','26歳','27歳','28歳','29歳','年齢層に戻る'])
+  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,0,'Selecting a group must not submit the application')
+  const afterRange=sent(user).length
+  await inbound(user,'message','年齢選択：25〜29歳',rangeEvent)
+  assert.equal(sent(user).length,afterRange,'Group redelivery must not send twice')
+  await inbound(user,'message','年齢選択：18歳')
+  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,0,'A button from a different age group is not accepted')
+  await chooseAge(user,'年齢層に戻る')
+  await chooseAge(user,'25〜29歳')
+  await chooseAge(user,'25歳')
   assert.match(latest(user).text,/架空応募者さま/)
   const token=latest(user).text.match(/\?t=([A-Za-z0-9_-]{43})/)?.[1]
   assert.ok(token)
@@ -186,8 +212,8 @@ test('ブロック解除は共通の型で再開し、専用文面・OFF・明�
   await inbound(customUser,'unfollow');await release(customUser,randomUUID(),false);assert.match(latest(customUser).text,/再開のご案内/,'フラグが不正確でも直前のブロック履歴で解除を識別する')
   await inbound(customUser,'message','応募する');await inbound(customUser,'message','通知なしで応募');assert.equal(latest(customUser).text,customized.unblock.name)
   await inbound(customUser,'message','架空応募者復帰');assert.equal(latest(customUser).text,customized.unblock.station)
-  await inbound(customUser,'message','架空駅');assert.ok(latest(customUser).text.startsWith(customized.unblock.age));assert.match(latest(customUser).text,/年齢を選択（プルダウン）/)
-  await inbound(customUser,'message','25');assert.match(latest(customUser).text,/再開用の予約/);assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,count+1)
+  await inbound(customUser,'message','架空駅');assert.ok(latest(customUser).text.startsWith(customized.unblock.age));assert.equal(ageChoices(customUser)[2].label,'25〜29歳')
+  await chooseAge(customUser,'25〜29歳');await chooseAge(customUser,'25歳');assert.match(latest(customUser).text,/再開用の予約/);assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,count+1)
   await inbound(stoppedUser,'follow');await inbound(stoppedUser,'message','全配信停止');const stoppedCount=sent(stoppedUser).length
   await inbound(stoppedUser,'unfollow');await release(stoppedUser);assert.equal(sent(stoppedUser).length,stoppedCount,'明示的な全配信停止を解除だけで変更しない')
   await saveAndPublish({...customized,unblock:{...customized.unblock,mode:'off'}})
@@ -203,6 +229,20 @@ test('年齢は数値形式だけ検証し、回答者の氏名・最寄駅は�
   assert.equal(normalizeAnswer('station',''),null)
 })
 
+test('年齢選択メニューは全120年齢をカバーし、各メッセージはLINEの13ボタン制限内',()=>{
+  for(let age=1;age<=120;age++){
+    const path=intakeAgePath(age)
+    assert.ok(path.length>=2&&path.length<=3)
+    for(const {menu,choice} of path){
+      assert.ok(menu.options.length<=13)
+      assert.ok(menu.options.every(a=>a.label.length<=20&&a.text.length<=300))
+      assert.equal(selectedIntakeAge(choice.text,menu.group)?.label,choice.label)
+    }
+    assert.equal(path.at(-1).choice.age,String(age))
+  }
+  assert.equal(intakeAgeMenu('unknown').group,'root')
+  assert.equal(selectedIntakeAge('年齢選択：25歳','18-24'),null)
+})
 
 test('面談までの基本型は年齢条件を満たす場合だけ予約URLを案内し、再応募でも条件未満を担当確認にする',async()=>{
   const old=expect(await call(url+'/'+connection),200),settings={...intakeTemplate,ageGate:{minAge:20,holdMessage:'年齢条件を担当者が確認します。'}}
@@ -210,7 +250,11 @@ test('面談までの基本型は年齢条件を満たす場合だけ予約URL�
   const saved=expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings}}),200)
   expect(await call(url+'/action',{method:'POST',data:{channel:connection,revision:saved.revision,action:'publish'}}),200)
   const under='U'+'8'.repeat(32),boundary='U'+'9'.repeat(32)
-  for(const [who,age] of [[under,'19'],[boundary,'２０']]){await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅');await inbound(who,'message',age)}
+  for(const [who,age] of [[under,'19'],[boundary,'２０']]){
+    await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅')
+    if(who===under){await chooseAge(who,'18〜24歳');await chooseAge(who,'19歳')}
+    else await inbound(who,'message',age) // legacy numeric input is still supported
+  }
   assert.equal(latest(under).text,settings.ageGate.holdMessage);assert.doesNotMatch(latest(under).text,/\/reserve\//)
   assert.match(latest(boundary).text,/\/reserve\//)
   await inbound(under,'unfollow');await inbound(under,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(under,'message','応募する');await inbound(under,'message','通知ありで応募');assert.equal(latest(under).text,settings.ageGate.holdMessage)
@@ -223,7 +267,10 @@ test('LINEトーク型の上限年齢と範囲指定を検証し、ブロック�
   const saved=expect(await call(url,{method:'PUT',data:{channel:connection,revision:old.revision,settings}}),200)
   expect(await call(url+'/action',{method:'POST',data:{channel:connection,revision:saved.revision,action:'publish'}}),200)
   const boundary='U'+randomUUID().replaceAll('-',''),over='U'+randomUUID().replaceAll('-','')
-  for(const [who,age] of [[boundary,'30'],[over,'31']]){await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅');await inbound(who,'message',age)}
+  for(const [who,age] of [[boundary,'30'],[over,'31']]){
+    await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅')
+    await chooseAge(who,'30〜39歳');await chooseAge(who,age+'歳')
+  }
   assert.match(latest(boundary).text,/\/reserve\//)
   assert.equal(latest(over).text,settings.ageGate.holdMessage)
   await inbound(over,'unfollow');await inbound(over,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(over,'message','応募する');await inbound(over,'message','通知ありで応募');assert.equal(latest(over).text,settings.ageGate.holdMessage)

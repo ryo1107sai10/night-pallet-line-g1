@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,intakeAgeMenu,isIntakeAgeSelection,selectedIntakeAge,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
 import {audit,automationForScopedStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {channel,channelReady,type Channel} from './line.js'
@@ -132,14 +132,16 @@ export async function intakeDispatchReady(db:DB,c:Channel,cfg:Config,userKey:str
 }
 // Keep the entry source with temporary, encrypted run progress. Legacy run
 // boxes contained only answers, so continue reading that shape as well.
-type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>}
+type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>;ageGroup?:string}
 function runProgress(cfg:Config,run:Run|undefined):RunProgress{
   if(!run?.answers_box)return {entry:'basic',answers:{}}
   const value=JSON.parse(unseal(cfg,'intake-run:'+run.id,run.answers_box))
-  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers}
+  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers,ageGroup:intakeAgeMenu(value.ageGroup).group}
   return {entry:'basic',answers:value}
 }
-const sealProgress=(cfg:Config,id:string,progress:RunProgress)=>seal(cfg,'intake-run:'+id,JSON.stringify(progress.entry==='basic'?progress.answers:progress))
+const sealProgress=(cfg:Config,id:string,progress:RunProgress)=>seal(cfg,'intake-run:'+id,JSON.stringify(progress))
+// Only current, applicant-specific run progress determines which buttons to send.
+export const intakeAgePromptMenu=(cfg:Config,run:Run)=>intakeAgeMenu(runProgress(cfg,run).ageGroup)
 export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
   if(c.purpose!=='recruitment'||!event.user_key||c.generation!==event.generation)return
   // Stop/delete pending answers regardless of whether the template is still active.
@@ -216,9 +218,15 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
       else{const link=await issueInterviewLinkToken(db,cfg,c,user);body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url}
     }else{stage='name';body=messages.name}
   }else{
-    if(phrase&&keywords.includes(phrase))return
-    const answer=normalizeAnswer(stage,phrase)
-    if(!answer){body=stage==='age'?'年齢は数字のみで入力してください。例：25':'80文字以内で回答してください。'}
+    if((phrase&&keywords.includes(phrase))||(stage!=='age'&&isIntakeAgeSelection(phrase)))return
+    const selection=stage==='age'?selectedIntakeAge(phrase,progress.ageGroup):null
+    const answer=selection?.age??normalizeAnswer(stage,phrase)
+    if(selection?.group){
+      // Selecting a range only changes the menu; never records an age or
+      // issues a reservation link until an exact age is received.
+      progress.ageGroup=selection.group
+      body='ご年齢を選択してください。'
+    }else if(!answer){body=stage==='age'?'表示された年齢のボタンを選ぶか、数字のみで入力してください。例：25':'80文字以内で回答してください。'}
     else{
       answers[stage]=answer
       if(stage==='name'){stage='station';body=messages.station}
