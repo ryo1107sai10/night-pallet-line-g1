@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import pg, { type PoolClient } from 'pg'
 import { z } from 'zod'
+import { assertSchemaCurrent } from './schema.js'
 
 export const uuid = z.uuid()
 export const purpose = z.enum(['customer', 'recruitment'])
@@ -139,6 +140,7 @@ export async function assertAppRole(pool: pg.Pool) {
     FROM pg_roles r JOIN pg_class c ON c.oid = to_regclass('night.tenant')
     WHERE r.rolname = current_user`)
   if (rows.length !== 1 || rows[0].privileged) throw new Error('Use a migrated database and a non-owner application role.')
+  await assertSchemaCurrent(pool)
 }
 
 export async function tx<T>(pool: pg.Pool, run: (db: DB) => Promise<T>) {

@@ -188,3 +188,22 @@ test('法人の配信処理設定は指定法人と既存店舗を維持し他�
   assert.equal(next.environment.AUTO_SEND_TENANTS,JSON.stringify([tenant]))
   assert.equal(next.environment.GOOGLE_STORE_CALENDAR_ACCOUNT,'calendar@project.iam.gserviceaccount.com')
 })
+
+test('Supabase本番のマイグレーションは実行時と同一のDB・プロジェクトだけを許可する',async()=>{
+  const {migrationTarget}=await import('../dist/schema.js')
+  const ref='abcdefghijklmnopqrst',other='zyxwvutsrqponmlkjihg'
+  const url=(role,id=ref)=>`postgresql://${role}.${id}:local-only@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`
+  assert.equal(migrationTarget(url('night_owner'),url('night_app')),'night_app')
+  assert.throws(()=>migrationTarget(url('night_owner'),url('night_app',other)),/project or role differs/)
+  assert.throws(()=>migrationTarget('postgresql://night_owner:local@localhost/postgres',url('night_app')),/targets differ/)
+  assert.throws(()=>migrationTarget(url('night_owner'),url('night_app').replace('verify-full','require')),/project or role differs/)
+  assert.equal(migrationTarget('postgresql://night_owner:local@localhost/app','postgresql://night_app:local@localhost/app'),'night_app')
+})
+
+test('更新されていない本番DBを正常と判定しない',async()=>{
+  const {assertSchemaCurrent,migrationVersions}=await import('../dist/schema.js')
+  const pool={query:async(sql,params)=>{assert.match(sql,/schema_migration/);assert.deepEqual(params,[migrationVersions]);return {rows:migrationVersions.slice(0,-1).map(version=>({version}))}}}
+  await assert.rejects(assertSchemaCurrent(pool),/schema is not ready/)
+  pool.query=async()=>({rows:migrationVersions.map(version=>({version}))})
+  await assert.doesNotReject(assertSchemaCurrent(pool))
+})

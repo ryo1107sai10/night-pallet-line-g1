@@ -117,3 +117,12 @@ pre { padding: 12px; background: #edf1f9; white-space: pre-wrap; overflow-wrap: 
 .health-confirm{background:#f5f8ed;padding:10px;border:1px solid #dbe6c9;border-radius:10px;display:grid;gap:7px}
 .health-confirm label{font-size:12px;display:flex;gap:7px;align-items:flex-start}.health-confirm label input{width:auto;margin:3px 0 0}
 @media(max-width:560px){.health-tools{grid-template-columns:1fr}.health-summary{gap:6px}.health-metric{padding:9px}.health-metric strong{font-size:20px}.health-card{padding:12px}}
+
+/* Display the supervisor-only connection reset action alongside the current account. */
+.line-disconnect-action{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:14px;margin:12px 0 16px;border:1px solid #e5b7bd;border-radius:12px;background:#fff8f8;overflow-wrap:anywhere}
+.line-disconnect-action p{margin:0;font-size:.85rem;font-weight:600}
+button.line-disconnect-button{min-height:48px;padding:12px 20px;background:#9a3040;color:#fff;border-color:#9a3040;font-size:1rem;font-weight:700;white-space:normal}
+button.line-disconnect-button:hover,button.line-disconnect-button:focus-visible{background:#762432;border-color:#762432}
+.line-disconnect-action small{color:#70414a;line-height:1.5}
+#line-reset{scroll-margin-top:20px}
+@media(max-width:700px){.line-disconnect-action{align-items:stretch}.line-disconnect-action button{width:100%;white-space:normal}}

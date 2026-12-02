@@ -12,6 +12,7 @@ import { publishTour, readTours, tourId, tourInput } from './tours.js'
 import { completeSupervisorHandoff, handoffCompletion, handoffSetup, readSupervisorHandoff, supervisorHandoffPath } from './supervisor-handoff.js'
 import {completeMasterPasswordReset,masterPasswordResetPath,readMasterPasswordResetPolicy,resetPolicyInput,resetCompletion} from './master-password-reset.js'
 import { checkAgencyAccess } from './agency-access.js'
+import { assertSchemaCurrent } from './schema.js'
 import express, { type Request, type Response, type NextFunction } from 'express'
 import { fileURLToPath } from 'node:url'
 import type pg from 'pg'
@@ -168,7 +169,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     if (/\.(mjs|css)$/i.test(req.path)) customerAssets(req,res,next)
     else next()
   })
-  app.get(['/api/health','/healthz'],async(_req,res)=>{ await pool.query('SELECT 1');res.json({status:'ok'}) })
+  app.get(['/api/health','/healthz'],async(_req,res)=>{ await assertSchemaCurrent(pool);res.json({status:'ok'}) })
   app.get('/about/',(_req,res)=>res.sendFile(here('../public/about.html')))
   app.get('/privacy/',(_req,res)=>res.sendFile(here('../public/privacy.html')))
   app.get('/',(_req,res)=>{

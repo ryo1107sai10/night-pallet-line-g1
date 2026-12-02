@@ -397,6 +397,22 @@ function teamPanel(staff) {
     details('管理会社スタッフを招待・再招待',form,result),details('スタッフ一覧',list))
 }
 
+function disconnectShortcut(connection) {
+  const area=el('div',null,'line-disconnect-action')
+  const action=button('公式LINEの接続を解除する',()=>{
+    const panel=$('#line-reset')
+    if(!panel)return
+    panel.open=true
+    panel.scrollIntoView({block:'start',behavior:'smooth'})
+    panel.querySelector('input[name=reason]')?.focus({preventScroll:true})
+  },'line-disconnect-button')
+  action.id='line-reset-shortcut'
+  action.setAttribute('aria-controls','line-reset')
+  area.append(el('p','接続先を変更する・初期設定からやり直す場合','muted'),
+    action,el('small','対象：'+connection.label+(connection.basic_id?' · '+connection.basic_id:'')+'（このボタンを押しただけでは解除されません）'))
+  return area
+}
+
 function lineResetPanel(base, store, connection) {
   const reset = details('公式LINEの連携を解除・初期化',
     el('p','北村さん専用。対象：'+store.name+' ／ '+connection.label+(connection.basic_id?' ('+connection.basic_id+')':''),'muted'),
@@ -501,8 +517,9 @@ function lineNavigationPanel(store, current, registration) {
   switchStore.href='#workspace-store'
   box.append(switchStore)
   if(current&&!current.module_channel_id){
-    box.append(el('h3','登録済みの公式LINE · '+current.label),
-      el('p',mobileLineHelp,'line-device-note'))
+    box.append(el('h3','登録済みの公式LINE · '+current.label+(current.basic_id?' ('+current.basic_id+')':'')))
+    box.append(disconnectShortcut(current))
+    box.append(el('p',mobileLineHelp,'line-device-note'))
     const switchAccount=el('a','設定する公式LINEを選び直す','studio-link')
     switchAccount.href='#line-account-picker'
     box.append(switchAccount)
@@ -527,11 +544,8 @@ function lineNavigationPanel(store, current, registration) {
     checkLink.href='#line-connection'
     box.append(checkLink)
   }
-  if(current){
-    const resetLink=el('a','連携解除・初期化の設定へ','studio-link')
-    resetLink.href='#line-reset'
-    resetLink.addEventListener('click',()=>{const panel=$('#line-reset');if(panel)panel.open=true})
-    box.append(resetLink)
+  if(current?.module_channel_id){
+    box.append(el('h3','登録済みの公式LINE · '+current.label),disconnectShortcut(current))
   }
   box.append(registration)
   return box
@@ -992,8 +1006,9 @@ async function render() {
         channelId = event.target.value
         render().catch(report)
       }
-      line.append(picker,connectedPanel(base,current,testers))
+      line.append(picker)
       if(session.actor.platform)line.append(lineResetPanel(base,store,current))
+      line.append(connectedPanel(base,current,testers))
     } else line.append(el('p','この店舗に公式アカウントが登録されていません。'))
     if(session.actor.platform&&archives.length){
       const history=details('解除済みの公式LINE（履歴）')

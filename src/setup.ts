@@ -4,25 +4,22 @@ import { z } from 'zod'
 import { audit, configFromEnvironment, email, newId, poolFor, scope, slug, text, tx, type DB } from './core.js'
 import { createInvite } from './auth.js'
 import { prepareSupervisorHandoff } from './supervisor-handoff.js'
+import { migrationVersions, migrationTarget } from './schema.js'
 
 export async function migrate(pool: pg.Pool, role: string) {
   if (!/^[a-z][a-z0-9_]{0,61}$/.test(role)) throw new Error('Invalid application role.')
-  const versions = ['001_g1','002_scenarios','003_operations','004_interviews','005_interview_hours',
-    '006_interview_availability','007_store_features','008_forms_sources','009_campaigns','010_contact_menus','011_inbox',
-    '012_interviewer_calendar','013_guest_interviews','014_line_modules','015_line_onboarding','016_tenant_master','017_platform_master','018_agency_handoff','019_agency_master_management',
-    '020_tour_revisions','021_supervisor_handoff','022_interview_link_tokens','023_liff_free_links',
-    '024_registration_flow','025_remove_liff','026_recruitment_delivery','027_agency_master_self_service',
-    '028_registered_supervision','029_operations_usability','030_agency_operations','031_applicant_tags','032_master_password_reset','033_rich_menu_tags','034_source_test','035_tag_verification','036_self_service_calendar','037_studio_library','038_studio_pro','039_studio_media','040_agency_co_master','041_recruitment_intake','042_piyomaru','043_health_materials','044_case_insensitive_login_id','045_agency_master_pair_handoff','046_agency_pair_password_login','047_agency_third_master','048_agency_master_login_policy','049_interview_recurrence','050_managed_calendar_write','051_google_calendar_title','052_google_calendar_named_default','053_official_holiday_catalog','054_agency_directory','055_primary_google_calendar','056_primary_calendar_oauth','057_interview_line_confirmation','058_line_connection_reset']
+
   await tx(pool, async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtext('night.migrate'))")
     await db.query('CREATE SCHEMA IF NOT EXISTS night')
     await db.query('CREATE TABLE IF NOT EXISTS night.schema_migration(version text PRIMARY KEY)')
-    for (const version of versions) {
+    for (const version of migrationVersions) {
       if ((await db.query('SELECT 1 FROM night.schema_migration WHERE version=$1',[version])).rowCount) continue
       await db.query(await readFile(new URL('../db/'+version+'.sql',import.meta.url),'utf8'))
       await db.query('INSERT INTO night.schema_migration VALUES($1)',[version])
     }
     await db.query(`GRANT USAGE ON SCHEMA night TO ${role}`)
+    await db.query(`GRANT SELECT ON night.schema_migration TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.staff,night.staff_session,night.invite,
       night.invite_route,night.auth_rate,night.operation,night.tester,night.test_send,night.channel_relationship,
       night.webhook_event,night.store_grant,night.channel,night.store TO ${role}`)
@@ -216,10 +213,10 @@ export async function limitAgencyOperations(pool:pg.Pool,tenantSlug:string) {
 }
 
 if (import.meta.main) {
+  const role = migrationTarget(process.env.MIGRATION_DATABASE_URL,process.env.DATABASE_URL)
   const migrationPool = poolFor(process.env.MIGRATION_DATABASE_URL)
-  const url = process.env.DATABASE_URL
   try {
-    await migrate(migrationPool, decodeURIComponent(new URL(url ?? '').username))
+    await migrate(migrationPool,role)
     const [tenant, name, address, billing] = process.argv.slice(2)
     if (tenant==='--invite-supervisor') {
       const [agency,supervisor,organization,displayName,recipient]=process.argv.slice(3)

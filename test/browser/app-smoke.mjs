@@ -115,6 +115,7 @@ try{
    })
    await check(agencyCtx,'エール詳細モード','/master/'+q+'&mode=detail',async p=>{
      assert.equal(await p.locator('#line-reset').count(),0)
+     assert.equal(await p.locator('#line-reset-shortcut').count(),0)
      return '解除は監督者のみ'
    })
    for(const [label,path] of setupPages)await check(agencyCtx,'エール '+label,path)
@@ -205,7 +206,9 @@ try{
      try{
        await check(resetCtx,'北村 LINE連携解除・初期化',scope+'/master/'+q,async p=>{
          const panel=p.locator('#line-reset')
-         await panel.locator('summary').click()
+         await p.getByRole('button',{name:'公式LINEの接続を解除する',exact:true}).click()
+         assert.equal(await panel.evaluate(el=>el.open),true)
+         assert.equal(await p.locator('#line-account-picker').inputValue(),fixtureChannel.id)
          await panel.locator('input[name=reason]').fill('ブラウザー検証')
          await panel.locator('input[name=confirmation]').fill('連携解除')
          p.once('dialog',dialog=>dialog.accept())

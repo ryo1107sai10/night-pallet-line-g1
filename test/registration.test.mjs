@@ -605,3 +605,15 @@ test('監督者専用LINE初期化：店舗・予約・履歴を残し旧受付�
   assert.equal(connections[0].id,fresh.id)
   assert.equal(expect(await request(root+'/connections/'+fresh.id+'/tests',{cookie:master}),200).length,0)
 })
+
+test('本番ヘルスチェックは必要なDB更新が未適用なら失敗する',async()=>{
+  const latest='058_line_connection_reset'
+  const healthy=await send('/api/health')
+  assert.equal(healthy.status,200)
+  await owner.query('DELETE FROM night.schema_migration WHERE version=$1',[latest])
+  try{
+    assert.equal((await send('/api/health')).status,503)
+    await assert.rejects(assertAppRole(pool),/schema is not ready/)
+  }finally{await owner.query('INSERT INTO night.schema_migration VALUES($1)',[latest])}
+  assert.equal((await send('/api/health')).status,200)
+})
