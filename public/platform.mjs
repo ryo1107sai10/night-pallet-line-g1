@@ -1,3 +1,4 @@
+import {platformApi} from '/static/platform-api.mjs'
 import {mountTour} from '/static/tour.mjs'
 import {mountPiyomaru} from '/static/piyomaru.mjs'
 import {mountStoreHealth,healthDestination} from '/static/store-health.mjs'
@@ -5,19 +6,6 @@ import {mountStoreHealth,healthDestination} from '/static/store-health.mjs'
 const notice = document.querySelector('#notice')
 const tenants = document.querySelector('#tenants')
 const logout = document.querySelector('#logout')
-
-async function platformApi(path,method = 'GET',data,idem) {
-  const headers = {}
-  if (data !== undefined) headers['Content-Type'] = 'application/json'
-  if (idem) headers['Idempotency-Key'] = idem
-  const response = await fetch('/api/v1/platform'+path,method==='GET' ? {} : {
-    method,headers,body:data === undefined ? '{}' : JSON.stringify(data),
-  })
-  const result = await response.json()
-  if (response.status===401) location.replace('/platform/')
-  if (!response.ok) throw new Error(result.message ?? '操作に失敗しました。')
-  return result
-}
 
 function report(error) {
   notice.textContent = error.message

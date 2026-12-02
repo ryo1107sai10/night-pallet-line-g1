@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test'
 import EmbeddedPostgres from 'embedded-postgres'
 import { Secret, TOTP } from 'otpauth'
 import { createApp } from '../dist/app.js'
+import { platformApi } from '../public/platform-api.mjs'
 import { assertAppRole, automationForScopedStore, automationForRoute, digest, poolFor, scope, tx } from '../dist/core.js'
 import { bootstrap, inviteSupervisor, limitAgencyOperations, migrate } from '../dist/setup.js'
 import { LineAPI } from '../dist/line.js'
@@ -182,11 +183,22 @@ test('マスター指定の画面化は、対象法人の有効な管理者だ�
     { address: 'chief@example.test' }), 404)
 })
 
-test('監督者は登録した法人を開いてマスターを管理でき、未登録法人と代理店には権限を広げない', async () => {
+test('監督者は登録した法人を開いてマスターを管理でき、未登録法人と代理店には権限を広げない', async t => {
   const tenants = expect(await request('/platform/tenants', { cookie: platform }), 200)
   assert.equal(tenants.length, 2)
   assert.ok(tenants.some(item => item.id === created.tenant.id && item.stores === 1))
-  const entry = expect(await post('/platform/tenants/' + created.tenant.id + '/enter', platform, {}), 200)
+  // Use the actual browser helper against the local server, not a test helper
+  // that always supplies the JSON header. This catches the original 415 bug.
+  const asset = await send('/static/platform-api.mjs')
+  assert.equal(asset.status, 200)
+  assert.match(asset.headers.get('content-type'), /javascript/)
+  const rawFetch = globalThis.fetch
+  const browserFetch = t.mock.method(globalThis, 'fetch', (url, options) => rawFetch(base + url, {
+    ...options, headers: {...options.headers, Origin:origin, Cookie:platform}
+  }))
+  let entry
+  try { entry = await platformApi('/tenants/' + created.tenant.id + '/enter', 'POST') }
+  finally { browserFetch.mock.restore() }
   assert.equal(entry.url, '/platform/tenants/' + created.tenant.id + '/master/')
   const workspace = '/platform/tenants/' + created.tenant.id + '/api/v1'
   const call = async (path, cookie, data) => {
