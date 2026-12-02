@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {localInstant} from '../studio/engine.mjs'
 
@@ -22,11 +23,11 @@ function notice(message='',error=false){
   node.classList.toggle('error',error)
 }
 async function api(path,method='GET',data,idempotencyKey=crypto.randomUUID()){
-  const response=await fetch(workspacePath('/api/v1'+path),{method,
+  const response=await jsonFetch(workspacePath('/api/v1'+path),{method,
     headers:data?{'Content-Type':'application/json','Idempotency-Key':idempotencyKey}:{},
     body:data?JSON.stringify(data):undefined})
   const value=await response.json()
-  if(!response.ok)throw new Error(value.message??'操作できませんでした。')
+  if(!response.ok)throw apiError(response,value,'操作できませんでした。')
   return value
 }
 function button(text,perform){

@@ -223,3 +223,17 @@ LINEへの実送信とメニュー切り替えは、公開HTTPS環境でLINE接�
 - 操作が変わる変更では、原稿の手順・ボタン名を同じコミットで更新します。`npm test` は原稿と現行 UI の参照文言を照合します。アプリの動作から勝手に手順を推測するのではなく、確認済みの原稿から毎回生成します。
 - リリース差分をレビューするときは `node scripts/check-manual-review.mjs <前のリリースのコミット>` を実行します。操作に影響しない修正は `docs/manual/review.md` に確認理由を記録します。
 - ローカル生成は Python 3 / ReportLab / Poppler / 日本語 TrueType フォントが必要です。`python3 scripts/build-operation-manual.py --font <日本語TTFのパス>`。本番のコンテナでは依存ライブラリ・フォントをビルド時にインストールします。
+
+### リリース前の品質確認
+
+`npm run test:browser` は隔離された一時PostgreSQLと架空の店舗・担当者でブラウザー操作を検証します。実際の公式LINEやGoogle、営業中の予約・配信を変更しません。
+
+```
+npm ci
+npx playwright install --with-deps chromium webkit
+npm run verify:release
+```
+
+Chrome系・Safari系の初期表示、代理店切替、本人招待・ログイン、店舗設定の同時編集と復旧、基本ステップ保存・公開前の制約、非公開面談枠の登録、応募者の予約・期限切れ・Google認可の模擬往復を確認します。`verify:release` は既存の自動試験・ブラウザー試験・依存関係の監査・マニュアル整合性をすべて通過した場合だけ成功します。GitHub CIにも同じ品質条件を設定し、公開作業ではこの成功を前提にしてください。
+
+ブラウザが既存環境にインストール済みの場合は `NPL_CHROMIUM_EXEC`、`NPL_WEBKIT_EXEC` で検証用ブラウザーの実行ファイルを指定できます。実LINE・実Googleの受入試験は、明示的に許可された検証店舗で別に実施します。

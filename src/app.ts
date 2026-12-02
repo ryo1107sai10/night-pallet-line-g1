@@ -244,7 +244,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     idOf(req,'connection')
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/customer/token.html'))
   })
-  const staticAssets=new Set(['style.css','admin.mjs','line-setup.mjs','line-invite.mjs','line-module-return.mjs','platform.mjs','platform-api.mjs','workspace-path.mjs','agency.mjs','agency-guide.mjs','agency-guide.css','agency-line.mjs','supervisor-handoff.mjs','master-recovery.mjs','agency-enrollment.mjs','dashboard.mjs','master-team.mjs','store-health.mjs'])
+  const staticAssets=new Set(['style.css','admin.mjs','line-setup.mjs','line-invite.mjs','line-module-return.mjs','platform.mjs','platform-api.mjs','api-client.mjs','workspace-path.mjs','agency.mjs','agency-conflict.mjs','agency-guide.mjs','agency-guide.css','agency-line.mjs','supervisor-handoff.mjs','master-recovery.mjs','agency-enrollment.mjs','dashboard.mjs','master-team.mjs','store-health.mjs'])
   const tourAssets=new Set(['tour.mjs','tour.css','tour-editor.mjs','piyomaru.mjs','piyomaru.css','piyomaru-atlas.png'])
   app.get('/static/:asset',async(req,res,next)=>{
     const asset=req.params.asset
@@ -332,6 +332,21 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     }
     return normalJSON(req,res,next)
   })
+  const uiDiagnostic=z.strictObject({
+    screen:z.enum(['platform','tour','master','staff','studio','interview','line','workflows','operations']),
+    kind:z.enum(['javascript','unhandled_promise'])
+  })
+  for(const platformOnly of [false,true]){
+    api.post(platformOnly?'/platform/diagnostics/ui':'/diagnostics/ui',async(req,res)=>{
+      const data=uiDiagnostic.parse(req.body)
+      const actor=await tx(pool,db=>platformOnly?platformPrincipal(db,platformCredential(req)):requestActor(db,req))
+      if(platformOnly!==['platform','tour'].includes(data.screen))throw forbidden()
+      await gate(pool,cfg,'client-ui-failure:'+actor.id,6)
+      // Never log the URL, submitted values, exception text, or user identity.
+      console.warn(JSON.stringify({severity:'WARNING',event:'client_ui_failure',screen:data.screen,kind:data.kind,correlation_id:res.locals.correlation}))
+      res.json({recorded:true})
+    })
+  }
   for (const [path,mode] of [
     ['/auth/login','staff'],['/auth/master/login','master'],['/auth/platform/login','platform'],
   ] as const) {

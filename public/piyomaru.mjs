@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 // Supervisor-only assistant. Static assets and every API are protected by the platform session.
 import {healthDestination} from '/static/store-health.mjs'
 const prefix='/api/v1/platform/piyomaru'
@@ -7,15 +8,15 @@ const link=(label,url,cls='piyo-link')=>{const a=el('a',label,cls);a.href=url;a.
 const money=micros=>'$'+(Number(micros??0)/1e6).toFixed(3)
 const hour=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 async function request(path='',method='GET',body,key){
-  const r=await fetch(prefix+path,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(key?{'Idempotency-Key':key}:{})},
+  const r=await jsonFetch(prefix+path,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(key?{'Idempotency-Key':key}:{})},
     ...(body===undefined?{}:{body:JSON.stringify(body)})})
-  let data;try{data=await r.json()}catch{throw new Error('通信結果を確認できませんでした。')}
-  if(!r.ok)throw new Error(data.message??'操作に失敗しました。')
+  const data=await r.json()
+  if(!r.ok)throw apiError(r,data,'操作に失敗しました。')
   return data
 }
 async function platformRequest(path,method='GET',body){
-  const r=await fetch('/api/v1/platform'+path,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
-  const data=await r.json();if(!r.ok)throw new Error(data.message??'操作に失敗しました。');return data
+  const r=await jsonFetch('/api/v1/platform'+path,{method,...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})})
+  const data=await r.json();if(!r.ok)throw apiError(r,data,'操作に失敗しました。');return data
 }
 function field(label,input,hint){const f=el('label',null,'piyo-field');f.append(el('span',label),input);if(hint)f.append(el('small',hint));return f}
 function input(type='text',value='',max=120){const n=el('input');n.type=type;n.value=value;n.maxLength=max;n.autocomplete='off';return n}
@@ -273,8 +274,8 @@ export function mountPiyomaru(page='platform'){
     finally{materialHistoryLoading=false;if(tab==='library'&&managingLibrary)render()}
   }
   async function uploadChunk(revision,offset,blob){
-    const r=await fetch(prefix+'/library/upload/'+revision+'?offset='+offset,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:blob})
-    const data=await r.json();if(!r.ok)throw new Error(data.message??'ファイルの保存に失敗しました。');return data
+    const r=await jsonFetch(prefix+'/library/upload/'+revision+'?offset='+offset,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:blob})
+    const data=await r.json();if(!r.ok)throw apiError(r,data,'ファイルの保存に失敗しました。');return data
   }
   function drawMaterialManagement(){
     const materials=(info.materials??[]).filter(x=>!x.managed),m=materials.find(x=>x.id===managedMaterial)

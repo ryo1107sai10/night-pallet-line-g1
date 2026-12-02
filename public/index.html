@@ -20,7 +20,24 @@
         <label id="login-factor">認証アプリの6桁のコード<input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
         <button type="submit">ログイン</button>
         <button type="button" class="secondary" id="show-activate">招待を受け取った方</button>
+        <details id="master-login-help" hidden>
+          <summary>パスワードを忘れた・ログインできない方</summary>
+          <p>法人ID、登録メールアドレス、本人が設定したパスワードを確認してください。招待で登録した直後に有効化待ちの場合は発行者に確認してください。</p>
+          <p>パスワード再設定が必要な場合は管理者に本人専用の再設定リンクを依頼し、登録メールから開いてください。認証情報を第三者に送る必要はありません。</p>
+        </details>
       </form>
+      <section id="agency-invite-help" class="panel stack" hidden>
+        <h1>本人専用の招待リンクで登録する</h1>
+        <p>メールや発行者から届いた本人専用の招待リンクを開いてください。6桁コードが必要かどうかは招待の内容によって自動で切り替わります。</p>
+        <form id="agency-invite-form">
+          <label>本人専用の招待リンク<input name="url" type="url" autocomplete="off" required placeholder="招待リンクを貼り付け"></label>
+          <button type="submit">招待リンクを開く</button>
+          <p id="agency-invite-status" role="status"></p>
+        </form>
+        <p class="muted">期限切れの場合は、発行者にあなた専用の招待リンクを再発行してもらってください。</p>
+        <button type="button" id="return-invite-login" class="secondary">ログイン画面へ戻る</button>
+        <button type="button" id="show-legacy-activate" class="secondary">招待コードと認証キーを受け取った方（旧方式）</button>
+      </section>
       <form id="activate" class="panel" hidden>
         <h1>招待を有効にする</h1>
         <p>受け取った設定キーを認証アプリに登録し、表示された6桁のコードを入力してください。</p>

@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 const token = location.hash.slice(1)
 const context = document.querySelector('#guide-context')
 const status = document.querySelector('#guide-status')
@@ -13,14 +14,14 @@ const messages = {
 
 async function load(suffix, fields={}) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('管理会社から届いた案内リンクを開いてください。')
-  const response = await fetch('/api/v1/line-onboarding/guide'+suffix,{
+  const response = await jsonFetch('/api/v1/line-onboarding/guide'+suffix,{
     method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({token,...fields}),
   })
   const result = await response.json()
   if (!response.ok) {
     const message = result.field_errors?.invitation
       ? 'LINE公式の管理画面で発行した招待URLを貼り付けてください。' : result.message
-    throw new Error(message ?? '時間をおいて、もう一度お試しください。')
+    throw apiError(response,{...result,message},'時間をおいて、もう一度お試しください。')
   }
   context.textContent = result.store+' · '+result.company
   context.hidden = false

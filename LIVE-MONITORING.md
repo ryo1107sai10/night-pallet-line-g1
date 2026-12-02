@@ -26,3 +26,20 @@
 ## 実通知試験の結果
 
 2026-11-25 20:33 JSTに、実障害を発生させず専用の検証ログを使用したメトリック監視でテストインシデントが開いた。管理窓口にメールが1通到着したと利用者が確認した。初回のログ一致方式はインシデントを確認できなかったため停止し、本番と同じメトリック方式で確認した。検証用ポリシー2件と一時メトリックを削除し、通常の6監視だけを有効のまま維持した。
+
+## 2026-12-02 操作品質の監視
+
+従来の6種類の監視を維持し、アプリの操作不能につながる2種類を追加します。
+
+- `npl_ui_format_error`：本番APIのHTTP 415。5分間に1件以上で通知。
+- `npl_client_ui_failure`：管理画面のJavaScript未処理エラー。5分間に3件以上で通知。ログイン済みの管理画面のみ、固定の画面分類・エラー分類で受け付け、1ページ・1分あたりの送信を制限します。例外本文、URL、入力値、店舗・利用者識別子、予約情報は記録しません。
+- 401・409・410など、認証拒否・競合保護・期限切れで期待される応答を異常通知と混同しません。ブラウザー試験を毎回のCIで実行することと併用します。
+
+再設定する場合はログベースのカウンターメトリックを先に作成する（既存のものを上書きしない）。
+
+```
+gcloud logging metrics create npl_ui_format_error --project=PROJECT_ID --description="Night PRO LINE API request-format failure" --log-filter='resource.type="cloud_run_revision" AND resource.labels.service_name="night-pro-line" AND httpRequest.status=415 AND httpRequest.requestUrl:"/api/v1/"'
+gcloud logging metrics create npl_client_ui_failure --project=PROJECT_ID --description="Night PRO LINE authenticated client UI failure category" --log-filter='resource.type="cloud_run_revision" AND resource.labels.service_name="night-pro-line" AND jsonPayload.event="client_ui_failure"'
+```
+
+メトリックが Monitoring に反映された後、従来の承認済み通知先・同じ稼働確認IDで `deploy/monitoring.mjs` を実行します。既存アラートは変更しません。運用中の通知先への人為的なエラー送信は行いません。

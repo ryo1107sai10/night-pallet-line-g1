@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 const handoff=location.hash.slice(1)
 if(location.hash)history.replaceState(null,'',location.pathname)
 const $=id=>document.getElementById(id)
@@ -7,11 +8,11 @@ function message(text,error=false){
   notice.classList.toggle('error',error)
 }
 async function request(action,data={}){
-  const response=await fetch('/api/v1/platform/handoff/'+action,{
+  const response=await jsonFetch('/api/v1/platform/handoff/'+action,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({handoff,...data}),
   })
   const result=await response.json()
-  if(!response.ok)throw new Error(result.message??'確認できませんでした。')
+  if(!response.ok)throw apiError(response,result,'確認できませんでした。')
   return result
 }
 form.onsubmit=async event=>{

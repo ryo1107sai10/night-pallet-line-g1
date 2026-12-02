@@ -26,6 +26,13 @@ export function drawAvailability(root,state,zone,controls){
   busyList.append(el('h2','Googleカレンダー連携'))
   busyList.append(el('p',state.google_enabled===false?'この店舗ではGoogleカレンダーの照合を停止しています。':state.google.connected?(controls.demo?'サンプル予定を反映中 · 各日20:15〜21:00':state.primary_oauth?(state.google_write_enabled&&state.google_write_granted?'メインカレンダーの空き時間を照合し、面談予定を登録します。':'メインカレンダー連携済み · Googleの空き時間を直接照合しています。'):state.google.shared?(state.google_write_enabled&&state.google_write_granted?'共有カレンダーの空き時間を照合し、面談予定を登録します。':'空き時間の照合のみ · 予約の反映は未設定です。'):'連携中 · '+state.google.calendar_id):
     '連携すると、予定ありの時間帯と重なる面談枠を受付対象から外します。'))
+  if(!controls.demo){
+    const stateBox=el('div',null,'record stack')
+    const checking=state.google_enabled===false?'OFF（Google予定は照合しません）':state.google.connected?'連携済み':'未連携（Google照合が必要な予約は受付できません）'
+    const writing=state.google_write_enabled?(state.google_write_granted&&state.google.connected?'予定登録の準備済み':'ON・Googleへの書き込み権限を確認してください'):'OFF（Googleに予約予定を書き込みません）'
+    stateBox.append(el('strong','接続状態'),el('p','空き時間照合：'+checking),el('p','予定登録：'+writing))
+    busyList.append(stateBox)
+  }
   if(controls.demo){
     busyList.append(button(state.google.connected?'サンプル予定の反映を停止':'サンプル予定を反映',
       event=>run(event.currentTarget,()=>controls.toggleDemo(!state.google.connected))))

@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 scopeWorkspaceLinks()
 
@@ -10,10 +11,10 @@ let session,store,current='customers',epoch=0
 function el(tag,text,cls){const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node}
 function alert(text,error=false){const n=$('#message');n.textContent=text;n.hidden=!text;n.classList.toggle('error',error)}
 async function api(path,method='GET',body){
-  const response=await fetch(workspacePath('/api/v1'+path),{method,headers:{...(body?{'Content-Type':'application/json'}:{}),
+  const response=await jsonFetch(workspacePath('/api/v1'+path),{method,headers:{...(body?{'Content-Type':'application/json'}:{}),
     ...(method==='POST'?{'Idempotency-Key':crypto.randomUUID()}:{})},body:body?JSON.stringify(body):undefined})
   const result=await response.json()
-  if(!response.ok)throw new Error(result.message??'操作できませんでした。')
+  if(!response.ok)throw apiError(response,result,'操作できませんでした。')
   return result
 }
 const base=()=>'/stores/'+store.id

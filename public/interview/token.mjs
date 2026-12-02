@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import { mountInterview } from './calendar.mjs'
 
 // 面談予約ページ（固有トークン方式）: URLの t を引換APIでセッションに交換してから
@@ -7,7 +8,7 @@ const status = document.querySelector('#status')
 const fallback = document.querySelector('#fallback')
 let lineInfo={chat:'https://line.me/R/nv/chat',reissue:'https://line.me/R/nv/chat'}
 try {
-  const res=await fetch('/api/v1/interview-link/'+encodeURIComponent(connection)+'/reissue-info')
+  const res=await jsonFetch('/api/v1/interview-link/'+encodeURIComponent(connection)+'/reissue-info',{timeoutMs:6000})
   if(res.ok)lineInfo=await res.json()
 } catch {}
 document.querySelector('#reissue').href=lineInfo.reissue
@@ -31,13 +32,13 @@ function guarded(fn) {
 }
 
 async function request(path, method = 'GET', body) {
-  const response = await fetch('/api/v1/interview' + path, {
+  const response = await jsonFetch('/api/v1/interview' + path, {
     method, headers: { 'X-Interview-Connection': connection, ...(body?{'Content-Type':'application/json'}:{}) },
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await response.json()
   if (!response.ok && response.status===401 && !path.startsWith('/requests/')) showFallback(data.code)
-  if (!response.ok) throw Object.assign(new Error(data.message ?? '操作できませんでした。'), { status: response.status, code: data.code })
+  if(!response.ok)throw apiError(response,data,'操作できませんでした。')
   return data
 }
 
@@ -155,12 +156,13 @@ async function showWorkflowForm() {
 try {
   const raw = new URLSearchParams(location.search).get('t')
   {
-    const response = raw ? await fetch('/api/v1/interview-link/' + encodeURIComponent(connection) + '/redeem', {
+    const response = raw ? await jsonFetch('/api/v1/interview-link/' + encodeURIComponent(connection) + '/redeem', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: raw }),
-    }) : await fetch('/api/v1/interview/calendar',{headers:{'X-Interview-Connection':connection}})
+    }) : await jsonFetch('/api/v1/interview/calendar',{headers:{'X-Interview-Connection':connection}})
     const data = await response.json()
     if (!response.ok) {
-      showFallback(data.code)
+      if([401,404,410].includes(response.status)||(raw&&response.status===400&&data.code==='INVALID_INPUT'))showFallback(data.code)
+      else throw apiError(response,data,'画面を開けませんでした。')
     } else {
       // トークンをアドレスバーと履歴に残さない。
       if(raw)history.replaceState(null, '', location.pathname)
@@ -182,6 +184,6 @@ try {
       await showWorkflowForm()
     }
   }
-} catch {
-  status.textContent = '画面を開けませんでした。時間をおいて再度お試しください。'
+} catch(error) {
+  status.textContent = error?.message??'画面を開けませんでした。時間をおいて再度お試しください。'
 }

@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 import {lineSetupLinks,lineConsoleId} from './line-setup.mjs'
 
 const $=id=>document.getElementById(id)
@@ -18,11 +19,11 @@ const link=(title,href)=>{
   const a=element('a',title,'studio-link');a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a
 }
 async function request(path,method='GET',data){
-  const response=await fetch('/api/v1'+path,{method,headers:{'Content-Type':'application/json',...(method==='POST'?{'Idempotency-Key':crypto.randomUUID()}:{})},
+  const response=await jsonFetch('/api/v1'+path,{method,headers:{'Content-Type':'application/json',...(method==='POST'?{'Idempotency-Key':crypto.randomUUID()}:{})},
     body:data===undefined?undefined:JSON.stringify(data)})
   if(response.status===401){location.replace('/master/');throw new Error('再ログインしてください。')}
   const result=await response.json().catch(()=>({}))
-  if(!response.ok)throw new Error(result.message??'操作できませんでした。')
+  if(!response.ok)throw apiError(response,result,'操作できませんでした。')
   return result
 }
 function base(){return '/stores/'+encodeURIComponent(store.value)+'/connections'}

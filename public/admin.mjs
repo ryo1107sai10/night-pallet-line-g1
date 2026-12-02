@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {lineSetupLinks,lineConsoleId,lineBasicId} from './line-setup.mjs'
 import {mountDashboard} from '/static/dashboard.mjs'
@@ -11,7 +12,7 @@ scopeWorkspaceLinks()
 if (platformEntry) $('#login h1').textContent = '管理会社の監督画面にログイン'
 const loginFactor=$('#login-factor'),factorInput=$('#login [name=code]')
 function showLoginFactor(show){if(loginFactor&&factorInput){loginFactor.hidden=!show;factorInput.required=show;factorInput.disabled=!show;if(!show)factorInput.value=''}}
-if(masterEntry){showLoginFactor(false);for(const element of [$('#login [name=email]'),$('#login [name=tenant]')])element?.addEventListener('input',()=>showLoginFactor(false))}
+if(masterEntry){showLoginFactor(false);$('#master-login-help')?.removeAttribute('hidden');$('#show-activate').textContent='招待リンクで初回登録';for(const element of [$('#login [name=email]'),$('#login [name=tenant]')])element?.addEventListener('input',()=>showLoginFactor(false))}
 const content = $('#content')
 const notice = $('#notice')
 const types = { customer:'顧客',recruitment:'採用',shared:'顧客・採用兼用' }
@@ -84,13 +85,11 @@ async function api(path, method = 'GET', data, idem = false) {
   const headers = {}
   if (data !== undefined) headers['Content-Type'] = 'application/json'
   if (idem) headers['Idempotency-Key'] = idem === true ? crypto.randomUUID() : idem
-  const response = await fetch(workspacePath('/api/v1'+path),{ method,headers,body:data === undefined ? undefined : JSON.stringify(data) })
+  const response = await jsonFetch(workspacePath('/api/v1'+path),{ method,headers,body:data === undefined ? undefined : JSON.stringify(data) })
   if (response.status===401 && session && path!==loginPath) signedOut()
   const result = await response.json()
   if (!response.ok) {
-    const fields = Object.keys(result.field_errors ?? {})
-    throw Object.assign(new Error(result.message + (fields.length ? ' (' + fields.join(', ') + ')' : '')),
-      { status:response.status, code:result.code })
+    throw apiError(response,result,'入力内容や操作を確認してください。')
   }
   return result
 }
@@ -988,16 +987,33 @@ async function render() {
   revealLineAnchor()
 }
 
-$('#show-activate').onclick = () => {
-  $('#login').hidden = true
-  $('#activate').hidden = false
-  $('#activate input').focus()
+function openLegacyActivation(){
+  $('#login').hidden=true
+  if($('#agency-invite-help'))$('#agency-invite-help').hidden=true
+  $('#activate').hidden=false;$('#activate input').focus()
 }
-$('#show-login').onclick = () => {
-  $('#activate').hidden = true
-  $('#login').hidden = false
-  $('#login input').focus()
+function returnToLogin(){
+  $('#activate').hidden=true
+  if($('#agency-invite-help'))$('#agency-invite-help').hidden=true
+  $('#login').hidden=false;$('#login input').focus()
 }
+$('#show-activate').onclick=()=>{
+  const help=$('#agency-invite-help')
+  if(!masterEntry||!help){openLegacyActivation();return}
+  $('#login').hidden=true;help.hidden=false;help.querySelector('input').focus()
+}
+const enrollmentForm=$('#agency-invite-form')
+if(enrollmentForm)enrollmentForm.onsubmit=event=>{
+  event.preventDefault()
+  try{
+    const url=new URL(enrollmentForm.elements.url.value.trim())
+    if(url.origin!==location.origin||url.pathname!=='/master/enrollment/'||url.search||!/^#[A-Za-z0-9_-]{43}$/.test(url.hash))throw Error()
+    location.assign(url.href)
+  }catch{$('#agency-invite-status').textContent='発行されたNight PRO LINE本人専用の招待リンクを、そのまま貼り付けてください。'}
+}
+if($('#show-legacy-activate'))$('#show-legacy-activate').onclick=openLegacyActivation
+if($('#return-invite-login'))$('#return-invite-login').onclick=returnToLogin
+$('#show-login').onclick=returnToLogin
 if ($('#logout')) $('#logout').onclick = async () => {
   try { await api(workspace?'/platform/logout':'/auth/logout','POST',{}); location.replace(workspace?'/platform/':location.pathname) }
   catch (error) { report(error) }

@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 import {mountPiyomaru} from './piyomaru.mjs'
 import {workspacePath} from './workspace-path.mjs'
 
@@ -32,11 +33,11 @@ function button(text,action){
 }
 
 export async function tourRequest(id,content){
-  const response=await fetch('/api/v1/platform/tours'+(id?'/'+encodeURIComponent(id):''),content?{
+  const response=await jsonFetch('/api/v1/platform/tours'+(id?'/'+encodeURIComponent(id):''),content?{
     method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(content),
   }:{})
   const result=await response.json()
-  if(!response.ok)throw new Error(result.message??'画面ツアーを読み込めませんでした。')
+  if(!response.ok)throw apiError(response,result,'画面ツアーを読み込めませんでした。')
   return result
 }
 

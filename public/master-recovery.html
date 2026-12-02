@@ -13,6 +13,7 @@
     <section class="auth panel">
       <h1>管理会社マスターのパスワード再設定</h1>
       <p id="recovery-notice" role="status" aria-live="polite"></p>
+      <button type="button" class="secondary" id="recovery-check-again" hidden>リンクの状態を再確認</button>
       <form id="recovery-form" hidden>
         <p>登録メールに届いた本人専用リンクからパスワードを再設定します。アカウントの認証方式によっては、認証アプリの現在の6桁コードも必要です。</p>
         <label>新しいパスワード（12文字以上）<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>

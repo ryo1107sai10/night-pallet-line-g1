@@ -49,17 +49,19 @@ export function drawCalendarPicker(root,data,controls){
   const label=el('label','Googleカレンダー','field');label.htmlFor=select.id;label.append(select)
   select.append(new Option('選択してください',''),...data.calendars.map(c=>new Option(
     (c.primary?'メインカレンダー · '+c.name+'（'+c.id+'）':c.name)+(c.id===data.connected_calendar_id?'（連携中）':'')+(!c.primary&&data.calendars.filter(x=>x.name===c.name).length>1?' · '+c.id.split('@')[0].slice(-8):''),c.id)))
-  const initial=data.calendars.find(c=>c.id===data.connected_calendar_id)??(!data.connected_calendar_id?data.calendars.find(c=>c.primary):null)
+  const initial=data.calendars.find(c=>c.id===data.connected_calendar_id)
   if(initial)select.value=initial.id
   const link=el('button','空き時間を確認して連携する','primary');link.disabled=true
   const status=el('p');status.setAttribute('role','status')
   const {box,settings}=shareCalendarInstructions(data.account,'');box.hidden=true
   const role=el('p');role.hidden=true
+  const selectionInfo=el('p','連携先を選んでください。','muted');selectionInfo.setAttribute('role','status')
   const primaryNotice=el('div',null,'calendar-share-help stack');primaryNotice.hidden=true
   primaryNotice.append(el('strong','メインカレンダーに連携します'),el('p','Googleで空き時間の参照を許可すれば連携できます。共有先の追加は不要です。予定の内容は取得しません。面談予定をGoogleにも書き込む場合は、連携後に別途設定できます。'))
   select.onchange=()=>{
     const chosen=data.calendars.find(c=>c.id===select.value)
     link.disabled=!chosen;box.hidden=!chosen||!!chosen.primary;role.hidden=!chosen||!!chosen.primary||chosen.can_share;primaryNotice.hidden=!chosen?.primary
+    selectionInfo.textContent=chosen?'連携する店舗：'+(data.store_name??'選択中の店舗')+' ／ 選択中：'+chosen.name+' ／ 空き時間照合（予定登録は別設定）':'連携先を選んでください。'
     link.textContent=chosen?.primary?'Googleで許可して連携する':'空き時間を確認して連携する'
     role.textContent='このカレンダーの共有設定は、Googleカレンダーの管理権限がある方に依頼してください。'
     settings.href=calendarSettingsUrl(chosen?.id)
@@ -71,8 +73,8 @@ export function drawCalendarPicker(root,data,controls){
     if(!data.calendars.some(c=>c.id===id))return
     if(data.connected_calendar_id&&data.connected_calendar_id!==id&&!confirm('この店舗の空き状況の照合先を変更します。よろしいですか？'))return
     link.disabled=true;select.disabled=true;status.textContent='空き時間を確認しています…';status.className=''
-    try{await controls.connect(data.calendars.find(c=>c.id===id))}catch(error){status.textContent=error.message??'連携できませんでした。';status.className='notice';box.hidden=!!data.calendars.find(c=>c.id===id)?.primary}
+    try{await controls.connect(data.calendars.find(c=>c.id===id))}catch(error){status.textContent=(error.message??'連携できませんでした。')+' 今の連携状態は変更されていない場合があります。管理画面で確認してください。';status.className='notice';box.hidden=!!data.calendars.find(c=>c.id===id)?.primary}
     finally{select.disabled=false;link.disabled=false}
   }
-  form.append(label,primaryNotice,link,status,role,box);root.append(form);select.onchange()
+  form.append(label,selectionInfo,primaryNotice,link,status,role,box);root.append(form);select.onchange()
 }

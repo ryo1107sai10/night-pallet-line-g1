@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from './api-client.mjs'
 import {returnWorkspace,forgetReturnWorkspace} from './workspace-path.mjs'
 const params = new URLSearchParams(location.search)
 history.replaceState(null,'',location.pathname)
@@ -15,7 +16,7 @@ async function complete() {
   retry.hidden = true
   status.textContent = 'LINEの許可を確認しています。'
   try {
-    const response = await fetch(workspace+'/api/v1/stores/'+store+'/line-module/complete',{
+    const response = await jsonFetch(workspace+'/api/v1/stores/'+store+'/line-module/complete',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,state}),
     })
     const data = await response.json()

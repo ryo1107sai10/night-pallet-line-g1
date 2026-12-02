@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel} from './interview-intake-template.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,isAgeCondition,validAgeThreshold,timelineActions} from './engine.mjs'
@@ -184,10 +185,10 @@ function saveLocal() {
 }
 
 async function api(path,method='GET',body,key) {
-  const response=await fetch(workspacePath('/api/v1'+path),{method,headers:{...(body?{'content-type':'application/json'}:{}),
+  const response=await jsonFetch(workspacePath('/api/v1'+path),{method,headers:{...(body?{'content-type':'application/json'}:{}),
     ...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined})
-  let payload;try{payload=await response.json()}catch{throw Object.assign(new Error('サーバーと通信できませんでした。再度お試しください。'),{status:response.status})}
-  if (!response.ok) throw Object.assign(new Error(payload.message??'処理できませんでした。'),{status:response.status})
+  const payload=await response.json()
+  if(!response.ok)throw apiError(response,payload,'処理できませんでした。')
   return payload
 }
 const base=()=>'/stores/'+store.id+'/scenarios'
@@ -1761,7 +1762,7 @@ function openMessageComposer(id){
   function renderPreview(){discardArmed=false;cancel.textContent='閉じる';const result=renderMessage(draft.body,person);preview.replaceChildren(node('div',store.name+' · LINE','composer-phone-head'),messagePreview(result.reason??(result.message||'本文を入力してください。'),draft.rich));status.textContent=draft.body.length+'/'+textarea.maxLength+'文字 · 下書きに反映してから保存・公開';apply.disabled=uploading||draft.body.length>textarea.maxLength}
   function configureImage(rich,control){const fieldUrl=field('公開画像URL',rich.imageUrl??'',v=>{rich.imageUrl=v;renderPreview()},{event:'input',attributes:{maxlength:'2000'}});control.append(fieldUrl);if(demo){control.append(node('p','デモでは画像URLを指定できます。アップロードは管理画面で利用できます。','field-hint'));return}
     const file=node('input');file.type='file';file.accept='image/jpeg,image/png';file.setAttribute('aria-label','JPEGまたはPNG画像を選択');const consent=node('label',null,'check media-consent'),checked=node('input');checked.type='checkbox';consent.append(checked,node('span','LINE配信に使う公開画像としてアップロードする（個人情報を含めない）'));const info=node('p','JPEG/PNG・4MBまで。画像は自動圧縮し、最大1600pxに調整します。URLを知る人は画像を閲覧できます。','field-hint')
-    const upload=button('画像をアップロード',async()=>{if(!checked.checked||!file.files?.[0])throw new Error('画像と公開の確認を選択してください。');const selected=file.files[0];if(!['image/jpeg','image/png'].includes(selected.type)||selected.size>4*1024*1024)throw new Error('JPEG/PNG、4MB以下を選択してください。');upload.disabled=true;uploading=true;apply.disabled=true;info.textContent='画像を圧縮・アップロード中…';try{const response=await fetch(workspacePath('/api/v1/stores/'+originStore+'/scenarios/media'),{method:'POST',headers:{'Content-Type':selected.type},body:selected});const payload=await response.json();if(!response.ok)throw new Error(payload.message??'アップロードできませんでした');if(!$('#dialog').open||draft.rich!==rich)return;rich.imageUrl=payload.url;fieldUrl.querySelector('input').value=payload.url;info.textContent='アップロード完了 '+Math.ceil(payload.bytes/1024)+'KB';renderPreview()}finally{uploading=false;upload.disabled=false;renderPreview()}},'primary')
+    const upload=button('画像をアップロード',async()=>{if(!checked.checked||!file.files?.[0])throw new Error('画像と公開の確認を選択してください。');const selected=file.files[0];if(!['image/jpeg','image/png'].includes(selected.type)||selected.size>4*1024*1024)throw new Error('JPEG/PNG、4MB以下を選択してください。');upload.disabled=true;uploading=true;apply.disabled=true;info.textContent='画像を圧縮・アップロード中…';try{const response=await jsonFetch(workspacePath('/api/v1/stores/'+originStore+'/scenarios/media'),{method:'POST',headers:{'Content-Type':selected.type},body:selected});const payload=await response.json();if(!response.ok)throw apiError(response,payload,'アップロードできませんでした');if(!$('#dialog').open||draft.rich!==rich)return;rich.imageUrl=payload.url;fieldUrl.querySelector('input').value=payload.url;info.textContent='アップロード完了 '+Math.ceil(payload.bytes/1024)+'KB';renderPreview()}finally{uploading=false;upload.disabled=false;renderPreview()}},'primary')
     const gallery=node('div',null,'media-gallery');const library=button('登録済み画像を選ぶ',async()=>{library.disabled=true;try{const images=await api('/stores/'+originStore+'/scenarios/media');gallery.replaceChildren();for(const image of images){const b=button('',()=>{rich.imageUrl=image.url;fieldUrl.querySelector('input').value=image.url;renderPreview()});const img=node('img');img.src=image.url;img.alt='登録画像';img.loading='lazy';img.referrerPolicy='no-referrer';b.append(img,node('small',image.width+'×'+image.height));gallery.append(b)}if(!images.length)gallery.append(node('p','画像はまだありません。','field-hint'))}finally{library.disabled=false}})
     control.append(file,consent,upload,library,info,gallery)
   }

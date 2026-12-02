@@ -1,0 +1,206 @@
+import {previousCode} from '../helpers/totp.mjs'
+import {randomBytes,randomUUID} from 'node:crypto'
+import {mkdtemp,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createServer} from 'node:net'
+import assert from 'node:assert/strict'
+import EmbeddedPostgres from 'embedded-postgres'
+import {Secret,TOTP} from 'otpauth'
+import {createApp} from '../../dist/app.js'
+import {poolFor,assertAppRole} from '../../dist/core.js'
+import {bootstrap,inviteSupervisor,migrate} from '../../dist/setup.js'
+import {LineAPI} from '../../dist/line.js'
+import {InterviewGoogle} from '../../dist/interview-availability.js'
+import {chromium,webkit} from 'playwright'
+// Isolated local database and synthetic users only. No real LINE, Google or production data.
+const failures=[]
+const pass='Local audit only: Test pass.'
+const freeport=async()=>{const p=createServer().listen(0,'127.0.0.1');await new Promise(r=>p.once('listening',r));const port=p.address().port;await new Promise(r=>p.close(r));return port}
+const dbPort=await freeport(),webPort=await freeport()
+const dir=await mkdtemp(join(tmpdir(),'npl-app-wide-audit-')), origin='http://127.0.0.1:'+webPort
+const cfg={origin,master:randomBytes(32),external:false,automation:false}
+let pg,owner,pool,server
+const post=async(path,data,cookie)=>{
+ const res=await fetch(origin+'/api/v1'+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','Idempotency-Key':randomUUID(),...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(data)})
+ const val=await res.json();if(!res.ok)throw Error(path+': '+res.status+' '+val.message)
+ return {data:val,cookie:res.headers.get('set-cookie')?.split(';')[0]}
+}
+const code=key=>new TOTP({secret:Secret.fromBase32(key)}).generate()
+const login=async(invite,tenant,email,path)=>{
+ await post('/auth/activate',{invite:invite.invite_code,password:pass,code:await previousCode(invite.setup_key)})
+ return (await post(path,{tenant,email,password:pass,code:code(invite.setup_key)})).cookie
+}
+const pathOnly=url=>new URL(url).pathname.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi,'{id}')
+try{
+ pg=new EmbeddedPostgres({databaseDir:join(dir,'db'),user:'night_owner',password:'owner-test',port:dbPort,persistent:true,authMethod:'scram-sha-256',initdbFlags:['--locale=C','--encoding=UTF8'],postgresFlags:['-h','127.0.0.1','-c','unix_socket_directories='],onLog:()=>{}})
+ await pg.initialise();await pg.start()
+ owner=poolFor('postgresql://night_owner:owner-test@127.0.0.1:'+dbPort+'/postgres')
+ await owner.query("CREATE ROLE night_app LOGIN NOBYPASSRLS PASSWORD 'app-test'")
+ pool=poolFor('postgresql://night_app:app-test@127.0.0.1:'+dbPort+'/postgres')
+ await migrate(owner,'night_app');await assertAppRole(pool)
+ const offline=async()=>{throw new Error('This audit must not reach external providers')}
+ const lineFixture=async url=>{
+   const path=new URL(url).pathname
+   if(path==='/v2/oauth/verify')return Response.json({client_id:'1234567890'})
+   if(path==='/v2/bot/info')return Response.json({userId:'U'+'1'.repeat(32),basicId:'@fixture'})
+   return offline()
+ }
+ server=createApp(pool,cfg,new LineAPI(lineFixture),new InterviewGoogle(cfg,undefined,offline)).listen(webPort,'127.0.0.1');await new Promise(r=>server.once('listening',r))
+ const baseAgency=await bootstrap(owner,cfg,{slug:'base-agency',name:'基本代理店',email:'base@example.test'})
+ const baseCookie=await login(baseAgency,'base-agency','base@example.test','/auth/login')
+ const supervisor=await inviteSupervisor(owner,cfg,{slug:'audit-supervisor',name:'検証監督者',displayName:'検証監督者',email:'supervisor@example.test',agency:'base-agency'})
+ const platformCookie=await login(supervisor,'audit-supervisor','supervisor@example.test','/auth/platform/login')
+ const registered=(await post('/platform/agencies',{legal_name:'検証代理店',slug:'audit-agency',email:'audit-master@example.test',store_name:'UI検証A',password_only:true},platformCookie)).data
+ const {tenant,store,invitation}=registered
+ await post('/auth/activate',{invite:invitation.url.split('#')[1],password:pass})
+ const agencyCookie=(await post('/auth/master/login',{tenant:tenant.slug,email:'audit-master@example.test',password:pass})).cookie
+ const second=(await post('/stores',{name:'UI検証B',address:'東京都',business_type:'検証',responsible:'検証',timezone:'Asia/Tokyo',cutoff:'06:00'},agencyCookie)).data
+ const fixtureChannel=(await post('/stores/'+store.id+'/connections',{label:'検証LINE',purpose:'recruitment',owner_name:'架空法人',provider_id:'fixture',messaging_id:'1234567890',account_type:'unverified',management_authority:'ローカル検証専用',channel_secret:'a'.repeat(32),token_type:'console',access_token:'fixture-token-not-real'},agencyCookie)).data
+ const scope='/platform/tenants/'+tenant.id
+ const q='?store='+store.id
+ const setupPages=[
+  ['接続設定', '/agency-line/'+q],
+  ['ステップ配信', '/studio/'+q],
+  ['面談管理', '/interview/staff.html'+q],
+  ['応募・タグ', '/workflows/'+q+'&use=recruitment&tab=tags'],
+  ['応募フォーム','/workflows/'+q+'&use=recruitment&tab=forms'],
+  ['流入分析','/workflows/'+q+'&use=recruitment&tab=sources'],
+  ['リッチメニュー','/workflows/'+q+'&use=recruitment&tab=rich-menus'],
+ ]
+ for(const [engine,name,width] of [[chromium,'Chromium',1366],[webkit,'WebKit',390]]){
+  const execPath=engine===chromium?process.env.NPL_CHROMIUM_EXEC:process.env.NPL_WEBKIT_EXEC
+  const browser=await engine.launch({headless:true,...(execPath?{executablePath:execPath}:{})})
+  try{
+   async function context(cookie){
+    const ctx=await browser.newContext({viewport:{width,height:850}})
+    if(cookie){const [key,val]=cookie.split('=');await ctx.addCookies([{name:key,value:val,url:origin,httpOnly:true,sameSite:'Strict'}])}
+    return ctx
+   }
+   async function check(ctx,label,url,action){
+    const page=await ctx.newPage(),errors=[],bad=[],external=[]
+    page.on('pageerror',e=>errors.push(e.message.split('\n')[0].slice(0,110)))
+    page.on('response',r=>{if(r.status()>=400&&r.url().startsWith(origin))bad.push(r.status()+' '+pathOnly(r.url()))})
+    page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))external.push(new URL(r.url()).hostname)})
+    try{
+     await page.goto(origin+url,{waitUntil:'domcontentloaded',timeout:10000})
+     await page.waitForLoadState('networkidle',{timeout:12000})
+     let note=''
+     if(action)try{note=String(await action(page)??'')}catch(e){note='ACTION FAIL: '+e.message.split('\n')[0].slice(0,140)}
+     await page.waitForTimeout(180)
+     const data=await page.evaluate(()=>({title:document.title,over:Math.max(0,document.documentElement.scrollWidth-innerWidth),notices:[...document.querySelectorAll('[role=status],#notice,#message,#agency-status,#status')].filter(n=>n.getClientRects().length).map(n=>n.textContent.trim().slice(0,100)).filter(Boolean).slice(0,4)}))
+     const unexpected=bad.filter(x=>!((label.endsWith('ログイン')||label==='代理店初回登録の入口')&&x.startsWith('401 ')))
+     if(errors.length||unexpected.length||external.length||data.over||note.startsWith('ACTION FAIL'))failures.push(name+' '+label)
+     console.log(JSON.stringify({engine:name,label,path:pathOnly(page.url()),...data,errors:[...new Set(errors)],http:[...new Set(bad)],external:[...new Set(external)],note}))
+    }catch(e){failures.push(name+' '+label);console.log(JSON.stringify({engine:name,label,error:e.message.split('\n')[0]}))}
+    finally{await page.close()}
+   }
+   const guest=await context();await check(guest,'マスターログイン','/master/');await check(guest,'監督者ログイン','/platform/');await guest.close()
+   const supervisorCtx=await context(platformCookie)
+   await check(supervisorCtx,'北村代理店切替','/platform/',async page=>{
+    await page.locator('#agency-select').selectOption(tenant.id)
+    await page.locator('#agency-directory-detail').getByRole('button',{name:'店舗管理を開く',exact:true}).first().click()
+    await page.waitForURL('**'+scope+'/master/**',{timeout:5000})
+    await page.locator('#workspace').waitFor({state:'visible'});return await page.locator('#tenant-name').textContent()
+   })
+   for(const [label,path] of [['北村 店舗管理','/master/'+q],['北村 ステップ','/studio/'+q],['北村 面談','/interview/staff.html'+q],['北村 応募','/workflows/'+q+'&use=recruitment&tab=forms'],['北村 顧客台帳','/operations/'+q]])await check(supervisorCtx,label,scope+path)
+   await check(supervisorCtx,'北村 ツアー編集','/platform/tours/')
+   await supervisorCtx.close()
+   const agencyCtx=await context(agencyCookie)
+   await check(agencyCtx,'エール初心者モード','/master/'+q,async p=>{
+    await p.locator('#agency-store').waitFor({state:'visible',timeout:5000})
+    await p.locator('#agency-store').selectOption(second.id)
+    await p.waitForTimeout(220)
+    return await p.locator('#agency-store').inputValue()===second.id?'店舗切替OK':'店舗切替NG'
+   })
+   await check(agencyCtx,'エール詳細モード','/master/'+q+'&mode=detail')
+   for(const [label,path] of setupPages)await check(agencyCtx,'エール '+label,path)
+   // Use browser controls for real local writes; no approved live delivery.
+   if(engine===chromium){
+     await check(agencyCtx,'基本ステップの下書き保存','/studio/'+q,async p=>{
+       await p.locator('#interview-intake').click()
+       const save=p.getByRole('button',{name:'店舗の下書きに保存',exact:true})
+       await save.waitFor({state:'visible'})
+       const saved=p.waitForResponse(r=>r.request().method()==='PUT'&&r.url().includes('/recruitment-intake'))
+       await save.click();assert.equal((await saved).ok(),true)
+       await p.getByRole('button',{name:'この型を公開する',exact:true}).waitFor({state:'visible'})
+       assert.equal(await p.getByRole('button',{name:'この型を公開する',exact:true}).isDisabled(),true)
+       return '下書き保存・未確認配信の公開防止'
+     })
+     await check(agencyCtx,'対面面談枠の登録','/interview/staff.html'+q,async p=>{
+       const f=p.locator('#new-slot');await f.waitFor({state:'visible'})
+       await f.locator('select[name=channel]').selectOption(fixtureChannel.id)
+       const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+3*86400000))
+       await f.locator('input[name=date]').fill(day)
+       await f.locator('select[name=time]').selectOption({label:'18:00'})
+       await f.locator('input[name=instructions]').fill('架空の会場案内')
+       await f.locator('input[name=published]').setChecked(false)
+       const saved=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/interviews/slots'))
+       await f.locator('button[type=submit]').click();assert.equal((await saved).ok(),true)
+       await p.locator('#notice').filter({hasText:'面談枠を登録しました'}).waitFor()
+       return '非公開の検証枠を登録'
+     })
+   }
+   await agencyCtx.close()
+   const userCtx=await context()
+   await check(userCtx,'エール パスワードのみの実画面ログイン','/master/',async p=>{
+     await p.locator('#login [name=tenant]').fill(tenant.slug)
+     await p.locator('#login [name=email]').fill('audit-master@example.test')
+     await p.locator('#login [name=password]').fill(pass)
+     assert.equal(await p.locator('#login-factor').isVisible(),false)
+     await p.locator('#login button[type=submit]').click()
+     await p.locator('#agency-store').waitFor({state:'visible',timeout:8000})
+     return 'ログイン成功'
+   })
+   await userCtx.close()
+   const conflictCtx=await context(agencyCookie),a=await conflictCtx.newPage(),b=await conflictCtx.newPage()
+   try{
+     const url=origin+'/master/'+q+'&mode=detail'
+     for(const p of [a,b]){
+       await p.goto(url);await p.locator('#agency-store-setup').waitFor({state:'visible',timeout:5000})
+       await p.locator('#agency-store-features').locator('..').locator('summary').click()
+     }
+     const formA=a.locator('#agency-store-features'),formB=b.locator('#agency-store-features')
+     const beforeA=await formA.locator('input[name=forms_enabled]').isChecked()
+     const beforeB=await formB.locator('input[name=sources_enabled]').isChecked()
+     const save=async(p,form)=>{const response=p.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().endsWith('/recruitment/setup/features'));await form.locator('button[type=submit]').click();return (await response).status()}
+     await formA.locator('input[name=forms_enabled]').setChecked(!beforeA)
+     assert.equal(await save(a,formA),200)
+     await formB.locator('input[name=sources_enabled]').setChecked(!beforeB)
+     assert.equal(await save(b,formB),409)
+     const recovery=b.locator('#agency-save-recovery')
+     await recovery.getByRole('button',{name:'入力を戻して確認する'}).waitFor({state:'visible'})
+     await recovery.getByRole('button',{name:'入力を戻して確認する'}).click()
+     assert.equal(await formB.locator('input[name=forms_enabled]').isChecked(),!beforeA)
+     assert.equal(await formB.locator('input[name=sources_enabled]').isChecked(),!beforeB)
+     assert.equal(await save(b,formB),200)
+     console.log(name+': concurrent update recovery and preservation of other changes passed')
+   }finally{await conflictCtx.close()}
+   const inviteCtx=await context()
+   try{
+     const slug='invite-'+(engine===chromium?'chromium':'webkit')
+     const fresh=(await post('/platform/agencies',{legal_name:'新規検証代理店',slug,email:slug+'@example.test',password_only:true},platformCookie)).data
+     await check(inviteCtx,'代理店初回登録の入口','/master/',async p=>{
+       await p.getByRole('button',{name:'招待リンクで初回登録'}).click()
+       assert.equal(await p.locator('#agency-invite-help').isVisible(),true)
+       assert.equal(await p.locator('#activate').isVisible(),false)
+       await p.locator('#agency-invite-form [name=url]').fill(fresh.invitation.url)
+       await p.getByRole('button',{name:'招待リンクを開く',exact:true}).click()
+       await p.locator('#enrollment-form').waitFor({state:'visible'})
+       assert.equal(await p.locator('#enrollment-factor').isVisible(),false)
+       await p.locator('#enrollment-form [name=password]').fill(pass)
+       await p.locator('#enrollment-form [name=confirmation]').fill(pass)
+       await p.getByRole('button',{name:'本人の登録を完了する'}).click()
+       await p.locator('#enrollment-notice').filter({hasText:'本人の登録が完了しました'}).waitFor()
+       return '個別招待から6桁コードなしで本人登録成功'
+     })
+   }finally{await inviteCtx.close()}
+  }finally{await browser.close()}
+ }
+ assert.deepEqual(failures,[],'Browser smoke failures')
+}finally{
+ if(server)await new Promise(r=>server.close(r))
+ await Promise.allSettled([pool?.end(),owner?.end()])
+ if(pg)await pg.stop()
+ await rm(dir,{recursive:true,force:true})
+}

@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks,rememberReturnWorkspace} from '/static/workspace-path.mjs'
 import {formatAppointment} from './calendar.mjs'
 import {localInstant,localPart} from '../studio/engine.mjs'
@@ -18,11 +19,11 @@ $('#interviews-today').checked=initialQuery.get('today')==='1'
 function notice(text){$('#notice').textContent=text;$('#notice').hidden=!text}
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
 async function api(path,method='GET',body,key){
-  const response=await fetch(workspacePath('/api/v1'+path),{method,headers:{
+  const response=await jsonFetch(workspacePath('/api/v1'+path),{method,headers:{
     ...(body?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{}),
   },body:body?JSON.stringify(body):undefined})
   const result=await response.json()
-  if(!response.ok)throw new Error(result.message??'操作できませんでした。')
+  if(!response.ok)throw apiError(response,result,'操作できませんでした。')
   return result
 }
 const path=store=>'/stores/'+store.id+'/interviews'

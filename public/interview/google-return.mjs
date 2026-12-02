@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {returnWorkspace,forgetReturnWorkspace} from '/static/workspace-path.mjs'
 import {drawCalendarPicker} from './google-picker.mjs'
 const params=new URLSearchParams(location.search)
@@ -16,22 +17,22 @@ try{
     throw new Error(messages[oauthError]??'Google認証を完了できませんでした。')
   }
   if(!valid||!code)throw new Error('Googleカレンダーの連携が完了しませんでした。管理画面からやり直してください。')
-  const response=await fetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google/complete',{
+  const response=await jsonFetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google/complete',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state,code}),
   })
   const data=await response.json()
-  if(!response.ok)throw new Error(data.message??'連携できませんでした。')
+  if(!response.ok)throw apiError(response,data,'連携できませんでした。')
   if(Array.isArray(data.calendars)){
     status.textContent='Googleからカレンダー一覧を取得しました。連携先を選んでください。'
     const picker=document.querySelector('#google-picker');picker.hidden=false
     drawCalendarPicker(picker,data,{connect:async choice=>{
       const calendar_id=choice.id
       const route=choice.primary?'/primary':'/shared'
-      const linked=await fetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google'+route,{
+      const linked=await jsonFetch(workspace+'/api/v1/stores/'+encodeURIComponent(store)+'/interviews/availability/google'+route,{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({calendar_id,...(choice.primary?{primary_selection:choice.primary_selection}:{})}),
       })
       const result=await linked.json()
-      if(!linked.ok)throw new Error(result.message??'連携できませんでした。')
+      if(!linked.ok)throw apiError(linked,result,'連携できませんでした。')
       if(choice.primary){location.assign(result.url);return}
       forgetReturnWorkspace('google')
       status.textContent='「'+data.calendars.find(c=>c.id===calendar_id).name+'」の空き時間を確認し、'+data.store_name+'に連携しました。'

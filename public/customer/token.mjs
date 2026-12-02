@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 // 顧客向けページ（固有トークン方式）: URLの t を引換APIで customer_session に
 // 交換してから、来店予約・配信設定・回答フォームのUIを開く。
 const connection = location.pathname.split('/').filter(Boolean).at(-1)
@@ -22,12 +23,12 @@ function guarded(fn) {
   }
 }
 async function accountRequest(path, method = 'GET', body) {
-  const response = await fetch('/api/v1/customer' + path, {
+  const response = await jsonFetch('/api/v1/customer' + path, {
     method, headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
   const envelope = await response.json()
-  if (!response.ok) throw Object.assign(new Error(envelope.message ?? '操作できませんでした。'), { status: response.status, code: envelope.code })
+  if(!response.ok)throw apiError(response,envelope,'操作できませんでした。')
   return envelope
 }
 
@@ -184,12 +185,13 @@ try {
   if (!raw) {
     showFallback('LINK_INVALID')
   } else {
-    const response = await fetch('/api/v1/customer-link/' + encodeURIComponent(connection) + '/redeem', {
+    const response = await jsonFetch('/api/v1/customer-link/' + encodeURIComponent(connection) + '/redeem', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: raw }),
     })
     const data = await response.json()
     if (!response.ok) {
-      showFallback(data.code)
+      if([401,404,410].includes(response.status)||(raw&&response.status===400&&data.code==='INVALID_INPUT'))showFallback(data.code)
+      else throw apiError(response,data,'画面を開けませんでした。')
     } else {
       // トークンをアドレスバーと履歴に残さない。
       history.replaceState(null, '', location.pathname)
@@ -200,6 +202,6 @@ try {
       await showWorkflowForm()
     }
   }
-} catch {
-  status.textContent = '画面を開けませんでした。時間をおいて再度お試しください。'
+} catch(error) {
+  status.textContent = error?.message??'画面を開けませんでした。時間をおいて再度お試しください。'
 }

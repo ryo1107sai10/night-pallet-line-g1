@@ -193,9 +193,10 @@ test('監督者は登録した法人を開いてマスターを管理でき、�
   assert.equal(asset.status, 200)
   assert.match(asset.headers.get('content-type'), /javascript/)
   const rawFetch = globalThis.fetch
-  const browserFetch = t.mock.method(globalThis, 'fetch', (url, options) => rawFetch(base + url, {
-    ...options, headers: {...options.headers, Origin:origin, Cookie:platform}
-  }))
+  const browserFetch = t.mock.method(globalThis, 'fetch', (url, options) => {
+    const headers=new Headers(options.headers);headers.set('Origin',origin);headers.set('Cookie',platform)
+    return rawFetch(base+url,{...options,headers})
+  })
   let entry
   try { entry = await platformApi('/tenants/' + created.tenant.id + '/enter', 'POST') }
   finally { browserFetch.mock.restore() }
@@ -514,4 +515,15 @@ test('本番Google認証向けの公開サービス案内とプライバシー�
   assert.match(body,/Limited Use/)
   assert.match(body,/サードパーティとの接続/)
   assert.doesNotMatch(body,/refresh_box|client_secret|access_token=/)
+})
+
+test('ブラウザー診断は認証済みの管理画面のみ、固定分類だけを受け付ける',async()=>{
+  const data={screen:'platform',kind:'javascript'}
+  const path='/platform/diagnostics/ui'
+  expect(await post(path,null,data),401)
+  expect(await post(path,agencyAdmin,data),401)
+  expect(await post(path,platform,{...data,raw_message:'not allowed'}),400)
+  expect(await post(path,platform,data),200)
+  expect(await post('/diagnostics/ui',agencyAdmin,{screen:'master',kind:'unhandled_promise'}),200)
+  expect(await post('/diagnostics/ui',null,{screen:'master',kind:'javascript'}),401)
 })

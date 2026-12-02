@@ -1,3 +1,4 @@
+import {jsonFetch,apiError} from '/static/api-client.mjs'
 import { mountInterview } from './calendar.mjs'
 
 const connection = location.pathname.split('/').filter(Boolean).at(-1)
@@ -5,14 +6,10 @@ const base = '/api/v1/guest-interview/' + encodeURIComponent(connection)
 const status = document.querySelector('#status')
 
 async function request(path,method='GET',data){
-  const response=await fetch(base+path,{method,credentials:'same-origin',
+  const response=await jsonFetch(base+path,{method,credentials:'same-origin',
     ...(data===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})})
   const result=await response.json()
-  if(!response.ok){
-    const error=new Error(result.message??'面談予約を読み込めませんでした。')
-    error.status=response.status
-    throw error
-  }
+  if(!response.ok)throw apiError(response,result,'面談予約を読み込めませんでした。')
   return result
 }
 

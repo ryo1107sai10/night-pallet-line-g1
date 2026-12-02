@@ -33,6 +33,10 @@ const definitions=[
     condition:threshold(logMetric('npl_line_integration_failure'),0,sum())},
   {name:'Google Calendar failure',doc:'Googleカレンダーの空き時間照合または同期で障害が検出されました。面談枠と接続状態を確認してください。空き時間照合のエラーを無視して予約を受け付けないでください。',
     condition:threshold(logMetric('npl_google_integration_failure'),0,sum())},
+  {name:'Unexpected UI request format',doc:'管理画面・予約画面からの通信形式エラー（HTTP 415）が発生しました。最新の公開版、操作経路、リクエストIDを確認してください。認証や入力の制限は緩めないでください。',
+    condition:threshold(logMetric('npl_ui_format_error'),0,sum())},
+  {name:'Repeated browser UI failures',doc:'管理画面でJavaScriptの未処理エラーが繰り返し報告されました。対象画面と最新リリースを確認し、隔離環境で再現してください。監視には画面分類とエラー分類のみを使用します。',
+    condition:threshold(logMetric('npl_client_ui_failure'),2,sum())},
 ]
 const target=await api('/notificationChannels/'+channelId)
 if(target.type!=='email'||target.enabled===false)throw Error('Approved email notification channel is not enabled.')
