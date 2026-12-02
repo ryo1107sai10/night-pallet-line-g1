@@ -1,6 +1,7 @@
 import {jsonFetch,apiError} from './api-client.mjs'
 // Supervisor-only assistant. Static assets and every API are protected by the platform session.
 import {healthDestination} from '/static/store-health.mjs'
+import {tourContext,tourDestination,isTourPage,saveTour} from './tour-navigation.mjs'
 const prefix='/api/v1/platform/piyomaru'
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==null&&text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 const button=(label,fn,cls='piyo-button')=>{const b=el('button',label,cls);b.type='button';b.onclick=()=>fn();return b}
@@ -22,20 +23,21 @@ function field(label,input,hint){const f=el('label',null,'piyo-field');f.append(
 function input(type='text',value='',max=120){const n=el('input');n.type=type;n.value=value;n.maxLength=max;n.autocomplete='off';return n}
 function select(values,selected){const n=el('select');for(const [value,label] of values)n.add(new Option(label,value));if(selected!==undefined)n.value=selected;return n}
 const sprite=state=>{const n=el('span',null,'piyo-sprite');n.dataset.expression=state;n.setAttribute('aria-hidden','true');return n}
-const quickQuestions=['公式LINEのつなぎ方は？','面談予約の設定は？','ステップ配信の作り方は？','AIの利用料金は？']
+const quickQuestions=['公式LINEのつなぎ方は？','公式LINEの接続を解除したい','LINEが届かない','Googleカレンダーが連携できない','面談枠・祝日の設定は？','ステップ配信の作り方は？']
 export function mountPiyomaru(page='platform'){
   if(document.getElementById('piyo-launcher'))return
-  const css=el('link');css.rel='stylesheet';css.href='/static/piyomaru.css?v=1';document.head.append(css)
+  const css=el('link');css.rel='stylesheet';css.href='/static/piyomaru.css?v=2';document.head.append(css)
   const mascot=sprite('normal'),speech=el('span','ピヨ丸に聞く','piyo-speech')
   const launch=button('',()=>toggle(),'piyo-launcher');launch.id='piyo-launcher'
   launch.append(speech,mascot);launch.setAttribute('aria-label','ピヨ丸に質問する');launch.setAttribute('aria-expanded','false')
   const panel=el('aside',null,'piyo-panel');panel.id='piyo-panel';panel.hidden=true;panel.setAttribute('aria-label','ピヨ丸 AIサポート')
   launch.setAttribute('aria-controls',panel.id)
-  let info,activeJob,tab='chat',busy=false,loadError='',history=[],messages=[],sleepTimer,blinkTimer,mode='normal',jobKey,openJob
+  let info,activeJob,tab='chat',busy=false,loadError='',history=[],messages=[],sleepTimer,blinkTimer,mode='guide',jobKey,openJob
   let libraryFilter='all',libraryQuery='',librarySelected=null,libraryPage=1
   let managingLibrary=false,managedMaterial='',materialHistory=[],materialHistoryLoading=false
   let pendingMaterialPublish=null
   let diagnosisRows=null,diagnosisSelected='',diagnosisLoading=false,diagnosisError='',questionSeed=''
+  let guideId='',guideTarget='',guideSearch=''
   const videoPositions=new Map()
   const badge=el('span','準備中','piyo-badge'),face=sprite('normal')
   const heading=el('div',null,'piyo-heading');heading.append(face,el('div',null,'piyo-branding'),button('×',()=>close(),'piyo-close'))
@@ -43,7 +45,7 @@ export function mountPiyomaru(page='platform'){
   heading.querySelector('.piyo-close').setAttribute('aria-label','ピヨ丸を閉じる')
   const nav=el('nav',null,'piyo-nav'),content=el('div',null,'piyo-content'),notice=el('div',null,'piyo-notice')
   notice.setAttribute('role','status');notice.hidden=true
-  const navs=[['chat','質問する'],['jobs','導入代行'],['diagnosis','診断'],['library','動画・資料'],['settings','AI・知識']]
+  const navs=[['chat','質問する'],['guides','操作案内'],['jobs','導入代行'],['diagnosis','診断'],['library','動画・資料'],['settings','AI・知識']]
   const tabs=new Map(navs.map(([id,title])=>[id,button(title,()=>switchTab(id),'piyo-tab')]))
   for(const b of tabs.values())nav.append(b)
   panel.append(heading,nav,notice,content);document.body.append(launch,panel)
@@ -69,6 +71,7 @@ export function mountPiyomaru(page='platform'){
   }
   async function open(next){
     if(next)tab=next
+    window.dispatchEvent(new Event('npl:piyomaru-open'))
     panel.hidden=false;launch.setAttribute('aria-expanded','true');state('normal');clearNotice()
     if(!info){render();await load()}
     render();if(tab==='chat')content.querySelector('textarea')?.focus()
@@ -85,6 +88,7 @@ export function mountPiyomaru(page='platform'){
       return
     }
     if(tab==='chat')drawChat()
+    else if(tab==='guides')drawGuides()
     else if(tab==='jobs')drawJobs()
     else if(tab==='diagnosis')drawDiagnosis()
     else if(tab==='library')drawLibrary()
@@ -93,26 +97,37 @@ export function mountPiyomaru(page='platform'){
   }
   function drawChat(){
     const welcome=el('div',null,'piyo-welcome');welcome.append(el('span','こんにちは！ピヨ丸だよ。','piyo-kicker'),
-      el('p','LINEの連携やステップ配信で困ったことを聞いてね。必要なら導入作業も一緒に進めるよ。'),
+      el('p','LINE連携やステップ配信で困ったことを聞いてね。実際の画面に移動して、押す場所を一緒に確認できるよ。'),
+      button('困りごとから操作案内を探す',()=>browseGuides(),'piyo-primary'),
       button('緊急AI導入代行を始める',()=>switchTab('jobs'),'piyo-danger'),
       button('初心者向け動画・説明資料を見る',()=>showLibrary(),'piyo-primary'))
     const log=el('div',null,'piyo-log');log.setAttribute('role','log');log.setAttribute('aria-live','polite')
     const continuation=el('div',null,'piyo-continuation')
-    continuation.append(el('small','案内を読み終えたら、対象店舗を選んで準備やステップの構築を進められます。','piyo-muted'),
-      button('公式LINE連携・ステップ構築を進める',()=>switchTab('jobs'),'piyo-primary'))
+    continuation.append(el('small','実際の操作画面で、ピヨ丸と確認してみよう。','piyo-muted'))
     const related=el('div',null,'piyo-related')
     continuation.append(related)
     const drawMessages=()=>{
       welcome.hidden=messages.length>0;chips.hidden=messages.length>0;log.hidden=messages.length===0
-      continuation.hidden=!messages.some(m=>m.role==='assistant'&&m.source!=='ピヨ丸・確認事項')
+      continuation.hidden=!messages.some(m=>m.role==='assistant')
       related.replaceChildren()
       const response=messages.findLast(m=>m.role==='assistant')
+      const guided=(response?.tours??[]).map(id=>info.guides?.find(g=>g.id===id)).filter(Boolean)
+      if(guided.length){
+        related.append(el('strong','おすすめの画面ツアー','piyo-guide-heading'))
+        for(const [i,g] of guided.entries()){
+          const card=el('div',null,'piyo-guide-card')
+          card.append(el('strong',g.title),el('small',g.description,'piyo-muted'),
+            button(i===0?'画面ツアーを開始':'この手順を案内する',()=>chooseGuide(g.id),i===0?'piyo-primary':'piyo-button'))
+          related.append(card)
+        }
+      }else related.append(button('店舗の状態を診断する',()=>switchTab('diagnosis'),'piyo-button'))
+      related.append(button('すべての操作案内を見る',()=>browseGuides(),'piyo-chip'))
       const recommendations=(response?.materials??[]).map(id=>info.materials?.find(m=>m.id===id)).filter(Boolean)
       if(recommendations.length){
         related.append(el('small','この質問に関連する動画・資料','piyo-muted'))
         for(const m of recommendations)related.append(button((m.chapter?'第'+m.chapter+'章　':'')+m.title+(m.duration?'（'+m.duration+'）':''),()=>showLibrary(m.id),'piyo-chip'))
       }
-      related.append(button('動画・資料の一覧を見る',()=>showLibrary(),'piyo-chip'))
+      related.append(button('動画・資料の一覧を見る',()=>showLibrary(),'piyo-chip'),button('公式LINE連携・ステップ構築を進める',()=>switchTab('jobs'),'piyo-chip'))
       log.replaceChildren(...messages.map(m=>{
         const b=el('article',null,'piyo-message '+(m.role==='user'?'is-user':'is-piyo'))
         if(m.role!=='user')b.append(el('small',m.source??'ピヨ丸'))
@@ -122,15 +137,90 @@ export function mountPiyomaru(page='platform'){
     const question=el('textarea');question.placeholder='操作方法や困っていることを入力…';question.maxLength=1500;question.rows=3;question.setAttribute('aria-label','ピヨ丸への質問')
     if(questionSeed){question.value=questionSeed;questionSeed=''}
     const form=el('form',null,'piyo-question')
-    const modeSelect=select([['normal','低コスト（Ember）'],['deep','複雑な相談（Spark）'],['guide','無料の内蔵ナビ']],mode);modeSelect.setAttribute('aria-label','質問のモード');modeSelect.onchange=()=>mode=modeSelect.value
+    const modeSelect=select([['guide','無料の操作ナビ'],['normal','低コスト（Ember）'],['deep','複雑な相談（Spark）']],mode);modeSelect.setAttribute('aria-label','質問のモード');modeSelect.onchange=()=>mode=modeSelect.value
     const send=el('button','送信','piyo-primary');send.type='submit';send.disabled=busy
     const footer=el('div',null,'piyo-row');footer.append(modeSelect,send)
     const resetChat=button('新しい質問を始める',()=>{if(!busy){messages=[];history=[];drawMessages();question.focus()}},'piyo-chip')
     form.append(question,footer,resetChat,el('small','認証コード・パスワード・応募者の個人情報は入力しないでね。','piyo-muted'))
     form.onsubmit=async e=>{e.preventDefault();const value=question.value.trim();if(!value||busy)return;question.value='';await ask(value,drawMessages,send)}
     const chips=el('div',null,'piyo-chips')
-    for(const q of quickQuestions)chips.append(button(q,()=>{question.value=q;question.focus()},'piyo-chip'))
+    for(const q of quickQuestions)chips.append(button(q,()=>{if(!busy){question.value='';void ask(q,drawMessages,send)}},'piyo-chip'))
     content.append(welcome,chips,log,continuation,form);drawMessages()
+  }
+  function browseGuides(){
+    guideId='';guideTarget='';guideSearch='';switchTab('guides')
+  }
+  function chooseGuide(id,target=''){
+    guideId=id;guideTarget=target;guideSearch=''
+    if(!panel.hidden){switchTab('guides');return}
+    void open('guides')
+  }
+  function drawGuides(){
+    const guides=info.guides??[],selected=guides.find(g=>g.id===guideId)
+    if(!selected){
+      const intro=el('section',null,'piyo-welcome')
+      intro.append(el('span','困りごと別の操作案内','piyo-kicker'),el('p','目的を選ぶと対象店舗の画面を開いて、押す場所を順番に案内するよ。設定は勝手に変更しないから安心してね。'))
+      const search=input('search',guideSearch,100);search.placeholder='例：LINE解除、Google、祝日、タグ';search.setAttribute('aria-label','操作案内を検索')
+      const list=el('div',null,'piyo-guide-list')
+      const drawList=()=>{
+        const query=search.value.normalize('NFKC').toLowerCase().trim()
+        guideSearch=search.value
+        const items=guides.filter(g=>!query||(g.title+' '+g.description+' '+(g.search_terms??[]).join(' ')).normalize('NFKC').toLowerCase().includes(query))
+        list.replaceChildren()
+        for(const g of items){
+          const card=el('section',null,'piyo-guide-card')
+          card.append(el('strong',g.title),el('small',g.description,'piyo-muted'),button('画面ツアーを開始',()=>chooseGuide(g.id),'piyo-primary'))
+          list.append(card)
+        }
+        if(!items.length)list.append(el('p','該当する案内がありません。質問する、または店舗の診断を試してね。','piyo-muted'))
+      }
+      search.addEventListener('input',drawList)
+      content.append(intro,search,list,button('質問する',()=>switchTab('chat')),button('店舗の状態を診断する',()=>switchTab('diagnosis')))
+      drawList();return
+    }
+    const title=el('section',null,'piyo-welcome')
+    title.append(button('‹ 操作案内一覧へ',()=>browseGuides(),'piyo-chip'),el('strong',selected.title),el('p',selected.description))
+    content.append(title)
+    const targetArea=el('section',null,'piyo-guide-card')
+    const companies=info.companies??[],ctx=tourContext()
+    const candidates=selected.scope==='agency'?companies.map(c=>({key:c.id,tenant:c.id,store:'',label:c.legal_name})):
+      selected.scope==='store'?companies.flatMap(c=>c.stores.map(s=>({key:c.id+':'+s.id,tenant:c.id,store:s.id,label:c.legal_name+' ／ '+s.name}))):[]
+    if(selected.scope!=='platform'){
+      if(!candidates.some(c=>c.key===guideTarget)){
+        const current=candidates.find(c=>c.tenant===ctx.tenant&&(selected.scope==='agency'||c.store===ctx.store))
+        guideTarget=current?.key??''
+      }
+      const picker=select([['','対象を選択してください'],...candidates.map(c=>[c.key,c.label])],guideTarget)
+      picker.setAttribute('aria-label',selected.scope==='agency'?'案内対象の代理店':'案内対象の店舗')
+      targetArea.append(field(selected.scope==='agency'?'案内する代理店':'案内する店舗',picker))
+      if(!candidates.length)targetArea.append(el('p','対象がありません。先に代理店・店舗を登録してください。','piyo-muted'))
+      picker.onchange=()=>{guideTarget=picker.value;start.disabled=!guideTarget||busy}
+    }
+    const start=button('対象の画面を開いてツアー開始',async()=>{
+      if(busy)return
+      const target=candidates.find(c=>c.key===guideTarget)
+      if(selected.scope!=='platform'&&!target){tell('対象を選択してね。',true);return}
+      busy=true;start.disabled=true;state('working');clearNotice()
+      try{
+        // Use the most recently published tour, and the server's real
+        // supervisor-scope check, not a generated URL or a suggested account.
+        const tours=await platformRequest('/tours')
+        if(!Object.hasOwn(tours,selected.id)||!tours[selected.id].steps?.length)throw new Error('案内が更新されました。操作案内一覧から選び直してください。')
+        const first=tours[selected.id].steps[0].page
+        const tenant=target?.tenant??'',store=target?.store??''
+        if(tenant)await platformRequest('/tenants/'+tenant+'/enter','POST',{})
+        const route=tourDestination(first,tenant,store)
+        const progress={id:selected.id,step:0,tenant,store}
+        saveTour(progress)
+        if(isTourPage(first,page,progress)&&document.getElementById('npl-tour')){
+          close();window.dispatchEvent(new Event('npl:tour-start'))
+        }else{location.assign(route)}
+      }catch(e){tell(e.message,true)}
+      finally{busy=false;start.disabled=selected.scope!=='platform'&&!guideTarget;state('normal')}
+    },'piyo-primary')
+    start.disabled=busy||selected.scope!=='platform'&&!guideTarget
+    targetArea.append(el('p','案内中にボタンを押しても設定の確定・公開・解除は自動で行われません。対象を確認し、ご自身で必要な操作をしてください。','piyo-muted'),start)
+    content.append(targetArea)
   }
   async function refreshDiagnosis(){
     if(diagnosisLoading)return
@@ -167,6 +257,9 @@ export function mountPiyomaru(page='platform'){
       const card=el('section',null,'piyo-stage'+(c.state==='ready'?' complete':''))
       card.append(el('strong',(c.state==='ready'?'✓ ':'○ ')+c.label),el('p',c.detail))
       if(c.state!=='ready'&&c.destination!=='test')card.append(button('修正画面を開く',()=>openHealthSetting(row,c.destination)))
+      const guide={line:'line_test',calendar:'google_link',forms:'forms',steps:'scenario',slots:'booking_settings',test:'line_test',automation:'automation',delivery:'automation',contract:'line'}[c.id]
+      if(guide&&c.state!=='ready')card.append(button('画面ツアーで案内する',()=>chooseGuide(guide,row.tenant+':'+row.id),'piyo-primary'))
+
       const video={line:'chapter-03',calendar:'chapter-04',forms:'chapter-06',steps:'chapter-07',slots:'chapter-05',test:'chapter-08',automation:'chapter-06',delivery:'chapter-09',contract:'chapter-03'}[c.id]
       if(video&&c.state!=='ready')card.append(button('関連する動画を見る',()=>showLibrary(video),'piyo-chip'))
       content.append(card)
@@ -183,7 +276,7 @@ export function mountPiyomaru(page='platform'){
     try{
       const reply=await request('/ask','POST',{question:q,mode,history:history.slice(-6),request:crypto.randomUUID(),...(activeJob&&!activeJob.cancelled?{job:activeJob.id}:{})})
       const source=reply.kind==='muse'?(reply.model.includes('spark')?'Muse Spark':'Muse Ember'):'ピヨ丸・内蔵ガイド'
-      messages.push({role:'assistant',text:reply.answer,source,materials:reply.related_materials??[]})
+      messages.push({role:'assistant',text:reply.answer,source,materials:reply.related_materials??[],tours:reply.related_tours??[]})
       history.push({role:'user',text:q.slice(0,1500)},{role:'assistant',text:reply.answer.slice(0,1500)});history=history.slice(-6)
       info.spent_microusd=reply.spent_microusd;if(reply.kind==='muse')info.connected=true
       updateBadge();state('happy');drawMessages()
@@ -553,6 +646,7 @@ export function mountPiyomaru(page='platform'){
     content.append(section,learn)
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopPropagation();close()}})
+  window.addEventListener('npl:piyomaru-guide',e=>chooseGuide(e.detail?.id??''))
   window.addEventListener('npl:piyomaru-diagnose',e=>{diagnosisSelected=e.detail?.store??'';diagnosisRows=null;void open('diagnosis')})
   state('normal')
 }

@@ -60,3 +60,8 @@
 #tour-preview::backdrop { background: #14223b80; }
 #preview-content p, .npl-tour-panel p { white-space: pre-wrap; }
 #preview-status:empty { display: none; }
+
+.npl-tour-piyomaru{display:flex;align-items:center;gap:7px;color:#614a25;margin-bottom:5px}.npl-tour-piyomaru .piyo-sprite{width:40px;height:40px}.npl-tour-help{font-size:.82rem;background:#efe7fd;padding:7px 9px;border-radius:8px}
+@media(max-width:700px){.npl-tour-panel{max-block-size:min(50dvh,420px);inset-block-end:max(4rem,env(safe-area-inset-bottom));}}
+
+.npl-tour-target{scroll-margin-block-start:80px}.npl-tour-panel{z-index:54}.npl-tour-panel[hidden]{display:none}

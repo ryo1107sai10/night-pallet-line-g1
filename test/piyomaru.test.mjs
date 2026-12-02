@@ -192,6 +192,23 @@ test('ピヨ丸は監督者本人専用、他法人・エールには設定・�
   const free=expect(await post(piyo+'/ask',platform,{question:'LINEの設定は？',request:randomUUID()}),200)
   assert.equal(free.kind,'guide');assert.equal(free.usage_microusd,0);assert.match(free.answer,/Messaging API/)
   assert.ok(free.related_materials.includes('chapter-03'))
+  assert.equal(free.related_tours[0],'line')
+  assert.equal(info.guides.length,17)
+  const reset=expect(await post(piyo+'/ask',platform,{question:'公式LINEの接続を解除したい',mode:'guide',request:randomUUID()}),200)
+  assert.equal(reset.kind,'guide');assert.equal(reset.usage_microusd,0)
+  assert.equal(reset.related_tours[0],'line_reset')
+  assert.match(reset.answer,/公式LINEの接続を解除する/)
+  assert.match(reset.answer,/確定済みの面談/)
+  const recommended=expect(await request('/platform/tours',{cookie:platform}),200).line_reset
+  assert.equal(recommended.steps[1].target,'#line-reset-shortcut, #line-register')
+  assert.equal((await send('/static/tour-navigation.mjs',{headers:{Cookie:master}})).status,401)
+  // Updates to supervisor-authored copies appear immediately in the free guide.
+  const edit={revision:recommended.revision,title:recommended.title,steps:recommended.steps.map(({id,caption,body})=>({id,caption,body}))}
+  edit.steps[0].body='更新済みの案内：対象の@IDを先に確認します。'
+  expect(await request('/platform/tours/line_reset',{method:'PUT',cookie:platform,data:edit}),200)
+  const updated=expect(await post(piyo+'/ask',platform,{question:'公式LINEの接続を解除したい',mode:'guide',request:randomUUID()}),200)
+  assert.match(updated.answer,/更新済みの案内/)
+
 })
 
 test('動画・PDFは監督者だけ閲覧可能。シーク用の部分取得と不明な教材の拒否',async()=>{

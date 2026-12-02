@@ -297,7 +297,6 @@ try{
     $('#back-to-operations').hidden=true
     $('#recruitment-operations').textContent='採用LINEの受信箱・通知履歴'
   }
-  if(session.actor.platform)(await import('/static/tour.mjs')).mountTour('interview')
   if(!['admin','manager','recruiter'].includes(session.actor.role))throw new Error('採用担当の権限が必要です。')
   stores=session.stores
   $('#stores').append(...stores.map(store=>new Option(store.name,store.id)))
@@ -326,6 +325,7 @@ try{
     try{await show()}catch(error){if($('#stores').value===store)notice(error.message)}
   }
   await show()
+  if(session.actor.platform)(await import('/static/tour.mjs')).mountTour('interview')
   if(['#availability','#slot-batch','#interview-hours'].includes(location.hash))document.querySelector(location.hash)?.scrollIntoView({block:'start'})
   if(query.get('google')==='connected'&&selected.id===query.get('store'))notice('Googleカレンダーの空き状況を確認できました。')
 }catch(error){notice(error.message)}

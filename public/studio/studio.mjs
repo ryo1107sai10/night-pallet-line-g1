@@ -1798,7 +1798,6 @@ async function start() {
     $('#studio-operations').hidden=true
     $('#settings-link').textContent='店舗運用'
   }
-  if(session.actor.platform) (await import('/static/tour.mjs')).mountTour('studio')
   if(!demo&&!['admin','manager'].includes(session.actor.role)) throw new Error('ステップ配信の編集には管理会社の運用権限が必要です。')
   stores=session.stores
   const select=$('#store')
@@ -1822,6 +1821,7 @@ async function start() {
   const templateRequest=new URLSearchParams(location.search).get('tag-template')
   if(templateRequest!==null&&initialStore.id===requestedStore&&!$('#dialog').open){const url=new URL(location.href);url.searchParams.delete('tag-template');history.replaceState(null,'',url);openTagTemplates(templateRequest)}
   if (demo) $('#foot').textContent='LINE通信は模擬 · 下書きはこのブラウザに保存'
+  if(session.actor.platform) (await import('/static/tour.mjs')).mountTour('studio')
 }
 
 start().catch(error=>{

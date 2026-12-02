@@ -7,7 +7,7 @@ const tabs={customers:'顧客台帳',tags:'顧客タグ',bookings:'来店予約'
 const triggers=[['','手動のみ'],['follow','友だち追加'],['booking_created','来店予約の確定'],['visit','来店の記録']]
 const statuses={pending:'仮受付',confirmed:'確定',cancelled:'取消',visited:'来店済',no_show:'不来店',
   accepted:'LINE受付済',submitting:'LINEへ提出中',failed:'失敗',unknown:'結果不明'}
-let session,store,current='customers',epoch=0
+let session,store,current=new URLSearchParams(location.search).get('tab')==='automation'?'automation':'customers',epoch=0
 function el(tag,text,cls){const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node}
 function alert(text,error=false){const n=$('#message');n.textContent=text;n.hidden=!text;n.classList.toggle('error',error)}
 async function api(path,method='GET',body){
@@ -208,6 +208,7 @@ async function render(){
   const request=++epoch
   session=await api('/session')
   store=session.stores.find(item=>item.id===$('#store').value)??session.stores[0]
+  if(store){const url=new URL(location.href);url.searchParams.set('store',store.id);url.searchParams.set('tab',current);history.replaceState(null,'',url)}
   if(!store)throw new Error('先に店舗を登録してください。')
   $('#store').value=store.id
   const path=base()
@@ -230,11 +231,11 @@ async function render(){
     bookings(fragment,...values,features.visits_enabled)
   }
   if(page==='automation')automation(fragment,await api(path+'/automation'))
+  if(page==='automation'){const control=fragment.querySelector('input[name=enabled]')?.closest('label');if(control)control.id='guide-automation-setting'}
   if(request===epoch)$('#content').replaceChildren(fragment)
 }
 async function start(){
   session=await api('/session')
-  if(session.actor.platform)(await import('/static/piyomaru.mjs')).mountPiyomaru('operations')
   if(!['admin','manager'].includes(session.actor.role))throw new Error('法人管理者または店舗責任者でログインしてください。')
   for(const s of session.stores)$('#store').add(new Option(s.name,s.id))
   const requested=new URLSearchParams(location.search).get('store')
@@ -245,5 +246,6 @@ async function start(){
     render().catch(error=>alert(error.message,true))
   }
   await render()
+  if(session.actor.platform)(await import('/static/tour.mjs')).mountTour('operations')
 }
 start().catch(error=>alert(error.message,true))

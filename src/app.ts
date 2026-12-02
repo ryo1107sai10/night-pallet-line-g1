@@ -246,7 +246,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/customer/token.html'))
   })
   const staticAssets=new Set(['style.css','admin.mjs','line-setup.mjs','line-invite.mjs','line-module-return.mjs','platform.mjs','platform-api.mjs','api-client.mjs','workspace-path.mjs','agency.mjs','agency-conflict.mjs','agency-guide.mjs','agency-guide.css','agency-line.mjs','supervisor-handoff.mjs','master-recovery.mjs','agency-enrollment.mjs','dashboard.mjs','master-team.mjs','store-health.mjs'])
-  const tourAssets=new Set(['tour.mjs','tour.css','tour-editor.mjs','piyomaru.mjs','piyomaru.css','piyomaru-atlas.png'])
+  const tourAssets=new Set(['tour.mjs','tour-navigation.mjs','tour.css','tour-editor.mjs','piyomaru.mjs','piyomaru.css','piyomaru-atlas.png'])
   app.get('/static/:asset',async(req,res,next)=>{
     const asset=req.params.asset
     if(tourAssets.has(asset)){

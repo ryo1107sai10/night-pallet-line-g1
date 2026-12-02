@@ -92,10 +92,10 @@ function formEditor(root,data,path,refresh,use){
   root.append(el('h2',use==='recruitment'?'応募フォーム':'回答フォーム'))
   if(!data.channels.length){root.append(el('p','先にこの用途の公式LINEを登録してください。'));return}
   const picker=field('公式LINE','channel','',data.channels.find(c=>c.id===initialQuery.get('channel'))?.id??data.channels[0].id,channelOptions(data.channels))
-  const choice=picker.querySelector('select')
+  const choice=picker.querySelector('select');choice.id='guide-form-channel'
   const formPicker=field('編集するフォーム','form','','',[['','新規フォーム']])
   const active=formPicker.querySelector('select')
-  const editor=el('div')
+  const editor=el('div');editor.id='guide-form-editor'
   const show=()=>{
     const existing=data.forms.find(form=>form.id===active.value&&form.channel_id===choice.value)
     const draft=existing?structuredClone(existing.fields):[blankField()]
@@ -234,7 +234,7 @@ function tagManager(root,data,store,path,refresh){
   })
   function templateLink(key=''){const link=el('a',key?'このタグのステップテンプレート':'採用タグ別テンプレートを選ぶ','studio-link tag-template-link');const query=new URLSearchParams({store:store.id,'tag-template':key});link.href=workspacePath('/studio/?'+query);return link}
   root.append(controls(templateLink()))
-  const catalog=el('section',null,'record');catalog.append(el('h3','タグの登録・自動ルール'),el('p','標準タグは自由に名称・分類・付与条件を変更できます。無効化すると新規配信の条件から外れます。'),details('新しいタグを追加',ruleForm(null)))
+  const catalog=el('section',null,'record');catalog.id='guide-tag-rules';catalog.append(el('h3','タグの登録・自動ルール'),el('p','標準タグは自由に名称・分類・付与条件を変更できます。無効化すると新規配信の条件から外れます。'),details('新しいタグを追加',ruleForm(null)))
   for(const category of data.categories){
     const list=el('div')
     for(const t of data.definitions.filter(t=>t.category===category)){
@@ -466,7 +466,7 @@ function deliveries(root,entries,store,path,refresh){
   const kinds={interview_confirm:'面談確定',interview_reminder:'面談前日',interview_reminder_3h:'面談3時間前',intake_prompt:'応募トーク',interview_waitlist:'空き枠案内',chat_reply:'個別返信',
     interview_link:'面談予約リンク',interview_request:'LINE本人確定の確認',interview_request_result:'本人確定の結果',customer_link:'来店予約リンク',step:'ステップ配信',campaign:'絞り込み配信'}
   root.append(el('h2','LINE送信履歴'))
-  const failed=field('過去7日間のエラーだけ表示','failures','checkbox',onlyFailures)
+  const failed=field('過去7日間のエラーだけ表示','failures','checkbox',onlyFailures);failed.id='guide-delivery-filter'
   failed.querySelector('input').onchange=event=>{
     onlyFailures=event.target.checked
     void render().catch(error=>notice(error.message,true))
@@ -548,7 +548,7 @@ function inbox(root,data,store,path,refresh,intake=false){
   const unread=field('未確認だけ表示','unread','checkbox')
   const unanswered=field('未返信だけ表示','unanswered','checkbox',onlyUnanswered)
   const selector=state.querySelector('select'),onlyUnread=unread.querySelector('input'),needsReply=unanswered.querySelector('input')
-  const rows=el('div')
+  const rows=el('div');rows.id='guide-inbox-list'
   const empty=el('p','該当する会話はありません。')
   const records=new Map()
   let loadingList=false
@@ -569,7 +569,7 @@ function inbox(root,data,store,path,refresh,intake=false){
       const handoff=thread.handoff_until && Date.parse(thread.handoff_until)>Date.now()
       panel.append(chat)
       if(['admin','manager'].includes(actor.role)){
-        const box=el('section',null,'record')
+        const box=el('section',null,'record guide-thread-handoff')
         if(handoff){
           const link=el('a','LINE公式アカウントのチャット管理を開く','studio-link')
           link.href='https://manager.line.biz/'
@@ -777,7 +777,8 @@ async function render(){
   if(canManageAcquisition)sections.unshift(['checks','運用チェック'])
   // The dedicated shortcut must explain an unavailable feature instead of
   // silently taking the manager to an unrelated inbox tab.
-  const formDisabled=agency&&['forms','responses'].includes(current)&&!settings.forms_enabled
+  const formDisabled=['forms','responses'].includes(current)&&!settings.forms_enabled
+  const inboxDisabled=current==='inbox'&&!settings.inbox_enabled
   const tagsDisabled=use==='recruitment'&&current==='tags'&&!settings.recruitment_enabled
   const unavailableAcquisition=canManageAcquisition&&((current==='sources'&&!settings.sources_enabled)||(current==='rich-menus'&&!settings.rich_menus_enabled))?current:null
   if(!sections.some(([id])=>id===current))current=sections[0][0]
@@ -793,6 +794,7 @@ async function render(){
   }
   if(tagsDisabled){content.replaceChildren(el('p','この店舗の応募・選考管理が無効です。北村さんの管理画面で有効にすると採用タグを利用できます。'));return}
   if(formDisabled){content.replaceChildren(el('p','この店舗の応募フォーム機能は無効です。北村さんの管理画面で有効にすると、代理店がフォームを管理できます。'));return}
+  if(inboxDisabled){content.replaceChildren(el('p','この店舗のLINE受信箱が無効です。店舗の利用機能設定から有効にしてください。'));return}
   const key=current
   const endpoint=['recruitment','campaigns','intake'].includes(key)?base+'/'+key:path+'/'+key
   if(tagFilters.store!==store.id)tagFilters={include:[],exclude:[],match:'all',page:1,store:store.id}
@@ -830,7 +832,6 @@ async function start(){
     $('#use').closest('label').hidden=true
   }
   actor=session.actor
-  if(actor.platform)(await import('/static/piyomaru.mjs')).mountPiyomaru('workflows')
   stores=session.stores
   $('#store').append(...stores.map(store=>new Option(store.name,store.id)))
   const query=new URLSearchParams(location.search)
@@ -845,5 +846,6 @@ async function start(){
   }else throw new Error('この業務を利用できる権限がありません。')
   for(const input of [$('#store'),use])input.onchange=()=>{notice();render().catch(error=>notice(error.message,true))}
   await render()
+  if(actor.platform)(await import('/static/tour.mjs')).mountTour('workflows')
 }
 start().catch(error=>notice(error.message,true))

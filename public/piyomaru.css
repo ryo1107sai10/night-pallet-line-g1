@@ -63,3 +63,6 @@
 
 /* Prevent a scrolled flex panel from collapsing the conversation track. */
 .piyo-content{display:flex;flex-direction:column;gap:10px;flex:1 1 auto}.piyo-content>*{flex-shrink:0}.piyo-content [hidden]{display:none!important}.piyo-log{max-height:270px;min-height:0;flex:0 1 auto;overflow-y:auto;scrollbar-width:thin}.piyo-question{margin-top:auto;background:#fffdfa}.piyo-question>.piyo-chip{justify-self:start}.piyo-content[data-tab='chat'] .piyo-question{flex-shrink:0}.piyo-content[data-tab='chat'] .piyo-log:not([hidden]){min-height:72px}@media(max-height:650px){.piyo-content[data-tab='chat'] .piyo-log{max-height:155px}}
+
+/* An action card starts a guided tour; no operation is executed by the card. */
+.piyo-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.piyo-guide-heading{color:#263852}.piyo-guide-list{display:grid;gap:9px}.piyo-guide-card{display:grid;gap:7px;padding:12px;border:1px solid #e5dfd0;border-radius:13px;background:#fff;overflow-wrap:anywhere}.piyo-guide-card strong{font-size:13px;color:#253956}.piyo-guide-card small{line-height:1.45}.piyo-guide-card button{width:100%;min-height:40px;text-align:center}.piyo-guide-card select{width:100%;min-width:0}.piyo-guide-card .piyo-muted{margin:0}

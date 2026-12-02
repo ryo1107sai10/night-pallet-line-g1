@@ -107,6 +107,7 @@ export function drawAvailability(root,state,zone,controls){
   }
 
   const blocks=el('section',null,'box stack')
+  blocks.id='interview-blocks'
   blocks.append(el('h2','面談を受け付けない時間'))
   const form=el('form',null,'stack')
   const times=el('div',null,'time-fields')

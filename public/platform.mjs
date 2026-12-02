@@ -242,7 +242,7 @@ try{
   document.querySelector('#account').textContent=actor.organization+' · '+actor.display_name
   mountPiyomaru('platform')
   if(!records.length)notice.textContent='管理を担当する会社が登録されていません。'
-  else mountTour('platform',{enter:async()=>(await platformApi('/tenants/'+selectedId+'/enter','POST')).url})
+  mountTour('platform')
   health=mountStoreHealth(document.getElementById('platform-health'),{
     load:()=>platformApi('/store-health'),
     probe:row=>platformApi('/store-health/'+row.tenant+'/'+row.id+'/probe','POST',{}),
