@@ -1,6 +1,6 @@
 import {jsonFetch,apiError} from './api-client.mjs'
 import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
-import {lineSetupLinks,lineConsoleId,lineFriendAddUrl} from './line-setup.mjs'
+import {lineSetupLinks,lineConsoleId,lineFriendAddUrl,optionalProviderId} from './line-setup.mjs'
 import {mountDashboard} from '/static/dashboard.mjs'
 import {masterTeam} from '/static/master-team.mjs'
 
@@ -54,7 +54,7 @@ const featureBilling = new Set(['campaigns_enabled','reminders_enabled','token_i
 const sendStatus = { queued:'待機中',submitting:'LINEへ提出中',accepted:'LINE受付済',failed:'送信失敗',unknown:'結果不明',cancelled:'取消' }
 const checks = {
   ownership_verified:'法人が所有する公式アカウントと管理権限を確認した',
-  provider_verified:'Messaging APIが法人のプロバイダー内にある',
+  provider_verified:'対象チャネルの所属先を確認した（ID入力不要）',
   redelivery_enabled:'Webhookの再送を有効にした',
   auto_reply_checked:'既存ツールと公式管理画面の応答重複を確認した',
   non_developer:'開発者権限のない利用者をテストに使用する',
@@ -228,7 +228,7 @@ function basicIdField(value=''){
   update()
   const actions=el('div',null,'actions')
   actions.append(preview,lineLink('友だち追加リンクの取得方法','https://www.lycbiz.com/jp/manual/OfficialAccountManager/gain-friends/'))
-  label.append(input,el('small','友だち追加リンクは対象LINEの確認用です。連携に必要なプロバイダーID・チャネルIDは別途入力します。','muted'))
+  label.append(input,el('small','友だち追加リンクは対象LINEの確認用です。連携に必要なチャネルIDは別途入力します。プロバイダーIDは任意です。','muted'))
   wrapper.append(label,actions)
   // A short link is only a preview; the channel identity is verified via LINE.
   return {label:wrapper,input}
@@ -247,7 +247,7 @@ function lineRegistration(base) {
   const destinations = lineSetupLinks()
   const {label:basicField,input:basic}=basicIdField()
   const manager=lineShortcut('Messaging APIを有効にする','公式LINEの管理画面から開始',destinations.manager)
-  const provider = lineShortcut('プロバイダーIDを確認','プロバイダーの設定画面',destinations.provider)
+  const provider = lineShortcut('プロバイダーIDを確認（任意）','プロバイダーの設定画面',destinations.provider)
   const basics = lineShortcut('チャネルID・シークレットを確認','チャネル基本設定',destinations.messagingBasics)
   const secretLink = lineShortcut('チャネルシークレットを取得','チャネル基本設定',destinations.messagingBasics)
   const messaging = lineShortcut('アクセストークン（長期）を確認・発行','Messaging API設定',destinations.messagingSettings)
@@ -259,8 +259,8 @@ function lineRegistration(base) {
       [manager,lineShortcut('LINE公式アカウント一覧','管理しているアカウントを選択',destinations.manager),
         lineShortcut('公式LINEを新規作成','まだ公式LINEがない場合',destinations.create),
         lineShortcut('公式の有効化手順','画像付きマニュアル',destinations.enableHelp)],basicField),
-    lineStep('2　プロバイダーとチャネルを確認',
-      '同じLINEアカウントでDevelopersにログインします。プロバイダー設定とチャネル基本設定のIDをコピーしてください。設定画面のURLをそのまま貼り付けてもIDを取り出します。',
+    lineStep('2　チャネルIDを確認',
+      '同じLINEアカウントでDevelopersにログインし、チャネルIDをコピーしてください。プロバイダーIDは任意で、分からなければ空欄のまま登録できます。設定画面のURLを貼り付けてもIDを取得できます。',
       [lineShortcut('LINE Developersを開く','プロバイダー・チャネル一覧',destinations.console),provider,basics],
       template('messaging-fields')),
     lineStep('3　接続に必要な情報を取得',
@@ -273,9 +273,11 @@ function lineRegistration(base) {
       '下の「接続情報を登録」を押すと、この店舗専用のWebhook URLを発行します。登録完了後にURLをコピーし、LINE側で検証とWebhook利用を有効にします。',
       [webhook,lineShortcut('Webhook・応答設定の公式手順','設定と動作確認',destinations.webhookHelp)]),
   ],'接続情報を登録',async (data,key)=>{
-    data.provider_id=lineConsoleId(data.provider_id,'provider')
+    const provider=optionalProviderId(data.provider_id)
+    if(provider)data.provider_id=provider
+    else delete data.provider_id
     data.messaging_id=lineConsoleId(data.messaging_id,'channel')
-    if(!data.provider_id||!data.messaging_id)throw new Error('プロバイダーIDとチャネルIDは、数字またはLINE Developersの該当設定画面URLを入力してください。')
+    if(!data.messaging_id)throw new Error('チャネルIDは、数字またはLINE Developersのチャネル設定画面URLを入力してください。')
     for (const optional of ['existing_webhook','existing_tools']) if (!data[optional]) delete data[optional]
     const created = await api(base+'/connections','POST',data,key)
     channelId = created.id
@@ -287,7 +289,7 @@ function lineRegistration(base) {
   function updateLinks() {
     const links = lineSetupLinks({basic_id:basic.value,provider_id:fields.provider_id.value,messaging_id:fields.messaging_id.value})
     updateShortcut(manager,'Messaging APIを有効にする',links.hasBasic?'対象の公式LINEのMessaging API設定':'公式LINE一覧 → 対象の店舗 → 設定',links.managerMessaging)
-    updateShortcut(provider,'プロバイダーIDを確認',links.hasProvider?'対象プロバイダーの設定':'未入力：プロバイダーを選択',links.provider)
+    updateShortcut(provider,'プロバイダーIDを確認（任意）',links.hasProvider?'対象プロバイダーの設定':'未入力でも登録可能',links.provider)
     updateShortcut(basics,'チャネルID・シークレットを確認',links.hasMessaging?'対象チャネルの基本設定':'未入力：対象チャネルを選択',links.messagingBasics)
     updateShortcut(secretLink,'チャネルシークレットを取得',links.hasMessaging?'対象チャネルの基本設定':'未入力：対象チャネルを選択',links.messagingBasics)
     updateShortcut(messaging,'アクセストークン（長期）を確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'未入力：チャネル選択後、Messaging API設定',links.messagingSettings)
@@ -465,8 +467,18 @@ function connectedPanel(base, c, testers) {
     lineLink('応答設定の公式手順',links.responseHelp))
   if(links.friendAdd)shortcuts.append(lineLink('友だち追加リンクを開く',links.friendAdd))
   box.append(shortcuts,urls,el('p','設定記録を保存し、トークンとWebhookを確認してからテスト利用者を登録します。','muted'))
+  if(session.actor.role==='admin'){
+    const providerField=field('プロバイダーID（任意）','provider_id',{required:false,value:c.provider_id??''})
+    providerField.querySelector('input').placeholder='分からなければ空欄でOK'
+    providerField.querySelector('input').maxLength=500
+    const providerForm=formOf([providerField],'プロバイダーIDを保存',
+      data=>change(prefix+'/provider','PATCH',{revision:c.revision,previous_provider_id:c.provider_id??null,provider_id:optionalProviderId(data.provider_id)},'プロバイダーIDを保存しました。LINEの接続・配信状態は変わりません。'))
+    const providerDetails=details('プロバイダーID（任意・後から設定）',
+      el('p',c.provider_id?'登録済み：'+c.provider_id:'未登録でも接続・配信できます。分かった時に追加してください。','muted'),providerForm)
+    providerDetails.id='line-provider-settings'
+    box.append(providerDetails)
+  }
   const consoleInputs = Object.entries(checks)
-    .map(([key,label])=>[key,key==='provider_verified'?'Messaging APIが法人のプロバイダー内にある':label])
     .map(([key,label])=>field(label,key,{type:'checkbox',value:c.checks[key]}))
   box.append(details('公式管理画面で確認した項目',formOf([...consoleInputs,field('確認者・根拠','reason')],
     '確認内容を保存',async data=>{
@@ -551,7 +563,7 @@ function lineNavigationPanel(store, current, registration) {
       box.append(label,el('p','「トークンとボットの照合」で公式LINEの@IDを自動取得できます。','muted'))
     }
     box.append(lineShortcutGrid(manager,
-      lineShortcut('プロバイダーIDを確認',links.hasProvider?'対象プロバイダーの設定':'プロバイダー一覧',links.provider),
+      lineShortcut('プロバイダーIDを確認（任意）',links.hasProvider?'対象プロバイダーの設定':'プロバイダー一覧',links.provider),
       lineShortcut('チャネルID・シークレットを確認',links.hasMessaging?'対象チャネルの基本設定':'チャネル一覧',links.messagingBasics),
       lineShortcut('アクセストークン（長期）を確認・発行',links.hasMessaging?'対象チャネルのMessaging API設定':'チャネル一覧',links.messagingSettings),
       lineShortcut('Webhook設定を開く','Webhookの設定・検証・再送',links.messagingSettings),

@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 import type pg from 'pg'
 import { z } from 'zod'
 import {
-  type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, missing, email, newId, once, purpose, revision,
+  type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, missing, email, looseId, newId, once, purpose, revision,
   route, scope, text, tx, uuid,
 } from './core.js'
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
@@ -1285,6 +1285,25 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     await audit(db,actor.tenant_id,fresh.store_id,actor.id,'line.disconnect_reset',fresh.id,data.reason,
       {cancelled:result.cancelled,in_flight:result.in_flight})
     return {disconnected:true,cancelled:result.cancelled,in_flight:result.in_flight}
+  }))
+  // Provider ID is optional navigation metadata. Changing it must not
+  // reset the verified bot, credentials, generation or ongoing delivery.
+  api.patch(connection+'/provider',withChannel(async(db,actor,req,c)=>{
+    requireAdmin(actor)
+    if(c.store_id!==idOf(req,'store'))throw missing()
+    const data=z.strictObject({revision,provider_id:looseId.nullable(),previous_provider_id:z.string().max(80).nullable()}).parse(req.body)
+    await lockDispatch(db,actor.tenant_id)
+    const fresh=await channel(db,c.id)
+    if(fresh.disconnected_at)throw missing()
+    if(fresh.module_channel_id)throw new Fault(409,'LINE_MODULE_MANAGED','かんたん連携のプロバイダーIDは変更できません。')
+    // Keep the operational revision stable: this field is not part of verification or delivery.
+    const changed=await db.query(`UPDATE channel SET provider_id=$2
+      WHERE id=$1 AND store_id=$3 AND revision=$4 AND disconnected_at IS NULL
+        AND provider_id IS NOT DISTINCT FROM $5::text RETURNING id`,
+      [c.id,data.provider_id,c.store_id,data.revision,data.previous_provider_id])
+    if(!changed.rowCount)throw conflict()
+    await audit(db,c.tenant_id,c.store_id,actor.id,'line.provider',c.id,null,{previous_provider_id:fresh.provider_id,provider_id:data.provider_id})
+    return summary(db,cfg,await channel(db,c.id))
   }))
   api.patch(connection+'/credentials',withChannel(async(db,actor,req,c)=>{
     await lockDispatch(db,actor.tenant_id)

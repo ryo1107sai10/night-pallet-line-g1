@@ -594,7 +594,7 @@ test('監督者専用LINE初期化：店舗・予約・履歴を残し旧受付�
   assert.equal(audit.rowCount,1)
   // New registration of the same LINE creates a clean, unverified connection.
   const fresh=expect(await post(root+'/connections',master,{
-    label:'採用LINE 再接続',purpose:'recruitment',owner_name:'新規法人',provider_id:'provider-1',
+    label:'採用LINE 再接続',purpose:'recruitment',owner_name:'新規法人',
     messaging_id:messaging,account_type:'verified',management_authority:'管理権限を確認済み',
     token_type:'console',access_token:'test-channel-token',channel_secret:'a'.repeat(32)
   },idempotency()),201)
@@ -603,6 +603,7 @@ test('監督者専用LINE初期化：店舗・予約・履歴を残し旧受付�
   assert.equal(connections.length,1)
   assert.equal(connections[0].status,'pending')
   assert.equal(connections[0].id,fresh.id)
+  assert.equal(connections[0].provider_id,null)
   assert.equal(expect(await request(root+'/connections/'+fresh.id+'/tests',{cookie:master}),200).length,0)
 })
 

@@ -22,10 +22,10 @@
         <form id="line-register" autocomplete="off">
           <label>公式LINEの友だち追加リンク（任意・@IDも可）<input id="basic-id" type="text" maxlength="500" autocomplete="off" inputmode="url" placeholder="https://lin.ee/xxxx または @xxxx"></label>
           <div class="actions"><a id="friend-add-link" class="studio-link" target="_blank" rel="noopener noreferrer" hidden>友だち追加リンクを開く</a><a class="studio-link" href="https://www.lycbiz.com/jp/manual/OfficialAccountManager/gain-friends/" target="_blank" rel="noopener noreferrer">友だち追加リンクの取得方法</a></div>
-          <p class="muted">友だち追加リンクは対象LINEを確認するためのものです。連携には以下のID・認証情報を別途入力します。</p>
+          <p class="muted">友だち追加リンクは対象LINEを確認するためのものです。連携にはチャネルIDと認証情報を別途入力します。プロバイダーIDは任意です。</p>
           <label>登録名<input name="label" required maxlength="100"></label>
           <label>公式LINEの運営者名<input name="owner_name" required maxlength="160"></label>
-          <label>プロバイダーID<input name="provider_id" required inputmode="text" maxlength="500"></label>
+          <label>プロバイダーID（任意）<input name="provider_id" inputmode="text" maxlength="500" placeholder="分からなければ空欄でOK"><small class="muted">後から追加できます。未入力でも登録・配信できます。</small></label>
           <label>Messaging APIチャネルID<input name="messaging_id" required inputmode="text" maxlength="500"></label>
           <div class="actions"><a id="basic-link" class="studio-link" target="_blank" rel="noopener noreferrer">チャネル基本設定・シークレット</a><a id="token-link" class="studio-link" target="_blank" rel="noopener noreferrer">アクセストークン（長期）・Webhook設定</a></div>
           <label>チャネルシークレット<input name="channel_secret" type="password" required maxlength="32" autocomplete="off" spellcheck="false"></label>

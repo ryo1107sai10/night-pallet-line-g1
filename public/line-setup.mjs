@@ -21,6 +21,15 @@ export function lineConsoleId(value,type) {
   return match?.[1]??''
 }
 
+// Optional metadata: blank is valid; a non-blank value must identify a provider.
+export function optionalProviderId(value) {
+  const input=plain(value)
+  if(!input)return null
+  const id=lineConsoleId(input,'provider')
+  if(!id)throw new Error('プロバイダーIDを入力する場合は、数字またはLINE Developersのプロバイダー設定URLを入力してください。')
+  return id
+}
+
 export function lineBasicId(value) {
   const input=plain(value)
   if(/^@?[a-zA-Z0-9._-]{1,30}$/.test(input))return input.startsWith('@')?input:'@'+input

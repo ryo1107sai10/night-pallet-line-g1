@@ -21,7 +21,7 @@ import { issueInterviewLinkToken } from '../dist/interview-link.js'
 import { issueCustomerLinkToken } from '../dist/customer-link.js'
 import { starter } from '../public/studio/engine.mjs'
 import { reorderStep } from '../public/studio/step-order.mjs'
-import { lineSetupLinks,lineConsoleId,lineBasicId,lineFriendAddUrl } from '../public/line-setup.mjs'
+import { lineSetupLinks,lineConsoleId,lineBasicId,lineFriendAddUrl,optionalProviderId } from '../public/line-setup.mjs'
 
 const origin = 'https://example.test'
 const cfg = { origin, master:randomBytes(32), external:true, automation:true }
@@ -155,6 +155,10 @@ test('友だち追加リンクは公式LINEの確認用で、チャネル・プ�
   assert.equal(lineSetupLinks({basic_id:add}).managerMessaging,'https://manager.line.biz/account/@testshop/setting/messaging-api')
   assert.equal(lineConsoleId(add,'provider'),'')
   assert.equal(lineConsoleId('https://lin.ee/TestExample','channel'),'')
+  assert.equal(optionalProviderId(''),null)
+  assert.equal(optionalProviderId('  '),null)
+  assert.equal(optionalProviderId('https://developers.line.biz/console/provider/2000000010/settings'),'2000000010')
+  assert.throws(()=>optionalProviderId('https://lin.ee/TestExample'),/プロバイダーID/)
   for(const value of ['https://example.test/TestExample','https://line.me.example.test/R/ti/p/@testshop','http://lin.ee/TestExample','https://lin.ee/a/b'])assert.equal(lineFriendAddUrl(value),'')
 })
 
@@ -2086,7 +2090,7 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   expect(await request('/stores/'+agencyShop+'/features',{cookie:admin}),403)
   const manualStore=expect(await scoped(alpha.tenant.id,'/stores','POST',storeData('エールの初回連携検証店')),201).id
   const manualPath='/stores/'+manualStore+'/connections'
-  const lineInput={label:'エール採用検証',purpose:'recruitment',owner_name:'検証担当',provider_id:'2000000010',messaging_id:agencyMessagingId,
+  const lineInput={label:'エール採用検証',purpose:'recruitment',owner_name:'検証担当',messaging_id:agencyMessagingId,
     account_type:'unverified',management_authority:'検証用',channel_secret:'b'.repeat(32),access_token:agencyAccessToken,token_type:'console'}
   expect(await post(manualPath,admin,{...lineInput,purpose:'customer'},idempotency()),403)
   expect(await post(manualPath,admin,{...lineInput,bot_user_id:agencyBot},idempotency()),403)
@@ -2095,6 +2099,7 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   const manualConnection=manualPath+'/'+agencyConnectionId
   let manual=expect(await request(manualPath,{cookie:admin}),200)[0]
   assert.equal(manual.basic_id,'@agencytest')
+  assert.equal(manual.provider_id,null)
   assert.equal(manual.webhook_url,origin+endpoint(agencyConnectionId))
   assert.doesNotMatch(JSON.stringify(manual),/test-agency-channel-token|credentials/)
   manual=expect(await patch(manualConnection+'/console',admin,{...consoleChecks,non_developer:false,revision:manual.revision,reason:'検証用の確認記録'}),200)
@@ -2105,6 +2110,23 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   assert.equal(manual.status,'pending')
   expect(await post(manualConnection+'/tests',admin,{purpose:'recruitment'},idempotency()),201)
   expect(await request(manualConnection+'/tests',{cookie:admin}),200)
+  // Adding optional navigation metadata later preserves all operational proof.
+  const originalManual=structuredClone(manual)
+  const providerPath=manualConnection+'/provider'
+  const providerUpdate={revision:manual.revision,previous_provider_id:null,provider_id:'2000000010'}
+  expect(await patch('/stores/'+agencyShop+'/connections/'+agencyConnectionId+'/provider',admin,providerUpdate),404)
+  expect(await patch(providerPath,admin,{...providerUpdate,provider_id:'not-an-id'}),400)
+  manual=expect(await patch(providerPath,admin,providerUpdate),200)
+  assert.equal(manual.provider_id,'2000000010')
+  assert.equal(manual.revision,originalManual.revision)
+  assert.equal(manual.generation,originalManual.generation)
+  assert.deepEqual(manual.checks,originalManual.checks)
+  assert.equal(manual.webhook_url,originalManual.webhook_url)
+  expect(await patch(providerPath,admin,providerUpdate),409)
+  manual=expect(await patch(providerPath,admin,{revision:manual.revision,previous_provider_id:'2000000010',provider_id:null}),200)
+  assert.equal(manual.provider_id,null)
+  assert.deepEqual(manual.checks,originalManual.checks)
+  assert.equal(manual.revision,originalManual.revision)
   // エールは自店舗の採用流入・メニューと導入確認を操作できるが、他用途にはアクセスできない。
   const manualFeatures='/stores/'+manualStore+'/features'
   const f=expect(await scoped(alpha.tenant.id,manualFeatures),200)
@@ -2155,6 +2177,7 @@ test('北村さんはエールだけを管理し、エールの担当者のみ�
   const managerEmail='step-manager@example.test'
   const next=expect(await scoped(alpha.tenant.id,'/staff/invites','POST',{email:managerEmail,role:'manager',stores:[storeId]}),201)
   const manager=await activate(next,managerEmail,'alpha')
+  expect(await patch(providerPath,manager,providerUpdate),403)
   expect(await post('/stores',manager,storeData('権限なし'),idempotency()),403)
   expect(await request('/stores/'+storeId+'/recruitment/setup',{cookie:manager}),403)
   expect(await post('/stores/'+storeId+'/interviews/availability/google/shared',manager,{calendar_id:'new-agency@group.calendar.google.com'}),403)

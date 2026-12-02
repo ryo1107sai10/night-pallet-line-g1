@@ -56,7 +56,7 @@ try{
  await post('/auth/activate',{invite:invitation.url.split('#')[1],password:pass})
  const agencyCookie=(await post('/auth/master/login',{tenant:tenant.slug,email:'audit-master@example.test',password:pass})).cookie
  const second=(await post('/stores',{name:'UI検証B',address:'東京都',business_type:'検証',responsible:'検証',timezone:'Asia/Tokyo',cutoff:'06:00'},agencyCookie)).data
- const fixtureChannel=(await post('/stores/'+store.id+'/connections',{label:'検証LINE',purpose:'recruitment',owner_name:'架空法人',provider_id:'fixture',messaging_id:'1234567890',account_type:'unverified',management_authority:'ローカル検証専用',channel_secret:'a'.repeat(32),token_type:'console',access_token:'fixture-token-not-real'},agencyCookie)).data
+ const fixtureChannel=(await post('/stores/'+store.id+'/connections',{label:'検証LINE',purpose:'recruitment',owner_name:'架空法人',messaging_id:'1234567890',account_type:'unverified',management_authority:'ローカル検証専用',channel_secret:'a'.repeat(32),token_type:'console',access_token:'fixture-token-not-real'},agencyCookie)).data
  const scope='/platform/tenants/'+tenant.id
  const q='?store='+store.id
  const setupPages=[
@@ -112,10 +112,20 @@ try{
      assert.equal(await preview.getAttribute('href'),'https://lin.ee/TestExample')
      await register.getByLabel('チャネルアクセストークン（長期）',{exact:true}).waitFor()
      assert.equal(await register.locator('[name=provider_id]').inputValue(),'')
+     assert.equal(await register.locator('[name=provider_id]').evaluate(el=>el.required),false)
      assert.equal(await register.locator('[name=messaging_id]').inputValue(),'')
      await register.locator('input[placeholder="https://lin.ee/xxxx または @xxxx"]').fill('https://line.me/R/ti/p/%40testshop')
      assert.equal(await preview.getAttribute('href'),'https://line.me/R/ti/p/%40testshop')
-     return '長期トークン表示・公式友だち追加リンクの入力とプレビュー'
+     const settings=p.locator('#line-provider-settings')
+     await settings.locator('summary').click()
+     await settings.locator('[name=provider_id]').fill('2000000010')
+     await settings.getByRole('button',{name:'プロバイダーIDを保存'}).click()
+     await p.locator('#line-provider-settings').getByText('登録済み：2000000010',{exact:true}).waitFor({state:'attached'})
+     await p.locator('#line-provider-settings summary').click()
+     await p.locator('#line-provider-settings [name=provider_id]').fill('')
+     await p.locator('#line-provider-settings').getByRole('button',{name:'プロバイダーIDを保存'}).click()
+     await p.locator('#line-provider-settings').getByText('未登録でも接続・配信できます。分かった時に追加してください。',{exact:true}).waitFor({state:'attached'})
+     return 'プロバイダーID任意、長期トークン、友だち追加リンク、登録後の保存・未入力への復帰'
    })
    await check(supervisorCtx,'ピヨ丸 相談から接続解除ツアー','/platform/',async p=>{
      await p.getByRole('button',{name:'ピヨ丸に質問する'}).click()
@@ -189,10 +199,20 @@ try{
      assert.equal(await preview.getAttribute('href'),'https://lin.ee/TestExample')
      await register.getByLabel('チャネルアクセストークン（長期）',{exact:true}).waitFor()
      assert.equal(await register.locator('[name=provider_id]').inputValue(),'')
+     assert.equal(await register.locator('[name=provider_id]').evaluate(el=>el.required),false)
      assert.equal(await register.locator('[name=messaging_id]').inputValue(),'')
      await register.locator('#basic-id').fill('@testshop')
      assert.equal(await preview.getAttribute('href'),'https://line.me/R/ti/p/%40testshop')
-     return '友だち追加リンクと長期トークンの表示'
+     const settings=p.locator('#line-provider-settings')
+     await settings.locator('summary').click()
+     await settings.locator('[name=provider_id]').fill('2000000010')
+     await settings.getByRole('button',{name:'プロバイダーIDを保存'}).click()
+     await p.locator('#line-provider-settings').getByText('登録済み：2000000010',{exact:true}).waitFor({state:'attached'})
+     await p.locator('#line-provider-settings summary').click()
+     await p.locator('#line-provider-settings [name=provider_id]').fill('')
+     await p.locator('#line-provider-settings').getByRole('button',{name:'プロバイダーIDを保存'}).click()
+     await p.locator('#line-provider-settings').getByText('未登録でも接続・配信できます。分かった時に追加してください。',{exact:true}).waitFor({state:'attached'})
+     return '友だち追加リンク、長期トークン、プロバイダーID任意・後から保存'
    }:undefined)
    // Use browser controls for real local writes; no approved live delivery.
    if(engine===chromium){

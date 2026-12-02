@@ -1,5 +1,5 @@
 import {jsonFetch,apiError} from './api-client.mjs'
-import {lineSetupLinks,lineConsoleId} from './line-setup.mjs'
+import {lineSetupLinks,lineConsoleId,optionalProviderId} from './line-setup.mjs'
 
 const $=id=>document.getElementById(id)
 const status=$('line-status'), store=$('line-store'), registration=$('line-register')
@@ -52,8 +52,11 @@ registration.onsubmit=event=>{
   event.preventDefault()
   perform(async()=>{
     const data=Object.fromEntries(new FormData(registration));data.purpose='recruitment'
-    data.provider_id=lineConsoleId(data.provider_id,'provider');data.messaging_id=lineConsoleId(data.messaging_id,'channel')
-    if(!data.provider_id||!data.messaging_id)throw new Error('公式のIDまたはLINE Developers設定画面のURLを入力してください。')
+    const provider=optionalProviderId(data.provider_id)
+    if(provider)data.provider_id=provider
+    else delete data.provider_id
+    data.messaging_id=lineConsoleId(data.messaging_id,'channel')
+    if(!data.messaging_id)throw new Error('チャネルIDまたはLINE Developersのチャネル設定画面のURLを入力してください。')
     for(const name of ['existing_tools','existing_webhook'])if(!data[name])delete data[name]
     const created=await request(base(),'POST',data)
     channelId=created.id;issued=null;registration.reset();$('basic-id').value='';updateLinks()
@@ -61,7 +64,7 @@ registration.onsubmit=event=>{
     $('line-connections').scrollIntoView({behavior:'smooth',block:'start'})
   })
 }
-const manualFlags={ownership_verified:'公式LINEの管理権限を確認した',provider_verified:'店舗に対応したプロバイダーを確認した',redelivery_enabled:'Webhookの再送を有効にした',auto_reply_checked:'LINE側の自動応答が重複しないことを確認した',non_developer:'開発者権限のない利用者でも実機確認した',delivery_confirmed:'テストメッセージが端末に届いた'}
+const manualFlags={ownership_verified:'公式LINEの管理権限を確認した',provider_verified:'対象チャネルの所属先を確認した（ID入力不要）',redelivery_enabled:'Webhookの再送を有効にした',auto_reply_checked:'LINE側の自動応答が重複しないことを確認した',non_developer:'開発者権限のない利用者でも実機確認した',delivery_confirmed:'テストメッセージが端末に届いた'}
 const proofFlags={token_verified:'トークンとボットの照合',webhook_verified:'Webhookの疎通',tester_verified:'テスト利用者の本人確認',receive_verified:'LINEからの受信',send_accepted:'LINEへのテスト送信受付'}
 async function renderConnection(){
   detail.replaceChildren()
@@ -77,6 +80,22 @@ async function renderConnection(){
   }))
   if(links.friendAdd)linksRow.append(link('友だち追加リンクを開く',links.friendAdd))
   detail.append(url,linksRow)
+  const providerSettings=element('details')
+  providerSettings.id='line-provider-settings'
+  providerSettings.append(element('summary','プロバイダーID（任意・後から設定）'),
+    element('p',current.provider_id?'登録済み：'+current.provider_id:'未登録でも接続・配信できます。分かった時に追加してください。','muted'))
+  const providerLabel=element('label','プロバイダーID（任意）'),providerInput=element('input')
+  providerInput.name='provider_id';providerInput.value=current.provider_id??'';providerInput.maxLength=500
+  providerInput.placeholder='分からなければ空欄でOK'
+  providerLabel.append(providerInput)
+  const providerForm=element('form')
+  const saveProvider=element('button','プロバイダーIDを保存');saveProvider.type='submit'
+  providerForm.append(providerLabel,saveProvider)
+  providerForm.onsubmit=e=>{e.preventDefault();perform(async()=>{
+    await request(prefix+'/provider','PATCH',{revision:current.revision,previous_provider_id:current.provider_id??null,provider_id:optionalProviderId(providerInput.value)})
+    await loadConnections();status.textContent='プロバイダーIDを保存しました。LINEの接続・配信状態は変わりません。'
+  })}
+  providerSettings.append(providerForm);detail.append(providerSettings)
   const records=element('div');for(const [key,label] of Object.entries(proofFlags)){
     const row=element('div',undefined,'record actions');row.append(element('span',label+'：'+(checks[key]?'確認済':'未確認')))
     if(key==='token_verified'||key==='webhook_verified')row.append(action('確認する',async()=>{
@@ -102,7 +121,7 @@ async function renderConnection(){
   const instructions=element('ol',undefined,'guide-checklist');for(const text of ['上の設定確認記録の最初の4項目を保存する','テストコードを発行する','本人のスマホから「接続テスト ＋ 発行コード」を1通送る','同じLINEで「動作確認」を別の1通として送る','この画面の「進捗を更新」を押す','「接続テストを1通送る」を押し、スマホへの到着を確認する','届いたら上の確認記録で「テストメッセージが端末に届いた」を選び保存する'])instructions.append(element('li',text));detail.append(instructions)
   const issue=action('テストコードを発行',async()=>{
     const result=await request(prefix+'/tests','POST',{purpose:'recruitment'});issued={channel:current.id,...result};await loadConnections();status.textContent='テストコードを発行しました。'
-  });const waiting=!checks.ownership_verified||!checks.provider_verified;issue.dataset.waiting=String(waiting);issue.disabled=waiting;if(waiting){const help=element('p','先に上の公式LINEの管理権限・プロバイダーを確認し、確認結果を保存してください。','muted');detail.append(help)}detail.append(issue,action('進捗を更新',async()=>{await loadConnections();status.textContent='進捗を更新しました。'}))
+  });const waiting=!checks.ownership_verified||!checks.provider_verified;issue.dataset.waiting=String(waiting);issue.disabled=waiting;if(waiting){const help=element('p','先に上の公式LINEの管理権限・チャネルの所属先を確認して保存してください。プロバイダーIDの入力は不要です。','muted');detail.append(help)}detail.append(issue,action('進捗を更新',async()=>{await loadConnections();status.textContent='進捗を更新しました。'}))
   if(issued?.channel===current.id){detail.append(element('p','1通目：次の内容をコピーして送信'));detail.append(element('pre','接続テスト '+issued.code));detail.append(action('1通目をコピー',async()=>{await navigator.clipboard.writeText('接続テスト '+issued.code);status.textContent='コピーしました。次に別のメッセージで「動作確認」と送ってください。'}),element('p','2通目：動作確認（コードを付けず別のメッセージとして送る）'),element('p','有効期限 '+new Date(issued.expires_at).toLocaleString('ja-JP'),'muted'))}
   const testers=await request(prefix+'/tests')
   if(channelId!==current.id)return

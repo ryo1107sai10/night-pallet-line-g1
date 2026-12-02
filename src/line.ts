@@ -24,7 +24,7 @@ const credentialFields = {
 const credentialsSchema = z.strictObject(credentialFields)
 export const connectionSchema = z.strictObject({
   label: text(100), purpose: z.enum(['customer','recruitment','shared']), owner_name: text(160),
-  provider_id: text(80), messaging_id: looseId,
+  provider_id: z.string().trim().max(80).nullish().transform(value=>value||undefined), messaging_id: looseId,
   bot_user_id: userId.optional(), account_type: z.enum(['unverified','verified','premium']),
   existing_tools: z.string().trim().max(300).optional(),
   existing_webhook: httpsUrl.optional(), management_authority: text(160), ...credentialFields,
@@ -101,7 +101,7 @@ export async function createChannel(db: DB, cfg: Config, actor: Actor, store: st
   await db.query(`INSERT INTO channel(id,tenant_id,store_id,label,purpose,owner_name,provider_id,
     bot_user_id,account_type,existing_webhook,existing_tools,management_authority,credentials,basic_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-    [c.id,c.tenant_id,c.store_id,data.label,data.purpose,data.owner_name,data.provider_id,
+    [c.id,c.tenant_id,c.store_id,data.label,data.purpose,data.owner_name,data.provider_id??null,
       data.bot_user_id,data.account_type,data.existing_webhook ?? null,data.existing_tools ?? null,
       data.management_authority,seal(cfg,secretContext(c),JSON.stringify({access_token,channel_secret,token_type})),data.basic_id??null])
   await audit(db,c.tenant_id,c.store_id,actor.id,'line.register',c.id)
@@ -487,7 +487,7 @@ export async function issueTester(db: DB, actor: Actor, c: Channel, usage: z.inf
   if (c.purpose !== 'shared' && c.purpose !== usage) throw missing()
   if (!c.checks.ownership_verified || (c.module_channel_id ? c.module_status==='detached'||c.module_status==='suspended' :
     !c.checks.provider_verified)) {
-    throw new Fault(409,'CONSOLE_CHECKS_REQUIRED','所有権とプロバイダーを確認してください。')
+    throw new Fault(409,'CONSOLE_CHECKS_REQUIRED','公式LINEの管理権限とチャネルの所属先を確認してください（プロバイダーIDの入力は不要です）。')
   }
   const id = newId()
   const code = token()

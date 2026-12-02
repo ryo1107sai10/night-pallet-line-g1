@@ -5,7 +5,7 @@ import { platformPrincipal } from './platform.js'
 const catalog={
   line:{title:'公式LINEをつなぐ',steps:{
     select_store:['master','#workspace-store','店舗を選ぶ','公式LINEを紐づける店舗を選んでください。'],
-    connect:['master','#quick-line','LINE設定ナビから必要な情報を取得','「公式LINE連携 · 設定ナビ」のボタンで公式LINEとLINE Developersの設定ページを開きます。友だち追加リンクで対象LINEを確認し、チャネルID・シークレット・チャネルアクセストークン（長期）を取得して専用欄に貼り付けて登録してください。'],
+    connect:['master','#quick-line','LINE設定ナビから必要な情報を取得','「公式LINE連携 · 設定ナビ」のボタンで公式LINEとLINE Developersの設定ページを開きます。友だち追加リンクで対象LINEを確認し、チャネルID・シークレット・チャネルアクセストークン（長期）を登録します。プロバイダーIDは任意で、登録後にも追加できます。'],
     check_connection:['master','#supervisor-line','Webhookと送受信を確認する','登録後は店舗専用のWebhook URLをコピーし、LINE側のMessaging API設定で検証・利用・再送を設定してください。ここでトークンとWebhookを照合し、送受信テストを行います。'],
   }},
   master:{title:'エールのマスターを管理する',steps:{

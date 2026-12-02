@@ -24,7 +24,7 @@ export function checkAgencyAccess(actor:Actor,req:Request) {
     if(req.method==='POST'&&route==='/stores')return
     if(req.method==='PATCH'&&route==='/stores/:store/eligibility')return
     if(req.method==='POST'&&route===connections)return
-    if(req.method==='PATCH'&&route===connection+'/console')return
+    if(req.method==='PATCH'&&[connection+'/console',connection+'/provider'].includes(route))return
     if(reads&&route===connection+'/tests')return
     if(req.method==='POST'&&['/check-token','/check-webhook','/tests','/tests/:tester/send'].some(suffix=>route===connection+suffix))return
   }
