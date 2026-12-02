@@ -6,7 +6,7 @@ const app=express(),consent=express(),publicDir=resolve('public')
 const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
-let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0
+let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
 app.use(express.json())
 app.use('/static',express.static(publicDir));app.use('/studio',express.static(publicDir+'/studio'));app.use('/interview',express.static(publicDir+'/interview'))
@@ -16,9 +16,10 @@ app.get('/start',(req,res)=>{res.set('Set-Cookie','night_session=mock-safari; Pa
 app.get('/api/v1/session',(req,res)=>res.json({actor:{agency:true,platform:false,role:'admin'},stores:[{id:store,name:'Safari検証用',timezone:'Asia/Tokyo'}]}))
 const root='/api/v1/stores/'+store+'/interviews'
 app.get(root,(req,res)=>res.json({channels:[{id:store,label:'テストLINE'}],slots:[],hours:{start:1080,end:1440,revision:1},today,interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true}))
-app.get(root+'/availability',(req,res)=>res.json({google:{configured:true,connected,calendar_id:connected?primary:null,shared:true},google_enabled:true,managed_calendar_account:'calendar-test@example.test',calendar_picker_available:true,google_write_enabled:false,managed_calendar_linked:connected,primary_oauth:connected,calendar_request:calendarRequest,blocks:[]}))
+app.get(root+'/availability',(req,res)=>res.json({google:{configured:true,connected,calendar_id:connected?primary:null,shared:true},google_enabled:true,managed_calendar_account:'calendar-test@example.test',calendar_picker_available:true,google_write_enabled:false,managed_calendar_linked:connected,primary_oauth:connected,calendar_request:calendarRequest,events_oauth_available:eventsMode,events_oauth:eventsLinked,google_write_granted:eventsLinked,blocks:[]}))
 let base,external
 function oauthUrl(state){return external+'/authorize?state='+store+'.'+state}
+app.post(root+'/availability/google/events',(_req,res)=>res.json({url:oauthUrl('E'.repeat(43))}))
 app.post(root+'/availability/google/discover',(req,res)=>res.json({url:oauthUrl(a)}))
 app.post(root+'/availability/google/primary',(req,res)=>{assert.equal(req.body.calendar_id,primary);res.json({url:oauthUrl(b)})})
 app.post(root+'/availability/google/complete',(req,res)=>{
@@ -26,18 +27,19 @@ app.post(root+'/availability/google/complete',(req,res)=>{
  if(!req.headers.cookie?.includes('night_session=mock-safari'))return res.status(401).json({message:'検証セッションなし'})
  if(req.body.state===a){complete++;return res.json({store_name:'Safari検証用',account:'dummy-share@example.test',calendars:[{id:primary,name:'テストアカウント',primary:true,can_share:true,primary_selection:'mock-proof'},{id:'demo@group.calendar.google.com',name:'店舗専用',can_share:true}]})}
  if(req.body.state===b){connected=true;complete++;return res.json({connected:true})}
+ if(req.body.state==='E'.repeat(43)){eventsLinked=true;connected=true;return res.json({connected:true,oauth_events:true})}
  return res.status(400).json({message:'invalid state'})
 })
 app.post(root+'/availability/google/request',(req,res)=>{
  assert.equal(req.body.email,primary)
- calendarRequest={status:'waiting',email:primary,want_write:req.body.want_write,expires_at:new Date(Date.now()+86400000).toISOString(),url:base+'/calendar-connect/#'+requestToken}
+ calendarRequest={status:'waiting',email:primary,want_write:req.body.want_write,oauth_events:eventsMode&&req.body.want_write,expires_at:new Date(Date.now()+86400000).toISOString(),url:base+'/calendar-connect/#'+requestToken}
  res.status(201).json(calendarRequest)
 })
 app.post('/api/v1/calendar-connect/info',(req,res)=>{
  assert.equal(req.body.token,requestToken)
  assert.ok(!req.headers.cookie?.includes('night_session'))
  if(calendarRequest.status==='completed')return res.status(410).json({message:'使用済みのリンク'})
- res.json({store_name:'Safari検証用',account_hint:'c***@example.test',want_write:calendarRequest.want_write,expires_at:calendarRequest.expires_at})
+ res.json({store_name:'Safari検証用',account_hint:'c***@example.test',want_write:calendarRequest.want_write,oauth_events:calendarRequest.oauth_events,expires_at:calendarRequest.expires_at})
 })
 app.post('/api/v1/calendar-connect/start',(req,res)=>{
  assert.equal(req.body.token,requestToken)
@@ -51,11 +53,11 @@ app.post('/api/v1/calendar-connect/return',(req,res)=>{
  assert.ok(req.headers.cookie?.includes('night_calendar_request=mock-request'))
  assert.ok(!req.headers.cookie?.includes('night_session'))
  calendarRequest.status='choosing'
- res.json({...picker,want_write:calendarRequest.want_write})
+ res.json({...picker,want_write:calendarRequest.want_write,oauth_events:calendarRequest.oauth_events})
 })
 app.post('/api/v1/calendar-connect/picker',(req,res)=>{
  assert.ok(req.headers.cookie?.includes('night_calendar_request=mock-request'))
- res.json({...picker,want_write:calendarRequest.want_write})
+ res.json({...picker,want_write:calendarRequest.want_write,oauth_events:calendarRequest.oauth_events})
 })
 app.post('/api/v1/calendar-connect/complete',(req,res)=>{
  assert.equal(req.body.choice,1)
@@ -134,6 +136,33 @@ try{
   assert.equal(await embedded.getByRole('button',{name:'Googleでログイン'}).count(),0)
   assert.equal(await embedded.getByLabel('依頼リンク').inputValue(),invite)
   console.log('Chromium: desktop delegated write setup and embedded-browser external opening guidance verified; MOCK only.')
+  eventsMode=true;eventsLinked=false;calendarRequest=null
+  const managerPage=await chromiumBrowser.newPage({viewport:{width:1280,height:800}})
+  await managerPage.goto(base+'/start')
+  await managerPage.getByRole('button',{name:'Googleカレンダーと連携',exact:true}).click()
+  await managerPage.getByRole('link',{name:'許可する'}).click()
+  await managerPage.getByRole('button',{name:'Googleカレンダーと再連携'}).waitFor()
+  assert.equal(await managerPage.getByText('予約をGoogleカレンダーにも自動登録する',{exact:true}).count(),0)
+  await managerPage.goto(base+'/calendar-setup/?store='+store)
+  const card=managerPage.locator('#google-calendar-request')
+  await card.getByLabel('連携する方のGoogleメールアドレス').fill(primary)
+  assert.ok(await card.getByLabel('面談予約をGoogleにも登録する').isChecked())
+  await card.getByRole('button',{name:'Googleカレンダー連携依頼リンクを発行'}).click()
+  const invite2=await card.getByLabel('店舗責任者へ送る専用リンク').inputValue()
+  const recipient2=await chromiumBrowser.newContext()
+  const person=await recipient2.newPage()
+  await person.goto(invite2)
+  await person.getByRole('button',{name:'Googleでログイン'}).click()
+  await person.getByRole('link',{name:'許可する'}).click()
+  await person.getByRole('heading',{name:'連携するカレンダーを選ぶ'}).waitFor()
+  await person.getByLabel('Googleカレンダー',{exact:true}).selectOption('1')
+  assert.ok(await person.getByText('Google本人の予定編集権限で連携します').isVisible())
+  assert.equal(await person.getByRole('heading',{name:'共有設定が必要な場合'}).count(),0)
+  await person.getByRole('button',{name:'このカレンダーを連携する'}).click()
+  await person.getByRole('heading',{name:'設定完了'}).waitFor()
+  console.log('Chromium: new OAuth connection and external delegated UI without sharing settings verified; MOCK only.')
+  await recipient2.close()
+
  }finally{await chromiumBrowser.close()}
 
 }finally{if(browser)await browser.close();s.close();g.close()}

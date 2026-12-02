@@ -30,7 +30,8 @@ export function drawPicker(root,status,data){
     sharing.replaceChildren()
     result.textContent=''
     help.textContent=chosen?'予定が入っている時間帯は面接予約を受け付けません。予定の内容は取得しません。':''
-    if(chosen&&data.want_write){sharing.append(el('strong','面談予定の登録も行います'),el('p','店舗のGoogleカレンダーに予約を登録するため、次の共有権限を設定してください。'),shareCalendarInstructions(data.account,chosen.id,true).box)}
+    if(chosen&&data.want_write&&data.oauth_events){sharing.append(el('strong','Google本人の予定編集権限で連携します'),el('p','メインカレンダーへの予定登録・変更・取消が有効になります。共有設定は不要です。'))}
+    else if(chosen&&data.want_write){sharing.append(el('strong','面談予定の登録も行います'),el('p','店舗のGoogleカレンダーに予約を登録するため、次の共有権限を設定してください。'),shareCalendarInstructions(data.account,chosen.id,true).box)}
   }
   form.onsubmit=async event=>{
     event.preventDefault()

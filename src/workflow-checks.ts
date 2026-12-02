@@ -28,13 +28,17 @@ export async function workflowChecks(db:DB,cfg:Config,store:string,use:WorkflowS
   if(flags.forms_enabled&&!status.forms)checks.push({section:'forms',text:'公開中の回答フォームがありません。'})
   if(use==='customer'&&flags.inbox_enabled&&status.intake)checks.push({section:'intake',text:status.intake+'件の会話で用途の確認が必要です。'})
   if(maySend&&status.failures)checks.push({section:'delivery',text:'直近7日間に失敗または結果不明のLINE送信が'+status.failures+'件あります。'})
-  if(use==='recruitment'&&flags.google_calendar_enabled&&google.managedAccount&&!google.sharedCalendar(store)&&
-    !await managedCalendarRecord(db,store)&&!await calendarRecord(db,store)){
+  const calendarConnection=use==='recruitment'?await calendarRecord(db,store):null
+  const manual=use==='recruitment'?await managedCalendarRecord(db,store):null
+  const {rows:[calendarState]}=await db.query<{google_events_disconnected:boolean}>('SELECT google_events_disconnected FROM store WHERE id=$1',[store])
+  if(use==='recruitment'&&flags.google_calendar_enabled&&(google.managedAccount||google.eventsOAuth?.allows(store)||calendarState?.google_events_disconnected)&&(!google.sharedCalendar(store)||calendarState?.google_events_disconnected)&&
+    !manual&&!calendarConnection){
     checks.push({section:'interviews',text:'Googleカレンダーが未連携です。面談枠とカレンダー画面で店舗専用のカレンダーを連携してください。'})
   }
+  if(calendarConnection?.oauth_events&&calendarConnection.reconnect_required_at)checks.push({section:'interviews',text:'Googleの認可が失効しました。「Googleカレンダーと再連携」から設定してください。'})
   if(use==='recruitment'&&flags.google_write_enabled){
-    const managedWritable=google.canManageLink(store)&&(await managedCalendarRecord(db,store))?.write_granted
-    if(!flags.google_calendar_enabled||!((google.configured&&status.write_granted)||managedWritable)){
+    const managedWritable=google.canManageLink(store)&&manual?.write_granted
+    if(!flags.google_calendar_enabled||!(((calendarConnection?.oauth_events?!!google.eventsOAuth&&!calendarConnection.reconnect_required_at:google.configured)&&status.write_granted)||managedWritable)){
       checks.push({section:'interviews',text:'Googleへの予定登録にはカレンダー照合をオンにし、書き込み権限を許可してください。'})
     }
     if(status.google_errors)checks.push({section:'interviews',text:status.google_errors+'件の面談でGoogleへの書き込みを確認できませんでした。'})

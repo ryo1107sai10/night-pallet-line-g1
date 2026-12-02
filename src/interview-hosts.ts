@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { z } from 'zod'
-import { audit, conflict, missing, newId, revision, scope, text, tx, uuid,
+import { Fault, audit, conflict, missing, newId, revision, scope, text, tx, uuid,
   type Actor, type DB, type Route } from './core.js'
 import { calendarID,calendarRecord,managedCalendarRecord,calendarTitleIncludesName, type InterviewGoogle } from './interview-availability.js'
 import { lockDispatch } from './dispatch-lock.js'
@@ -18,6 +18,8 @@ export async function hostsFor(db:DB,store:string){
 export async function saveHost(db:DB,actor:Actor,store:string,data:z.infer<typeof hostInput>){
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'interviewers_enabled')
+  const connected=await calendarRecord(db,store)
+  if(connected?.oauth_events&&data.active&&data.calendar_id&&data.calendar_id!=='primary'&&data.calendar_id!==connected.calendar_id)throw new Fault(422,'GOOGLE_CALENDAR_MISMATCH','現在のOAuth連携で指定できるのはメインカレンダーのみです。')
   const id=data.id??newId()
   const result=data.id
     ? await db.query<Host>(`UPDATE interview_host SET name=$2,calendar_id=$3,active=$4,revision=revision+1
@@ -65,7 +67,8 @@ const entry=`SELECT g.*,b.revision AS booking_revision,b.status AS booking_statu
   LEFT JOIN interview_host h ON h.id=s.host_id`
 async function writeConnection(db:DB,store:string,google:InterviewGoogle){
   const credential=await calendarRecord(db,store)
-  if(credential?.write_granted&&google.configured)return {
+  if(credential?.write_granted&&(credential.oauth_events?google.eventsOAuth:google.configured))return {
+    storeOnly:!!credential.oauth_events,
     calendar_id:credential.calendar_id,key:'oauth:'+credential.refresh_box+':'+credential.calendar_id,
     update:(calendar:string,id:string,range:import('./interview-availability.js').Interval|null,summary?:string)=>google.updateEvent(credential,calendar,id,range,summary),
   }
@@ -80,7 +83,7 @@ async function writeConnection(db:DB,store:string,google:InterviewGoogle){
   }
 }
 export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route){
-  if(!google.configured&&!google.managedAccount)return
+  if(!google.configured&&!google.managedAccount&&!google.eventsOAuth)return
   const locked=<T>(work:(db:DB)=>Promise<T>)=>tx(pool,async db=>{
     await scope(db,r.tenant_id,r.store_id)
     await lockDispatch(db,r.tenant_id)
@@ -128,9 +131,12 @@ export async function runGoogleSync(pool:pg.Pool,google:InterviewGoogle,r:Route)
       }
       await db.query("UPDATE interview_google_sync SET status='synced',calendars=$2,last_error=NULL WHERE booking_id=$1",
         [job.booking_id,target?[target]:[]])
-    }catch{
-      await db.query(`UPDATE interview_google_sync SET last_error='Googleの共有権限と連携を確認してください',
-        status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'queued' END WHERE booking_id=$1`,[job.booking_id])
+    }catch(error){
+      const reauthorize=error instanceof Fault&&error.code==='GOOGLE_RECONNECT_REQUIRED'
+      if(reauthorize)await db.query('UPDATE interview_google_calendar SET reconnect_required_at=clock_timestamp() WHERE store_id=$1 AND oauth_events',[r.store_id])
+      await db.query(`UPDATE interview_google_sync SET last_error=$2,
+        status=CASE WHEN $3 OR attempts>=5 THEN 'failed' ELSE 'queued' END WHERE booking_id=$1`,[job.booking_id,
+        reauthorize?'Googleカレンダーの再連携が必要です。':'Googleの共有権限と連携を確認してください',reauthorize])
     }
   })
 }

@@ -73,6 +73,22 @@ if [[ "$google_id" == true ]]; then
   secrets+=(night-google-client-id night-google-client-secret)
   bindings+=',GOOGLE_CALENDAR_CLIENT_ID=night-google-client-id:latest,GOOGLE_CALENDAR_CLIENT_SECRET=night-google-client-secret:latest'
 fi
+# Optional dedicated key and optional isolated OAuth client for event-writing.
+if gcloud secrets describe night-google-calendar-token-key --project "$project" >/dev/null 2>&1; then
+  secrets+=(night-google-calendar-token-key)
+  bindings+=',GOOGLE_CALENDAR_TOKEN_KEY=night-google-calendar-token-key:latest'
+fi
+events_id=false; events_secret=false
+if gcloud secrets describe night-google-events-client-id --project "$project" >/dev/null 2>&1; then events_id=true; fi
+if gcloud secrets describe night-google-events-client-secret --project "$project" >/dev/null 2>&1; then events_secret=true; fi
+if [[ "$events_id" != "$events_secret" ]]; then
+  printf 'Configure both events OAuth secrets together.\n' >&2
+  exit 1
+fi
+if [[ "$events_id" == true ]]; then
+  secrets+=(night-google-events-client-id night-google-events-client-secret)
+  bindings+=',GOOGLE_CALENDAR_EVENTS_CLIENT_ID=night-google-events-client-id:latest,GOOGLE_CALENDAR_EVENTS_CLIENT_SECRET=night-google-events-client-secret:latest'
+fi
 for secret in "${secrets[@]}"; do
   gcloud secrets describe "$secret" --project "$project" >/dev/null
   gcloud secrets add-iam-policy-binding "$secret" --project "$project" --member "serviceAccount:$account" \

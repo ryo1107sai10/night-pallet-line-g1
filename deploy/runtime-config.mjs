@@ -12,7 +12,7 @@ export function runtimeConfig(service, origin, automationOverride, defaults = ''
       if (!ref?.name || !ref.key) throw new Error('Unsupported secret reference: ' + entry.name)
       secrets[entry.name] = ref.name + ':' + ref.key
     } else if (entry.value !== undefined && !['PORT','K_SERVICE','K_REVISION','K_CONFIGURATION'].includes(entry.name)) {
-      if (/^(MASTER_KEY|DATABASE_URL|.*SECRET)$/.test(entry.name)) {
+      if (/^(MASTER_KEY|DATABASE_URL|GOOGLE_CALENDAR_TOKEN_KEY|.*SECRET)$/.test(entry.name)) {
         throw new Error('Move ' + entry.name + ' to Secret Manager before deploying.')
       }
       environment[entry.name] = String(entry.value)
@@ -20,7 +20,7 @@ export function runtimeConfig(service, origin, automationOverride, defaults = ''
   }
   environment.PUBLIC_ORIGIN = new URL(origin).origin
   environment.AUTO_SEND_ENABLED = automationOverride ?? environment.AUTO_SEND_ENABLED ?? 'false'
-  for (const name of ['AUTO_SEND_STORE','AUTO_SEND_STORES','AUTO_SEND_TENANTS','GOOGLE_SHARED_CALENDARS','GOOGLE_STORE_CALENDAR_ACCOUNT','LINE_DISPATCH_QUEUE','LINE_DISPATCH_ACCOUNT','SCHEDULE_WORKER_ACCOUNT']) {
+  for (const name of ['AUTO_SEND_STORE','AUTO_SEND_STORES','AUTO_SEND_TENANTS','GOOGLE_SHARED_CALENDARS','GOOGLE_STORE_CALENDAR_ACCOUNT','GOOGLE_CALENDAR_REDIRECT_URI','GOOGLE_CALENDAR_EVENTS_OAUTH_ENABLED','GOOGLE_CALENDAR_EVENTS_OAUTH_STORES','LINE_DISPATCH_QUEUE','LINE_DISPATCH_ACCOUNT','SCHEDULE_WORKER_ACCOUNT']) {
     if (overrides[name] !== undefined) environment[name] = overrides[name]
   }
   if (!['true','false'].includes(environment.AUTO_SEND_ENABLED)) throw new Error('AUTO_SEND_ENABLED must be true or false.')

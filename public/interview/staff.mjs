@@ -116,6 +116,10 @@ async function show(){
     localInstant,report:message=>{
       if(selected.id===store.id)notice(message)
     },
+    connectEvents:async()=>{
+      const result=await api(availabilityPath+'/google/events','POST',{})
+      if(current===requestNumber){rememberReturnWorkspace('google',store.id);location.assign(result.url)}
+    },
     connect:async calendar_id=>{
       const result=await api(availabilityPath+'/google','POST',{calendar_id})
       if(current===requestNumber){

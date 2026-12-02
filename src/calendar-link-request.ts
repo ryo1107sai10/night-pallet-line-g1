@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import {type Actor,type Config,type DB,Fault,audit,digest,email,forbidden,opaque,scope,seal,token,unseal,tx} from './core.js'
 import {lockDispatch} from './dispatch-lock.js'
-import {calendarRecord,managedCalendarRecord,linkDelegatedCalendar,type CalendarChoice,type InterviewGoogle} from './interview-availability.js'
+import {calendarRecord,managedCalendarRecord,linkDelegatedCalendar,linkEventsCalendar,type CalendarChoice,type InterviewGoogle} from './interview-availability.js'
 import {requireFeature,storeFeatures} from './store-features.js'
 import {queueGoogleSync} from './interview-hosts.js'
 import type pg from 'pg'
@@ -11,7 +11,7 @@ export const calendarRequestInput=z.strictObject({email,want_write:z.boolean()})
 export const calendarRequestToken=z.strictObject({token:opaque})
 export const calendarRequestReturn=z.strictObject({state:opaque,code:z.string().min(1).max(4096)})
 export const calendarRequestChoice=z.strictObject({choice:z.number().int().min(0).max(1999)})
-type RequestRow={store_id:string;tenant_id:string;issuer_id:string;expected_email:string;want_write:boolean;baseline:string;status:string;token_box:string|null;created_at:Date;expires_at:Date;attempt_expires_at:Date|null;verifier_box:string|null;pending_box:string|null;completed_at:Date|null}
+type RequestRow={store_id:string;tenant_id:string;issuer_id:string;expected_email:string;want_write:boolean;oauth_events:boolean;baseline:string;status:string;token_box:string|null;created_at:Date;expires_at:Date;attempt_expires_at:Date|null;verifier_box:string|null;pending_box:string|null;completed_at:Date|null}
 type Route={store_id:string;tenant_id:string;token_hash:string;state_hash:string|null;browser_hash:string|null}
 type Pending={refresh:string;calendars:CalendarChoice[]}
 const invalid=()=>new Fault(410,'CALENDAR_REQUEST_EXPIRED','連携依頼の期限が切れたか、使用済みです。管理会社に新しいリンクを依頼してください。')
@@ -37,38 +37,39 @@ async function assertIssuer(db:DB,r:RequestRow){
 async function details(db:DB,r:RequestRow){
   const {rows:[s]}=await db.query<{name:string}>('SELECT name FROM store WHERE id=$1',[r.store_id])
   if(!s)throw invalid()
-  return {store_name:s.name,account_hint:mask(r.expected_email),want_write:r.want_write,expires_at:r.expires_at}
+  return {store_name:s.name,account_hint:mask(r.expected_email),want_write:r.want_write,oauth_events:r.oauth_events,expires_at:r.expires_at}
 }
 async function verifyCurrent(db:DB,r:RequestRow,google:InterviewGoogle){
   await assertIssuer(db,r)
   await requireFeature(db,r.store_id,'google_calendar_enabled')
-  if(!google.configured||!google.canManageLink(r.store_id)||r.baseline!==await baseline(db,r.store_id,google))throw changed()
+  if((r.oauth_events?!google.eventsOAuth?.allows(r.store_id):!google.configured||!google.canManageLink(r.store_id))||r.baseline!==await baseline(db,r.store_id,google))throw changed()
 }
 export async function calendarRequestStatus(db:DB,cfg:Config,actor:Actor,store:string){
   if(actor.role!=='admin')throw forbidden()
   const r=await row(db,store)
   if(!r)return null
   return {status:active(r)?(r.attempt_expires_at&&+r.attempt_expires_at<=Date.now()?'waiting':r.status):r.status==='completed'||r.status==='revoked'?r.status:'expired',
-    email:r.expected_email,want_write:r.want_write,expires_at:r.expires_at,completed_at:r.completed_at,
+    email:r.expected_email,want_write:r.want_write,oauth_events:r.oauth_events,expires_at:r.expires_at,completed_at:r.completed_at,
     url:active(r)&&r.token_box?cfg.origin+calendarRequestPath+'#'+unseal(cfg,context(r,'token'),r.token_box):null}
 }
 export async function issueCalendarRequest(db:DB,cfg:Config,actor:Actor,store:string,google:InterviewGoogle,input:z.infer<typeof calendarRequestInput>){
   if(actor.role!=='admin')throw forbidden()
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'google_calendar_enabled')
-  if(!google.configured||!google.canManageLink(store))throw new Fault(409,'GOOGLE_UNAVAILABLE','この店舗ではGoogleの連携依頼を発行できません。')
   const current=await calendarRecord(db,store)
-  if(current?.write_granted)throw new Fault(409,'GOOGLE_SHARED_CALENDAR','従来の書き込み連携は管理画面からご確認ください。')
   const raw=token(),r={tenant_id:actor.tenant_id,store_id:store}
   const previous=await managedCalendarRecord(db,store)
-  const wantWrite=input.want_write||!!previous?.write_granted
+  const wantWrite=input.want_write||!!previous?.write_granted||!!current?.write_granted
+  const eventsMode=wantWrite&&!!google.eventsOAuth?.allows(store)
+  if(!eventsMode&&(!google.configured||!google.canManageLink(store)))throw new Fault(409,'GOOGLE_UNAVAILABLE','この店舗ではGoogleの連携依頼を発行できません。')
+  if(current?.write_granted&&!eventsMode)throw new Fault(409,'GOOGLE_SHARED_CALENDAR','従来の書き込み連携は管理画面からご確認ください。')
   await db.query('DELETE FROM calendar_link_request_route WHERE store_id=$1',[store])
-  const {rows:[saved]}=await db.query<RequestRow>(`INSERT INTO calendar_link_request(store_id,tenant_id,issuer_id,expected_email,token_box,want_write,baseline,status,expires_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'waiting',clock_timestamp()+interval '24 hours')
+  const {rows:[saved]}=await db.query<RequestRow>(`INSERT INTO calendar_link_request(store_id,tenant_id,issuer_id,expected_email,token_box,want_write,baseline,oauth_events,status,expires_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,'waiting',clock_timestamp()+interval '24 hours')
     ON CONFLICT(store_id) DO UPDATE SET issuer_id=excluded.issuer_id,expected_email=excluded.expected_email,
-      token_box=excluded.token_box,want_write=excluded.want_write,baseline=excluded.baseline,status='waiting',
+      token_box=excluded.token_box,want_write=excluded.want_write,baseline=excluded.baseline,oauth_events=excluded.oauth_events,status='waiting',
       created_at=clock_timestamp(),expires_at=excluded.expires_at,attempt_expires_at=NULL,verifier_box=NULL,pending_box=NULL,completed_at=NULL
-    RETURNING *`,[store,actor.tenant_id,actor.id,input.email,seal(cfg,context(r,'token'),raw),wantWrite,await baseline(db,store,google)])
+    RETURNING *`,[store,actor.tenant_id,actor.id,input.email,seal(cfg,context(r,'token'),raw),wantWrite,await baseline(db,store,google),eventsMode])
   await db.query('INSERT INTO calendar_link_request_route(store_id,tenant_id,token_hash,expires_at) VALUES($1,$2,$3,$4)',[store,actor.tenant_id,digest(raw),saved.expires_at])
   await audit(db,actor.tenant_id,store,actor.id,'interview.google.request.issued',store)
   return calendarRequestStatus(db,cfg,actor,store)
@@ -106,7 +107,7 @@ export async function startCalendarRequest(db:DB,cfg:Config,google:InterviewGoog
   const {r}=await lookup(db,'token_hash',raw)
   await verifyCurrent(db,r,google)
   const state=token(),verifier=token(),browser=token()
-  const url=google.delegatedAuthorization(state,verifier)
+  const url=r.oauth_events?google.eventsOAuth!.authorization('request.'+state,verifier):google.delegatedAuthorization(state,verifier)
   const {rows:[updated]}=await db.query<RequestRow>(`UPDATE calendar_link_request SET status='authorizing',
     verifier_box=$2,pending_box=NULL,attempt_expires_at=least(expires_at,clock_timestamp()+interval '10 minutes')
     WHERE store_id=$1 RETURNING *`,[r.store_id,seal(cfg,context(r,'verifier'),verifier)])
@@ -122,7 +123,7 @@ export async function claimCalendarRequest(db:DB,cfg:Config,google:InterviewGoog
   // A Google authorization code is accepted once; retries require starting
   // the explicit authorization again using the still-valid invitation.
   await db.query('UPDATE calendar_link_request SET verifier_box=NULL WHERE store_id=$1',[r.store_id])
-  return {verifier,expected:r.expected_email}
+  return {verifier,expected:r.expected_email,oauth_events:r.oauth_events}
 }
 export async function finishCalendarRequestDiscovery(db:DB,cfg:Config,google:InterviewGoogle,state:string,browser:string,pending:Pending){
   const {r,route}=await lookup(db,'state_hash',state)
@@ -152,7 +153,7 @@ export async function completeCalendarRequest(db:DB,cfg:Config,google:InterviewG
   if(!calendar||!calendar.can_share)throw invalid()
   const actor:Actor={id:r.issuer_id,tenant_id:r.tenant_id,role:'admin',email:''}
   // The recipient cannot select another store or submit arbitrary calendar IDs.
-  const result=await linkDelegatedCalendar(db,cfg,actor,r.store_id,calendar.id,pending.refresh,google,r.want_write)
+  const result=r.oauth_events?await linkEventsCalendar(db,actor,r.store_id,calendar.id,pending.refresh,google):await linkDelegatedCalendar(db,cfg,actor,r.store_id,calendar.id,pending.refresh,google,r.want_write)
   if(result.write_granted)await queueGoogleSync(db,r.store_id)
   await db.query(`UPDATE calendar_link_request SET status='completed',completed_at=clock_timestamp(),
     token_box=NULL,verifier_box=NULL,pending_box=NULL,attempt_expires_at=NULL WHERE store_id=$1`,[r.store_id])

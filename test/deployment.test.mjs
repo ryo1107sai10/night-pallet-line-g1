@@ -32,6 +32,19 @@ test('再公開でも配信設定と共有カレンダーと秘密情報の参�
   assert.throws(() => runtimeConfig(broken,'https://example.test'), /three shared calendar/)
 })
 
+test('OAuthイベント設定の有効範囲と暗号鍵を秘密参照のまま引き継ぐ',()=>{
+ const fixture=structuredClone(current)
+ fixture.spec.template.spec.containers[0].env.push({name:'GOOGLE_CALENDAR_TOKEN_KEY',valueFrom:{secretKeyRef:{name:'event-encryption-key',key:'1'}}})
+ const store=randomUUID()
+ const next=runtimeConfig(fixture,'https://example.test',undefined,'',{GOOGLE_CALENDAR_EVENTS_OAUTH_ENABLED:'true',GOOGLE_CALENDAR_EVENTS_OAUTH_STORES:JSON.stringify([store]),GOOGLE_CALENDAR_REDIRECT_URI:'https://example.test/interview/google-return.html'})
+ assert.equal(next.environment.GOOGLE_CALENDAR_EVENTS_OAUTH_ENABLED,'true')
+ assert.equal(next.environment.GOOGLE_CALENDAR_EVENTS_OAUTH_STORES,JSON.stringify([store]))
+ assert.equal(next.environment.GOOGLE_CALENDAR_TOKEN_KEY,undefined)
+ assert.ok(next.bindings.includes('GOOGLE_CALENDAR_TOKEN_KEY=event-encryption-key:1'))
+ fixture.spec.template.spec.containers[0].env.push({name:'GOOGLE_CALENDAR_TOKEN_KEY',value:'not-a-secret-reference'})
+ assert.throws(()=>runtimeConfig(fixture,'https://example.test'),/Secret Manager/)
+})
+
 test('新リビジョンへ100%切り替わっていない公開結果は失敗にする', () => {
   assert.doesNotThrow(() => verifyTraffic({status:{latestReadyRevisionName:'new',traffic:[
     {revisionName:'new',percent:100},{revisionName:'old',tag:'rollback',percent:0},

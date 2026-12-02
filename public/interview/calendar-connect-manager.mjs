@@ -10,7 +10,7 @@ export function drawCalendarRequestManager(initial,controls){
   const label=el('label','連携する方のGoogleメールアドレス','field')
   const email=el('input');email.type='email';email.required=true;email.maxLength=254;email.autocomplete='off';email.placeholder='store@example.com';label.append(email)
   const writeLabel=el('label',' 面談予約をGoogleにも登録する')
-  const write=el('input');write.type='checkbox';writeLabel.prepend(write)
+  const write=el('input');write.type='checkbox';write.checked=!!controls.eventsOAuthAvailable;writeLabel.prepend(write)
   const issue=el('button','Googleカレンダー連携依頼リンクを発行','primary');issue.type='submit'
   const message=el('p');message.setAttribute('role','status')
   const result=el('div',null,'stack')
@@ -43,7 +43,7 @@ export function drawCalendarRequestManager(initial,controls){
   refresh.onclick=()=>act(async()=>{current=await controls.reloadCalendarRequest();message.textContent='最新の接続状況を取得しました。';draw()})
   if(initial?.email)email.value=initial.email
   if(initial?.want_write)write.checked=true
-  form.append(label,el('p','指定したGoogleアカウントだけが連携できます。リンクは24時間有効です。','muted'),writeLabel,el('p','予定登録を希望する場合のみオンにします。Google側で追加の共有権限が必要です。','muted'),issue)
+  form.append(label,el('p','指定したGoogleアカウントだけが連携できます。リンクは24時間有効です。','muted'),writeLabel,el('p',(controls.eventsOAuthAvailable?'Googleの予定編集を許可するだけで同期できます（メインカレンダー）。共有設定は不要です。':'予定登録を希望する場合のみオンにします。Google側で追加の共有権限が必要です。'),'muted'),issue)
   card.append(title,help,status,form,result,refresh,message);draw()
   return card
 }

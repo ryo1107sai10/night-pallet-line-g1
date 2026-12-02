@@ -1,3 +1,4 @@
+import {oauthEventsMarker} from './google-events-oauth.js'
 import {calendarRequestPath,calendarRequestInput,calendarRequestToken,calendarRequestReturn,calendarRequestChoice,calendarRequestStatus,issueCalendarRequest,revokeCalendarRequest,readCalendarRequest,startCalendarRequest,claimCalendarRequest,finishCalendarRequestDiscovery,readCalendarPicker,completeCalendarRequest,calendarRequestCookie} from './calendar-link-request.js'
 import {requestInterviewAction, requestStatus, interviewAbuseOverview, setInterviewRestriction} from './interview-confirmation.js'
 import {agencyRegistrationInput,directoryInviteInput,createAgencyRegistration,directoryTeam,issueDirectoryInvite,approveDirectoryMaster} from './agency-directory.js'
@@ -45,7 +46,7 @@ import { changeInterviewVisibility, confirmInterview, interviewAccess, interview
   interviewCreate, interviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
-import { addBlock, availabilityOverview, beginCalendarLink, beginPrimaryCalendarLink, finishPrimaryCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
+import { addBlock, availabilityOverview, beginEventsCalendarLink, finishEventsCalendarLink, beginCalendarLink, beginPrimaryCalendarLink, finishPrimaryCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
   googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, calendarTitleInput, saveCalendarTitle, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
 import { customerTagInput, listTags, saveCustomerTags, saveTagRule, tagFilter, tagRuleInput,
@@ -914,7 +915,13 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     const browser=calendarBrowser(req),{state,code}=calendarRequestReturn.parse(req.body)
     await gate(pool,cfg,'calendar-request-return:'+address(req),60)
     const claimed=await tx(pool,db=>claimCalendarRequest(db,cfg,google,state,browser))
-    const pending=await google.exchangeDelegated(code,claimed.verifier,claimed.expected)
+    let pending
+    if(claimed.oauth_events){
+      if(!google.eventsOAuth)throw forbidden()
+      const result=await google.eventsOAuth.exchange(code,claimed.verifier,claimed.expected)
+      pending={refresh:result.refresh,calendars:[{id:result.calendar,name:result.name,primary:true as const,can_share:true}]}
+    }else pending=await google.exchangeDelegated(code,claimed.verifier,claimed.expected)
+
     res.json(await tx(pool,db=>finishCalendarRequestDiscovery(db,cfg,google,state,browser,pending)))
   })
   api.post('/calendar-connect/picker',async(req,res)=>{
@@ -949,6 +956,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     await queueGoogleSync(db,store)
     return result
   }))
+  api.post(availability+'/google/events',interviewStaff((db,actor,req)=>beginEventsCalendarLink(db,actor,idOf(req,'store'),google)))
   api.post(availability+'/google/discover',interviewStaff((db,actor,req)=>
     beginCalendarLink(db,actor,idOf(req,'store'),calendarDiscoveryMarker,google,true)))
   api.post(availability+'/google/primary',interviewStaff((db,actor,req)=>{
@@ -966,6 +974,16 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       return actor
     }
     const pending=await tx(pool,async db=>claimCalendarLink(db,await authorized(db),store,data.state))
+    if(pending.calendar_id===oauthEventsMarker){
+      if(!google.eventsOAuth?.allows(store))throw forbidden()
+      const result=await google.eventsOAuth.exchange(data.code,pending.verifier)
+      res.json(await tx(pool,async db=>{
+        const linked=await finishEventsCalendarLink(db,await authorized(db),store,data.state,result.calendar,result.refresh,google)
+        await queueGoogleSync(db,store)
+        return linked
+      }))
+      return
+    }
     if(pending.calendar_id===calendarDiscoveryMarker){
       const calendars=await google.discoverCalendars(data.code,pending.verifier)
       const result=await tx(pool,async db=>finishCalendarDiscovery(db,cfg,await authorized(db),store,data.state,google,calendars))
@@ -986,7 +1004,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     res.json({connected:true})
   })
   api.delete(availability+'/google',interviewStaff((db,actor,req)=>
-    unlinkInterviewCalendar(db,actor,idOf(req,'store'))))
+    unlinkInterviewCalendar(db,actor,idOf(req,'store'),google)))
   api.post('/stores/:store/interviews/slots',interviewStaff((db,actor,req)=>
     publishInterviewSlot(db,cfg,actor,idOf(req,'store'),keyOf(req),interviewSlotInput.parse(req.body)),201))
   api.patch('/stores/:store/interviews/slots/:slot',interviewStaff((db,actor,req)=>

@@ -1,5 +1,5 @@
 import {jsonFetch,apiError} from '/static/api-client.mjs'
-import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
+import {workspace,workspacePath,scopeWorkspaceLinks,rememberReturnWorkspace} from '/static/workspace-path.mjs'
 import {drawCalendarRequestManager} from './calendar-connect-manager.mjs'
 scopeWorkspaceLinks()
 const select=document.querySelector('#calendar-setup-store'),status=document.querySelector('#calendar-setup-state'),root=document.querySelector('#calendar-setup-root')
@@ -28,8 +28,15 @@ async function draw(){
   }
   renderState(data)
   if(data.google_enabled===false){const p=document.createElement('p');p.textContent='店舗の採用機能設定からGoogleカレンダー空き時間照合を有効にしてください。';root.append(p);return}
-  if(!data.calendar_picker_available){status.textContent='この店舗では連携依頼を発行できません。管理権限とGoogle連携設定を確認してください。';return}
+  if(!data.calendar_picker_available&&!data.events_oauth_available){status.textContent='この店舗では連携依頼を発行できません。管理権限とGoogle連携設定を確認してください。';return}
+  if(data.events_oauth_available){
+    const direct=document.createElement('button');direct.type='button';direct.className='primary'
+    direct.textContent=data.events_oauth?'Googleカレンダーと再連携':'Googleカレンダーと連携'
+    direct.onclick=async()=>{direct.disabled=true;try{const result=await call(path+'/google/events','POST',{});if(current===generation){rememberReturnWorkspace('google',store);location.assign(result.url)}}catch(error){if(current===generation)status.textContent=error.message;direct.disabled=false}}
+    root.append(direct)
+  }
   root.append(drawCalendarRequestManager(data.calendar_request,{
+   eventsOAuthAvailable:!!data.events_oauth_available,
    issueCalendarRequest:input=>call(path+'/google/request','POST',input),
    revokeCalendarRequest:()=>call(path+'/google/request','DELETE',{}),
    reloadCalendarRequest:async()=>{const next=await call(path);if(current===generation)renderState(next);return next.calendar_request},

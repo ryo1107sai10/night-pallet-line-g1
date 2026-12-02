@@ -9,7 +9,7 @@ try{
     if(!/^[A-Za-z0-9_-]{43}$/.test(raw))throw new Error('依頼リンクを確認できません。')
     const data=await request('info',{token:raw})
     status.textContent='指定された店舗への連携依頼です。'
-    root.append(el('strong','連携先店舗：'+data.store_name,'wrap'),el('p','対象Googleアカウント：'+data.account_hint),el('p','Googleでカレンダー一覧と空き時間の参照を許可します。Night PRO LINEへの会員登録・ログインは必要ありません。'),el('p',data.want_write?'面談予定の登録も依頼されています。カレンダーを選んだ後に共有先の権限を設定します。':'今回は空き時間照合のみを設定します。'))
+    root.append(el('strong','連携先店舗：'+data.store_name,'wrap'),el('p','対象Googleアカウント：'+data.account_hint),el('p','Googleでカレンダー一覧と空き時間の参照を許可します。Night PRO LINEへの会員登録・ログインは必要ありません。'),el('p',data.oauth_events?'面談予約の登録・変更・取消もGoogleの認可で行います。共有設定は不要です。':data.want_write?'面談予定の登録も依頼されています。カレンダーを選んだ後に共有先の権限を設定します。':'今回は空き時間照合のみを設定します。'))
     if(embedded){
       root.append(el('h2','Safari・Chromeで開いてください'),el('p','右上または下のメニューから「ブラウザで開く」を選んでください。表示されない場合は、このURLをコピーしてSafariまたはChromeに貼り付けます。'))
       const copy=el('button','依頼リンクをコピー','primary');copy.type='button'
