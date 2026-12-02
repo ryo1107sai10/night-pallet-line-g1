@@ -237,6 +237,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     idOf(req,'connection')
     res.sendFile(here('../public/interview/guest.html'))
   })
+  app.get('/age/:connection',(req,res)=>{
+    idOf(req,'connection')
+    res.set({'X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}).sendFile(here('../public/interview/age.html'))
+  })
   app.get('/reserve/:connection',(req,res)=>{
     idOf(req,'connection')
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/interview/token.html'))

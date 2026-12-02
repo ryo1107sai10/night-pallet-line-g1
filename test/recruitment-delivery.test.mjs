@@ -602,7 +602,11 @@ test('採用フォームの実回答年齢で条件達成・未満・未回答�
     {id:'no',type:'message',name:'確認',category:'service',body:'年齢分岐：担当確認',next:'end'},
     {id:'end',type:'end',name:'終了'}]})
   for(const [value,expected] of [['２０','条件達成'],['19','担当確認'],['','担当確認']]){
-    const who='U'+randomBytes(16).toString('hex'),cookie=await optInApplicant(who,'age-'+randomUUID());expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:value}}),201)
+    const who='U'+randomBytes(16).toString('hex'),cookie=await optInApplicant(who,'age-'+randomUUID())
+    if(value==='２０'){
+      for(const invalid of ['0','121','abc'])expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:invalid}}),422)
+    }
+    expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:value}}),201)
     await flush(5);const result=pushesTo(who).filter(p=>p.text.includes('年齢分岐：'));assert.equal(result.length,1);assert.ok(result[0].text.includes(expected))
   }
 })

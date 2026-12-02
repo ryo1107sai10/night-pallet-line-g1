@@ -24,7 +24,7 @@ const pushes=[]
 const line=new LineAPI(async(url,opts)=>{
   switch(new URL(url).pathname){
     case '/v2/oauth/verify':return Response.json({client_id:'1234567890'})
-    case '/v2/bot/info':return Response.json({userId:bot})
+    case '/v2/bot/info':return Response.json({userId:bot,basicId:'@agefixture'})
     case '/v2/bot/message/quota':return Response.json({type:'limited',value:1000})
     case '/v2/bot/message/quota/consumption':return Response.json({totalUsage:0})
     case '/v2/bot/message/push':pushes.push(JSON.parse(opts.body));return Response.json({})
@@ -105,6 +105,14 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   assert.equal(sent(user).length,count,'同じWebhookを二度処理しない')
   await inbound(user,'message','架空駅')
   assert.match(latest(user).text,/ご年齢/)
+  assert.ok(latest(user).text.includes(origin+'/age/'+connection))
+  assert.match(latest(user).text,/年齢を選択（プルダウン）/)
+  const picker=await fetch(base+'/age/'+connection)
+  assert.equal(picker.status,200)
+  assert.equal(picker.headers.get('referrer-policy'),'no-referrer')
+  assert.match(await picker.text(),/id="applicant-age"/)
+  assert.equal(expect(await call('/interview-link/'+connection+'/reissue-info',{cookie:null}),200).chat,'https://line.me/R/oaMessage/%40agefixture')
+  assert.equal((await read('SELECT stage FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2',[connection,keyed(cfg,'interview:'+connection+':'+user)])).rows[0].stage,'age','選択ページを開くだけでは回答を記録しない')
   await inbound(user,'message','二十五歳')
   assert.match(latest(user).text,/数字のみ/)
   await inbound(user,'message','２５')
@@ -178,7 +186,7 @@ test('ブロック解除は共通の型で再開し、専用文面・OFF・明�
   await inbound(customUser,'unfollow');await release(customUser,randomUUID(),false);assert.match(latest(customUser).text,/再開のご案内/,'フラグが不正確でも直前のブロック履歴で解除を識別する')
   await inbound(customUser,'message','応募する');await inbound(customUser,'message','通知なしで応募');assert.equal(latest(customUser).text,customized.unblock.name)
   await inbound(customUser,'message','架空応募者復帰');assert.equal(latest(customUser).text,customized.unblock.station)
-  await inbound(customUser,'message','架空駅');assert.equal(latest(customUser).text,customized.unblock.age)
+  await inbound(customUser,'message','架空駅');assert.ok(latest(customUser).text.startsWith(customized.unblock.age));assert.match(latest(customUser).text,/年齢を選択（プルダウン）/)
   await inbound(customUser,'message','25');assert.match(latest(customUser).text,/再開用の予約/);assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,count+1)
   await inbound(stoppedUser,'follow');await inbound(stoppedUser,'message','全配信停止');const stoppedCount=sent(stoppedUser).length
   await inbound(stoppedUser,'unfollow');await release(stoppedUser);assert.equal(sent(stoppedUser).length,stoppedCount,'明示的な全配信停止を解除だけで変更しない')

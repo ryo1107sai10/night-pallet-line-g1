@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { audit, conflict, Fault, missing, newId, once, purpose, revision, seal, text, unseal, uuid,
   type Actor, type Config, type DB } from './core.js'
 import { channel } from './line.js'
+import {isAgeSelectField} from '../public/interview/age-field.mjs'
+import {parseReportedAge} from '../public/studio/engine.mjs'
 import { lockDispatch } from './dispatch-lock.js'
 import { requireFeature, storeFeatures } from './store-features.js'
 import { emitApplicantEvent } from './applicant-events.js'
@@ -91,6 +93,13 @@ export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:
     const value=Object.hasOwn(data.answers,field.key)?data.answers[field.key]:''
     if(field.required&&!value||field.kind==='text'&&value.length>200||
       field.kind==='choice'&&value&&!field.options.includes(value)||field.kind==='checkbox'&&value&&value!=='yes')throw invalid()
+    // Existing text-style recruitment age fields now appear as a dropdown.
+    // Accept numeric legacy replies as well, but always store a valid age.
+    if(identity.purpose==='recruitment'&&isAgeSelectField(field)&&value){
+      const age=parseReportedAge(value)
+      if(age===null)throw invalid()
+      return {label:field.label,value:String(age)}
+    }
     return {label:field.label,value:field.kind==='checkbox'&&value?'はい':value}
   })
   const id=newId()

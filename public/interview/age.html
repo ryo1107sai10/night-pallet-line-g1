@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>年齢を選択 | Night PRO LINE</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/interview/calendar.css">
+  <script type="module" src="/interview/age.mjs"></script>
+</head>
+<body>
+  <header><div class="header-inner"><span class="brand">Night <strong>PRO LINE</strong></span></div></header>
+  <main class="auth panel">
+    <h1>年齢を選択</h1>
+    <p>現在のご年齢を選んでください。</p>
+    <label for="applicant-age">ご年齢（必須）</label>
+    <select id="applicant-age" name="age" required></select>
+    <p id="age-value" role="status" aria-live="polite" hidden></p>
+    <a id="age-line" class="interview-line-action" hidden>LINEで回答する</a>
+    <p id="age-notice" class="muted" role="status">公式LINEを確認しています。</p>
+    <p class="muted">選んだ年齢がLINEの入力欄に入ります。トーク画面でご自身で送信してください。このページだけでは回答は確定しません。</p>
+    <p class="muted">PCなどでLINEへ戻れない場合は、元のLINEトークに選んだ数字を直接送信してください。</p>
+    <noscript>元のLINEトークに年齢を数字で送信してください。</noscript>
+  </main>
+</body>
+</html>

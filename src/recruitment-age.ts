@@ -1,4 +1,5 @@
 import {parseReportedAge} from '../public/studio/engine.mjs'
+import {isAgeLabel} from '../public/interview/age-field.mjs'
 import {unseal,type Config,type DB} from './core.js'
 
 // Inspect only this applicant's own encrypted recruitment form responses for this
@@ -10,7 +11,7 @@ export async function readApplicantAge(db:DB,cfg:Config,identity:{tenant_id:stri
     try{
       const data=JSON.parse(unseal(cfg,'form-response:'+row.id,row.answers_box)) as {answers?:{label?:string;value?:string}[]}
       if(!Array.isArray(data.answers))return null
-      const fields=data.answers.filter(answer=>typeof answer?.label==='string'&&/^(?:ご)?年齢(?:\(歳\))?$/.test(answer.label.normalize('NFKC').replace(/\s/g,'')))
+      const fields=data.answers.filter(answer=>isAgeLabel(answer?.label))
       if(fields.length)return fields.length===1?parseReportedAge(fields[0].value):null
     }catch{return null}
   }

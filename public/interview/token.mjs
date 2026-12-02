@@ -1,5 +1,6 @@
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import { mountInterview } from './calendar.mjs'
+import { isAgeSelectField, populateAgeSelect } from './age-field.mjs'
 
 // 面談予約ページ（固有トークン方式）: URLの t を引換APIでセッションに交換してから
 // カレンダー・フォーム・通知UIを開く。
@@ -114,7 +115,9 @@ async function showWorkflowForm() {
   for (const field of page.fields) {
     const label = item('label', field.label + (field.required ? '（必須）' : ''))
     let control
-    if (field.kind === 'choice') {
+    if (isAgeSelectField(field)) {
+      control = populateAgeSelect(item('select'))
+    } else if (field.kind === 'choice') {
       const select = item('select')
       select.add(new Option('選択してください', ''))
       for (const option of field.options) select.add(new Option(option, option))

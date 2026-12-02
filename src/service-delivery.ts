@@ -91,7 +91,15 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
     if(!run||!job.body_box)return
     const quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
       run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:undefined
-    return {userKey:contact.user_key,to,body:unseal(cfg,'service:'+job.id,job.body_box),quickReplies}
+    let body=unseal(cfg,'service:'+job.id,job.body_box)
+    // LINE's native chat has no age dropdown. Link to a read-only picker;
+    // only the applicant's own subsequent LINE message records the answer.
+    if(run.stage==='age'){
+      if(cfg.external&&connection.basic_id&&/^@[a-zA-Z0-9_.-]{1,40}$/.test(connection.basic_id))
+        body+='\n\n▼ 年齢を選択（プルダウン）\n'+cfg.origin+'/age/'+connection.id+'\n選択してLINEに戻り、送信してください。\n数字のみの直接送信もできます。'
+      else body+='\n年齢は数字のみで送信してください。'
+    }
+    return {userKey:contact.user_key,to,body,quickReplies}
   }
   if(job.kind==='interview_request'||job.kind==='interview_request_result'){
     const {rows:[r]}=await db.query<{state:string;valid:boolean}>(`SELECT r.state,(r.expires_at>now() AND t.expires_at>now() AND t.revoked_at IS NULL AND t.used_at IS NULL) AS valid

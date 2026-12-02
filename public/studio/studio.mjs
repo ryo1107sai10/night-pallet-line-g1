@@ -1569,7 +1569,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
   function draw(){
     notice.textContent=record.active?'● 公開中'+(record.revision!==record.live_revision+1?' · 未公開の変更あり':''):record.stopped?'○ 停止中（下書き保存済み）':record.revision?'○ 未公開（下書き保存済み）':'○ 未保存（配信していません）'
     const fields=node('div',null,'intake-fields'),preview=node('section',null,'intake-preview'),actions=node('div',null,'intake-actions')
-    const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（数字のみ）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
+    const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（プルダウン）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
     const mark=()=>{changed=true;checked=false;refresh()}
     const isReturn=editorMode==='refollow',alternate=unblockSettings(draft)
     modeTabs.replaceChildren(...[['basic','新規友だち追加'],['refollow','ブロック解除時のステップ']].map(([mode,label])=>{const b=button(label,()=>{if(pending||mode===editorMode)return;editorMode=mode;checked=false;draw()});b.setAttribute('aria-pressed',String(mode===editorMode));return b}))
@@ -1584,6 +1584,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
       for(const [key,title] of steps){
         fields.append(field(title,draft[key],v=>{draft[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}))
         if(key==='age'){
+          fields.append(node('p','LINEの年齢質問には選択ページのリンクが自動で付きます。応募者はプルダウンで年齢を選び、LINEで数値を送信します。','field-hint'))
           const gate=node('section',null,'rule-row age-condition');gate.append(node('strong','年齢で分岐（任意）'),node('p','年齢の回答に応じて、そのまま面談案内に進むか担当者確認に分けます。未確認の方に予約URLを自動送信しません。','field-hint'))
           if(!draft.ageGate)gate.append(button('＋ 年齢で分岐を追加',()=>{draft.ageGate={...defaultAgeGate};changed=true;checked=false;draw()},'age-quick'))
           else{
