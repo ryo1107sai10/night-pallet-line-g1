@@ -306,7 +306,7 @@ async function connectChannel(connection, destination, testerUser, purpose) {
 
 test('段落2: Messaging APIのみの接続がメッセージ方式の確認で接続済みになり、初期設定が完了する', async () => {
   const common = {
-    owner_name: '検収法人', provider_id: 'provider', account_type: 'unverified',
+    owner_name: '検収法人', account_type: 'unverified', // provider ID deliberately omitted
     management_authority: '管理権限を確認済み', channel_secret: channelSecret, token_type: 'console',
   }
   recruit = expect(await post('/stores/' + storeId + '/connections', master, {
@@ -323,6 +323,7 @@ test('段落2: Messaging APIのみの接続がメッセージ方式の確認で�
     .find(item => item.id === recruit)
   assert.ok(!('liff_id' in summaryR) && !('login_id' in summaryR), '接続にLIFF項目が存在しないこと')
   assert.equal(summaryR.status, 'pending')
+  assert.equal(summaryR.provider_id,null,'プロバイダーID未入力でLINEを登録できること')
 
   await connectChannel(recruit, botR, userT, 'recruitment')
   await connectChannel(customer, botC, userTC, 'customer')
