@@ -19,7 +19,7 @@ export const managedCalendarInput=z.strictObject({
   calendar_id:managedCalendarID,
   primary_selection:z.string().min(40).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional(),
 })
-type CalendarChoice={id:string;name:string;can_share:boolean;primary?:true}
+export type CalendarChoice={id:string;name:string;can_share:boolean;primary?:true}
 const primarySelectionContext=(actor:Actor,store:string)=>'calendar-primary-selection:'+actor.tenant_id+':'+store+':'+actor.id
 const primarySelectionTTL=60*60*1000
 const primarySelectionRequired=()=>new Fault(422,'GOOGLE_PRIMARY_SELECTION','メインカレンダーは「Googleからカレンダーを選ぶ」で対象アカウントを選択してから連携してください。')
@@ -140,6 +140,29 @@ export class InterviewGoogle {
     return url.href
   }
 
+  delegatedAuthorization(raw:string,verifier:string){
+    if(!this.configured||!this.settings)throw unavailable()
+    const url=new URL('https://accounts.google.com/o/oauth2/v2/auth')
+    url.search=new URLSearchParams({client_id:this.settings.clientId,redirect_uri:this.redirect,response_type:'code',
+      scope:listScope+' '+scope,access_type:'offline',prompt:'select_account consent',state:'request.'+raw,
+      code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')}).toString()
+    return url.href
+  }
+
+  async exchangeDelegated(code:string,verifier:string,expected:string){
+    const tokens=await this.tokens({code,code_verifier:verifier,grant_type:'authorization_code',redirect_uri:this.redirect})
+    const granted=tokens.scope?.split(' ')
+    if(!tokens.refresh_token||(granted&&(!granted.includes(scope)||!granted.includes(listScope))))
+      throw new Fault(422,'GOOGLE_PERMISSION','Googleでカレンダー一覧と空き時間の参照を許可してください。')
+    const url='https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?fields=id,primary,accessRole'
+    const primary=z.object({id:managedCalendarID,primary:z.literal(true),accessRole:z.literal('owner')}).safeParse(await this.json(url,{headers:{Authorization:'Bearer '+tokens.access_token}}))
+    if(!primary.success||primary.data.id!==expected)
+      throw new Fault(422,'GOOGLE_ACCOUNT_MISMATCH','指定されたGoogleアカウントではありません。元の依頼リンクから正しいアカウントを選んでください。')
+    const calendars=(await this.listCalendars(tokens.access_token)).filter(c=>c.can_share)
+    if(!calendars.length||!calendars.some(c=>c.primary&&c.id===expected))throw unavailable()
+    return {refresh:tokens.refresh_token,calendars}
+  }
+
   private async json(url:string,options:RequestInit){
     try{
       const response=await this.request(url,{...options,redirect:'error',signal:AbortSignal.timeout(3200)})
@@ -191,6 +214,10 @@ export class InterviewGoogle {
     // request access to event details, write access or calendar permissions.
     const tokens=await this.tokens({code,code_verifier:verifier,grant_type:'authorization_code',redirect_uri:this.redirect})
     if(tokens.scope&&!tokens.scope.split(' ').includes(listScope))throw new Fault(422,'GOOGLE_PERMISSION','Googleでカレンダー一覧の表示を許可してください。')
+    return this.listCalendars(tokens.access_token)
+  }
+
+  private async listCalendars(access:string){
     const calendars=new Map<string,CalendarChoice>()
     let pageToken:string|undefined
     for(let page=0;page<8;page++){
@@ -199,7 +226,7 @@ export class InterviewGoogle {
       url.searchParams.set('showHidden','true')
       url.searchParams.set('fields','nextPageToken,items(id,summary,summaryOverride,primary,accessRole)')
       if(pageToken)url.searchParams.set('pageToken',pageToken)
-      const data=await this.json(url.href,{headers:{Authorization:'Bearer '+tokens.access_token}})
+      const data=await this.json(url.href,{headers:{Authorization:'Bearer '+access}})
       const parsed=z.object({nextPageToken:z.string().optional(),items:z.array(z.object({
         id:z.string(),summary:z.string().optional(),summaryOverride:z.string().optional(),primary:z.boolean().optional(),accessRole:z.string()
       })).optional()}).safeParse(data)
@@ -412,6 +439,35 @@ async function saveManagedCalendar(db:DB,actor:Actor,store:string,calendar:strin
       linked_by=excluded.linked_by,linked_at=clock_timestamp(),freebusy_via_oauth=excluded.freebusy_via_oauth`,[store,actor.tenant_id,calendar,actor.id,direct])
   }catch(error){if((error as {code?:string}).code==='23505')throw sharedConflict();throw error}
 }
+// External recipients have only a scoped, expiring capability, not a staff
+// session. The caller verifies the request issuer, account, and selected
+// calendar before invoking this same transactional connection logic.
+export async function linkDelegatedCalendar(db:DB,cfg:Config,actor:Actor,store:string,calendar:string,refresh:string,google:InterviewGoogle,wantWrite:boolean){
+  if(actor.role!=='admin')throw forbidden()
+  await lockDispatch(db,actor.tenant_id)
+  await requireFeature(db,store,'google_calendar_enabled')
+  const {previous,credential}=await checkManagedSwitch(db,store,calendar,google)
+  if(credential?.write_granted)throw new Fault(409,'GOOGLE_SHARED_CALENDAR','現在の予定書き込み連携はこの依頼から変更できません。管理会社にご確認ください。')
+  // Verify the new credentials and preserve previous write access if the same
+  // calendar was already in use. No database change until checks pass.
+  const sealed:CalendarCredential={calendar_id:calendar,refresh_box:seal(cfg,boxContext(actor.tenant_id,store),refresh),tenant_id:actor.tenant_id,store_id:store,write_granted:false}
+  const now=Date.now()
+  await google.busy(sealed,{starts_at:new Date(now),ends_at:new Date(now+day)})
+  const needsWrite=wantWrite||!!(previous?.calendar_id===calendar&&previous.write_granted)
+  if(needsWrite){
+    try{if(!await google.managedWriterGranted(calendar))throw unavailable()}
+    catch{throw new Fault(422,'GOOGLE_SHARED_WRITE_PERMISSION','Googleで指定された共有先に予定の変更権限を設定してから、もう一度連携してください。')}
+  }
+  await saveManagedCalendar(db,actor,store,calendar,true)
+  await db.query(`INSERT INTO interview_google_calendar(store_id,tenant_id,calendar_id,refresh_box,write_granted)
+    VALUES($1,$2,$3,$4,false) ON CONFLICT (store_id) DO UPDATE SET calendar_id=excluded.calendar_id,
+      refresh_box=excluded.refresh_box,write_granted=false`,[store,actor.tenant_id,calendar,sealed.refresh_box])
+  if(needsWrite)await enableManagedCalendarWrite(db,actor,store,google)
+  await db.query('DELETE FROM interview_google_session WHERE store_id=$1',[store])
+  await audit(db,actor.tenant_id,store,actor.id,'interview.google.delegated.link',store)
+  return {connected:true,write_granted:needsWrite}
+}
+
 export async function beginPrimaryCalendarLink(db:DB,cfg:Config,actor:Actor,store:string,calendar:string,google:InterviewGoogle,proof?:string){
   if(actor.role!=='admin')throw forbidden()
   await lockDispatch(db,actor.tenant_id)

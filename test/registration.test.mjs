@@ -608,7 +608,7 @@ test('監督者専用LINE初期化：店舗・予約・履歴を残し旧受付�
 })
 
 test('本番ヘルスチェックは必要なDB更新が未適用なら失敗する',async()=>{
-  const latest='058_line_connection_reset'
+  const latest='059_google_calendar_invites'
   const healthy=await send('/api/health')
   assert.equal(healthy.status,200)
   await owner.query('DELETE FROM night.schema_migration WHERE version=$1',[latest])

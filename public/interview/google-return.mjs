@@ -1,3 +1,4 @@
+import {finishReturn} from './calendar-connect-ui.mjs'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {returnWorkspace,forgetReturnWorkspace} from '/static/workspace-path.mjs'
 import {drawCalendarPicker} from './google-picker.mjs'
@@ -9,6 +10,11 @@ const oauthError=params.get('error')
 const back=document.querySelector('#back-to-staff')
 const status=document.querySelector('#google-status')
 const valid=extra===undefined&&/^[a-f0-9-]{36}$/i.test(store)&&/^[A-Za-z0-9_-]{43}$/.test(state)
+if(params.get('state')?.startsWith('request.')){
+  back.hidden=true
+  const picker=document.querySelector('#google-picker');picker.hidden=false
+  await finishReturn(status,picker,params.get('state').slice(8),code,oauthError)
+}else{
 const workspace=returnWorkspace('google',store)
 if(valid)back.href=workspace+'/interview/staff.html?store='+encodeURIComponent(store)
 try{
@@ -42,3 +48,5 @@ try{
     }})
   }else{forgetReturnWorkspace('google');location.replace(back.href+'&google=connected#availability')}
 }catch(error){status.textContent=error.message+' 面談枠の管理に戻り、URL・IDから連携する方法もご利用ください。'}
+
+}

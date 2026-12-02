@@ -52,7 +52,7 @@ export function createAgencyGuide(root,{storeName,storeId,info,journey,step,onSt
     const saved=box('この店舗のステップ',`${journey.counts?.drafts??0}件作成済み ／ ${journey.counts?.published??0}件公開中。下書き保存の段階では配信されません。`);saved.append(actions(link('作成済みのステップを確認する',studio)));body.append(saved)
   }else if(current.number===3){
     body.append(el('p','面談の受付時間・曜日・会場を設定します。基本は対面、18:00〜24:00の30分枠です。','guide-intro'))
-    for(const [id,title,description,hash,label] of [['calendar','1. Googleカレンダー','店舗専用カレンダーを連携すると、予定と重なる枠には予約できません。','#availability','Googleカレンダーを連携する'],['slots','2. 受付時間・面談枠','受付開始・終了、面談会場を決めて、受付曜日を選び面談枠をまとめて公開します。','#slot-batch','面談枠を作成する']]){const s=box(title,description);s.append(badge(ready(journey,id)?'設定確認済み':check(journey,id)?.detail??'未設定',ready(journey,id)),actions(link(label,calendar+hash,true)));body.append(s)}
+    for(const [id,title,description,hash,label] of [['calendar','1. Googleカレンダー','店舗専用カレンダーを連携すると、予定と重なる枠には予約できません。','#availability','Googleカレンダーを連携する'],['slots','2. 受付時間・面談枠','受付開始・終了、面談会場を決めて、受付曜日を選び面談枠をまとめて公開します。','#slot-batch','面談枠を作成する']]){const s=box(title,description);s.append(badge(ready(journey,id)?'設定確認済み':check(journey,id)?.detail??'未設定',ready(journey,id)),actions(link(label,calendar+hash,true),...(id==='calendar'?[link('店舗責任者に連携を依頼する','/calendar-setup/'+q)]:[])));body.append(s)}
     const more=box('受付時間の変更・予約したくない時間・予約一覧','Googleの予定以外にも任意の受付停止時間を追加できます。');more.append(actions(link('受付時間を変更する',calendar+'#interview-hours'),link('面談予約の管理を開く',calendar)));body.append(more)
   }else if(current.number===4){
     body.append(el('p','通常は自動タグの初期設定で使えます。タグを1つずつ手作業で設定する必要はありません。','guide-intro'))

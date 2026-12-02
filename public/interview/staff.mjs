@@ -130,6 +130,9 @@ async function show(){
         location.assign(result.url)
       }
     },
+    issueCalendarRequest:async input=>api(availabilityPath+'/google/request','POST',input),
+    revokeCalendarRequest:async()=>api(availabilityPath+'/google/request','DELETE',{}),
+    reloadCalendarRequest:async()=>{const state=await api(availabilityPath);if(state.calendar_request?.status==='completed')await refresh('Googleカレンダー連携が完了しました。');return state.calendar_request},
     connectShared:async calendar_id=>{
       await api(availabilityPath+'/google/shared','POST',{calendar_id})
       await refresh('Googleカレンダーの共有と空き時間を確認しました。')

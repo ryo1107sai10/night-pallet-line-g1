@@ -958,6 +958,8 @@ async function render() {
   history.replaceState(null,'',url)
   const storeQuery = store ? '?store='+encodeURIComponent(store.id) : ''
   $('#manage-interviews').href = workspacePath('/interview/staff.html'+storeQuery)
+  $('#manage-calendar-request').href=workspacePath('/calendar-setup/'+storeQuery)
+  $('#manage-calendar-request').hidden=!admin
   $('#manage-operations').href = workspacePath('/operations/'+storeQuery)
   $('#manage-workflows').href = workspacePath('/workflows/'+storeQuery)
   $('#manage-tags').href = workspacePath('/workflows/'+storeQuery+(storeQuery?'&':'?')+'use=recruitment&tab=tags')

@@ -210,6 +210,7 @@ try{
       $('agency-line-link').href='/agency-line/'+query
       $('agency-studio').href='/studio/'+query
       $('agency-calendar').href='/interview/staff.html'+query
+      $('agency-calendar-request').href='/calendar-setup/'+query
       $('agency-inbox').href='/workflows/'+query+'&use=recruitment'
       $('agency-form-editor').href='/workflows/'+query+'&use=recruitment&tab=forms'
       $('agency-tag-manager').href='/workflows/'+query+'&use=recruitment&tab=tags'

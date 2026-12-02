@@ -1,3 +1,4 @@
+import {calendarRequestPath,calendarRequestInput,calendarRequestToken,calendarRequestReturn,calendarRequestChoice,calendarRequestStatus,issueCalendarRequest,revokeCalendarRequest,readCalendarRequest,startCalendarRequest,claimCalendarRequest,finishCalendarRequestDiscovery,readCalendarPicker,completeCalendarRequest,calendarRequestCookie} from './calendar-link-request.js'
 import {requestInterviewAction, requestStatus, interviewAbuseOverview, setInterviewRestriction} from './interview-confirmation.js'
 import {agencyRegistrationInput,directoryInviteInput,createAgencyRegistration,directoryTeam,issueDirectoryInvite,approveDirectoryMaster} from './agency-directory.js'
 import {agencyJourney} from './agency-journey.js'
@@ -19,7 +20,7 @@ import type pg from 'pg'
 import { z } from 'zod'
 import {
   type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, missing, email, looseId, newId, once, purpose, revision,
-  route, scope, text, tx, uuid,
+  route, scope, text, tx, uuid, opaque,
 } from './core.js'
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
   requireAdmin, sessionCookie, storeAccess, storeList } from './auth.js'
@@ -155,6 +156,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     workspace.use(path,staffPage,express.static(here('../public/'+section),{index:false,redirect:false}))
   }
   workspace.get('/interview/staff.html',staffPage,(_req,res)=>res.sendFile(here('../public/interview/staff.html')))
+  workspace.get('/calendar-setup/',staffPage,(_req,res)=>res.sendFile(here('../public/interview/calendar-setup.html')))
   for (const page of ['google-return.html','guest.html','token.html']) {
     app.get('/interview/'+page,(_req,res)=>res.sendFile(here('../public/interview/'+page)))
   }
@@ -170,6 +172,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     else next()
   })
   app.get(['/api/health','/healthz'],async(_req,res)=>{ await assertSchemaCurrent(pool);res.json({status:'ok'}) })
+  app.get(calendarRequestPath,(_req,res)=>res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/interview/calendar-connect.html')))
   app.get('/about/',(_req,res)=>res.sendFile(here('../public/about.html')))
   app.get('/privacy/',(_req,res)=>res.sendFile(here('../public/privacy.html')))
   app.get('/',(_req,res)=>{
@@ -881,7 +884,51 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.patch('/stores/:store/interviews/hours',interviewStaff((db,actor,req)=>
     saveInterviewHours(db,actor,idOf(req,'store'),interviewHours.parse(req.body))))
   const availability='/stores/:store/interviews/availability'
-  api.get(availability,interviewStaff((db,actor,req)=>availabilityOverview(db,idOf(req,'store'),google,actor.role==='admin')))
+  api.get(availability,interviewStaff(async(db,actor,req)=>{
+    const store=idOf(req,'store')
+    return {...await availabilityOverview(db,store,google,actor.role==='admin'),
+      ...(actor.role==='admin'?{calendar_request:await calendarRequestStatus(db,cfg,actor,store)}:{})}
+  }))
+  api.post(availability+'/google/request',interviewStaff((db,actor,req)=>
+    issueCalendarRequest(db,cfg,actor,idOf(req,'store'),google,calendarRequestInput.parse(req.body)),201))
+  api.delete(availability+'/google/request',interviewStaff((db,actor,req)=>
+    revokeCalendarRequest(db,actor,idOf(req,'store'))))
+  // Recipient-only public endpoints. The Google grant is never used as a
+  // general Night PRO LINE login or a store management session.
+  const calendarBrowser=(req:Request)=>{const parsed=opaque.safeParse(cookie(req,'night_calendar_request'));if(!parsed.success)throw new Fault(410,'CALENDAR_REQUEST_EXPIRED','認証したブラウザーで依頼リンクを開き直してください。');return parsed.data}
+  api.post('/calendar-connect/info',async(req,res)=>{
+    if(scoped(req))throw forbidden()
+    await gate(pool,cfg,'calendar-request-info:'+address(req),90)
+    res.json(await tx(pool,db=>readCalendarRequest(db,google,calendarRequestToken.parse(req.body).token)))
+  })
+  api.post('/calendar-connect/start',async(req,res)=>{
+    if(scoped(req))throw forbidden()
+    const {token}=calendarRequestToken.parse(req.body)
+    await gate(pool,cfg,'calendar-request-start:'+address(req),40)
+    await gate(pool,cfg,'calendar-request-token:'+token,12)
+    const result=await tx(pool,db=>startCalendarRequest(db,cfg,google,token))
+    res.set('Set-Cookie',calendarRequestCookie(cfg,result.browser)).json({url:result.url})
+  })
+  api.post('/calendar-connect/return',async(req,res)=>{
+    if(scoped(req))throw forbidden()
+    const browser=calendarBrowser(req),{state,code}=calendarRequestReturn.parse(req.body)
+    await gate(pool,cfg,'calendar-request-return:'+address(req),60)
+    const claimed=await tx(pool,db=>claimCalendarRequest(db,cfg,google,state,browser))
+    const pending=await google.exchangeDelegated(code,claimed.verifier,claimed.expected)
+    res.json(await tx(pool,db=>finishCalendarRequestDiscovery(db,cfg,google,state,browser,pending)))
+  })
+  api.post('/calendar-connect/picker',async(req,res)=>{
+    if(scoped(req))throw forbidden()
+    await gate(pool,cfg,'calendar-request-picker:'+address(req),90)
+    res.json(await tx(pool,db=>readCalendarPicker(db,cfg,google,calendarBrowser(req))))
+  })
+  api.post('/calendar-connect/complete',async(req,res)=>{
+    if(scoped(req))throw forbidden()
+    const browser=calendarBrowser(req),{choice}=calendarRequestChoice.parse(req.body)
+    await gate(pool,cfg,'calendar-request-complete:'+address(req),60)
+    const result=await tx(pool,db=>completeCalendarRequest(db,cfg,google,browser,choice))
+    res.set('Set-Cookie',calendarRequestCookie(cfg)).json(result)
+  })
   api.post(availability+'/blocks',interviewStaff((db,actor,req)=>
     addBlock(db,cfg,actor,idOf(req,'store'),keyOf(req),blockInput.parse(req.body)),201))
   api.delete(availability+'/blocks/:block',interviewStaff((db,actor,req)=>
