@@ -9,7 +9,7 @@
     "build": "tsc",
     "setup": "node --env-file-if-exists=.env dist/setup.js",
     "local": "node --env-file-if-exists=.env dist/local.js",
-    "test:browser": "npm run build && node test/browser/app-smoke.mjs && node test/browser/interview-smoke.mjs && node test/browser/google-smoke.mjs",
+    "test:browser": "npm run build && node test/browser/workspace-scroll.mjs && node test/browser/app-smoke.mjs && node test/browser/interview-smoke.mjs && node test/browser/google-smoke.mjs",
     "verify:release": "npm test && npm run test:browser && npm audit --audit-level=high && python3 scripts/build-operation-manual.py --check-only"
   },
   "type": "module",
