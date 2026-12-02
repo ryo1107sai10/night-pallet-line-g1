@@ -235,7 +235,7 @@ async function inspectJob(db:DB,cfg:Config,credential:string|undefined,p:Actor,j
   // Re-check the actual supervised tenant relation and current store each time, not just the stored job.
   const {actor,store}=await target(db,credential,p,job)
   const features=await storeFeatures(db,store.id)
-  const {rows:channels}=await db.query<{id:string;label:string;basic_id:string|null}>("SELECT id,label,basic_id FROM channel WHERE store_id=$1 AND purpose='recruitment' ORDER BY label,id",[store.id])
+  const {rows:channels}=await db.query<{id:string;label:string;basic_id:string|null}>("SELECT id,label,basic_id FROM channel WHERE store_id=$1 AND disconnected_at IS NULL AND purpose='recruitment' ORDER BY label,id",[store.id])
   const chosen=channels.find(c=>c.id===job.connection_id)??(channels.length===1?channels[0]:undefined)
   const line=chosen?(await connectionProgress(db,chosen.id)).some(c=>c.id===chosen.id&&c.verified):false
   const {rows:[calendar]}=await db.query<{connected:boolean}>(`SELECT EXISTS(SELECT 1 FROM interview_google_calendar WHERE store_id=$1)

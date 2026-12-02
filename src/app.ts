@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import type pg from 'pg'
 import { z } from 'zod'
 import {
-  type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, email, newId, once, purpose, revision,
+  type Actor, type Config, type DB, Fault, audit, automationForStore, automationForRoute, automationForScopedStore, conflict, forbidden, missing, email, newId, once, purpose, revision,
   route, scope, text, tx, uuid,
 } from './core.js'
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
@@ -653,6 +653,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     return action(db,actor,req)
   },status)
   const requireAgencyManualConnection=(actor:Actor,c:Awaited<ReturnType<typeof channel>>)=>{
+    if(c.disconnected_at)throw missing()
     if(actor.agency&&(c.module_channel_id||c.purpose!=='recruitment'))throw forbidden()
   }
   const withChannel = (action: (db:DB,actor:Actor,req:Request,c:Awaited<ReturnType<typeof channel>>)=>Promise<unknown>,
@@ -1166,7 +1167,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     const store=idOf(req,'store')
     await lockDispatch(db,actor.tenant_id)
     // 既存の顧客・兼用LINEを自動配信対象へ切り替える権限までは委任しない。
-    if(settings.enabled&&(await db.query("SELECT 1 FROM channel WHERE purpose<>'recruitment' LIMIT 1")).rowCount)throw forbidden()
+    if(settings.enabled&&(await db.query("SELECT 1 FROM channel WHERE disconnected_at IS NULL AND purpose<>'recruitment' LIMIT 1")).rowCount)throw forbidden()
     return updateAutomation(db,cfg,actor,store,settings)
   }))
 
@@ -1225,7 +1226,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     }))
   })
   api.get(channels,inStore(async(db,_actor,req)=>{
-    const { rows } = await db.query<{id:string}>('SELECT id FROM channel WHERE store_id=$1 ORDER BY label',[idOf(req,'store')])
+    const { rows } = await db.query<{id:string}>('SELECT id FROM channel WHERE store_id=$1 AND disconnected_at IS NULL ORDER BY label',[idOf(req,'store')])
     return Promise.all(rows.map(async row=>summary(db,cfg,await channel(db,row.id))))
   }))
   api.post(channels,inStore(async(db,actor,req)=>{
@@ -1242,6 +1243,48 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       return created
     })
   },true,201))
+  // A disconnected LINE account is archived rather than deleted, so confirmed
+  // reservations and audit history remain intact. The next registration gets a new ID.
+  api.get(channels+'/disconnected',inStore(async(db,actor,req)=>{
+    requireSupervisor(actor)
+    const {rows}=await db.query(`SELECT id,label,basic_id,disconnected_at FROM channel
+      WHERE store_id=$1 AND disconnected_at IS NOT NULL ORDER BY disconnected_at DESC LIMIT 100`,[idOf(req,'store')])
+    return rows
+  }))
+  api.post(connection+'/reset',withChannel(async(db,actor,req,c)=>{
+    requireSupervisor(actor)
+    requireAdmin(actor)
+    if(c.store_id!==idOf(req,'store'))throw missing()
+    const data=z.strictObject({revision,reason:text(200),confirmation:z.literal('連携解除')}).parse(req.body)
+    await lockDispatch(db,actor.tenant_id)
+    const fresh=await channel(db,c.id)
+    if(fresh.disconnected_at)throw missing()
+    const result=await setStop(db,actor,'channel',fresh.id,true,data.revision,data.reason,fresh.store_id)
+    const args=[fresh.id]
+    await db.query(`UPDATE channel SET disconnected_at=now(),credentials=NULL,checks='{}',
+      generation=generation+1,revision=revision+1,
+      module_status=CASE WHEN module_status IS NULL THEN NULL ELSE 'detached' END
+      WHERE id=$1`,args)
+    await db.query(`UPDATE channel_route SET disconnected_at=now()
+      WHERE id=$1 AND tenant_id=$2 AND store_id=$3`,[fresh.id,fresh.tenant_id,fresh.store_id])
+    await db.query("UPDATE interview_slot SET published=false,revision=revision+1 WHERE channel_id=$1 AND published",args)
+    await db.query("UPDATE interview_recurring_rule SET enabled=false,revision=revision+1 WHERE channel_id=$1 AND enabled",args)
+    await db.query("UPDATE interview_line_request SET state='expired',payload_box=NULL,resolved_at=now() WHERE channel_id=$1 AND state='pending'",args)
+    await db.query("UPDATE interview_link_token SET revoked_at=now() WHERE channel_id=$1 AND revoked_at IS NULL",args)
+    await db.query("UPDATE link_token SET revoked_at=now() WHERE channel_id=$1 AND revoked_at IS NULL",args)
+    await db.query("DELETE FROM interview_session WHERE channel_id=$1",args)
+    await db.query("DELETE FROM line_module_session WHERE store_id=$2 AND (connection_id=$1 OR bot_user_id=$3)",[fresh.id,fresh.store_id,fresh.bot_user_id])
+    await db.query("UPDATE line_onboarding SET connection_id=NULL,revision=revision+1 WHERE connection_id=$1",args)
+    await db.query("UPDATE store_setup SET completed_at=NULL,revision=revision+1,updated_at=now() WHERE store_id=$1 AND completed_at IS NOT NULL",[fresh.store_id])
+    await db.query("UPDATE recruitment_intake SET live=NULL,live_revision=NULL,live_at=NULL,revision=revision+1 WHERE channel_id=$1 AND live IS NOT NULL",args)
+    await db.query("UPDATE scenario SET stopped=true,revision=revision+1 WHERE channel_id=$1 AND NOT stopped",args)
+    await db.query("UPDATE workflow_form SET published=false,revision=revision+1 WHERE channel_id=$1 AND published",args)
+    await db.query("UPDATE workflow_source SET active=false WHERE channel_id=$1 AND active",args)
+    await db.query("UPDATE webhook_event SET processed_at=now(),recipient_box=NULL,intake_phrase_box=NULL WHERE channel_id=$1 AND processed_at IS NULL",args)
+    await audit(db,actor.tenant_id,fresh.store_id,actor.id,'line.disconnect_reset',fresh.id,data.reason,
+      {cancelled:result.cancelled,in_flight:result.in_flight})
+    return {disconnected:true,cancelled:result.cancelled,in_flight:result.in_flight}
+  }))
   api.patch(connection+'/credentials',withChannel(async(db,actor,req,c)=>{
     await lockDispatch(db,actor.tenant_id)
     await replaceCredentials(db,cfg,actor,c,replaceCredentialsSchema.parse(req.body))

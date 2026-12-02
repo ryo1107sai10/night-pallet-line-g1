@@ -48,8 +48,8 @@ export type Channel = Route & {
   credentials: string | null; checks: Checks; stopped: boolean; revision: number; generation: number;
   basic_id:string|null; module_status:'attached'|'active'|'standby'|'detached'|'suspended'|null; module_status_at:Date|null;
 }
-type ConnectionState = Pick<Channel,'module_channel_id'|'module_status'|'checks'>
-export const channelTestReady = (c:ConnectionState) => !!(c.checks.ownership_verified && c.checks.token_verified && c.checks.webhook_verified &&
+type ConnectionState = Pick<Channel,'module_channel_id'|'module_status'|'checks'|'disconnected_at'>
+export const channelTestReady = (c:ConnectionState) => !c.disconnected_at && !!(c.checks.ownership_verified && c.checks.token_verified && c.checks.webhook_verified &&
   (c.module_channel_id ? c.module_status==='active' :
     c.checks.provider_verified && c.checks.redelivery_enabled && c.checks.auto_reply_checked))
 export const testDeliveryConfirmed = (c:ConnectionState) => channelTestReady(c) && c.checks.delivery_confirmed===true
@@ -83,6 +83,7 @@ export async function channel(db: DB, id: string) {
 
 const secretContext = (c: Pick<Route,'tenant_id'|'store_id'|'id'>) => `line:${c.tenant_id}:${c.store_id}:${c.id}`
 export function channelCredentials(cfg: Config, c: Channel):SendCredentials {
+  if (c.disconnected_at) throw missing()
   if (c.module_channel_id) {
     const module = requireModule(cfg)
     if (c.module_channel_id!==module.id) throw lineUnavailable()
@@ -143,6 +144,7 @@ export async function evidence(db:DB,c:Channel) {
 }
 
 function verifiedConnection(c:ConnectionState,checks:Checks & Evidence) {
+  if (c.disconnected_at) return false
   if (c.module_channel_id) return messagingReady(c) && checks.receive_verified && checks.send_accepted
   const base = ['ownership_verified','provider_verified','redelivery_enabled','auto_reply_checked','non_developer',
     'token_verified','webhook_verified','receive_verified','send_accepted','delivery_confirmed']
@@ -155,7 +157,7 @@ export async function connectionProgress(db:DB,connection?:string) {
   const {rows}=await db.query<ConnectionState & Evidence & {id:string;store_id:string}>(`SELECT
     c.id,c.store_id,c.checks,c.module_status,r.module_channel_id,${evidenceColumns}
     FROM channel c JOIN channel_route r ON r.id=c.id
-    WHERE ($1::uuid IS NULL OR c.id=$1) ORDER BY c.label,c.id`,[connection ?? null])
+    WHERE c.disconnected_at IS NULL AND ($1::uuid IS NULL OR c.id=$1) ORDER BY c.label,c.id`,[connection ?? null])
   return rows.map(({id,store_id,...state})=>({id,store_id,verified:verifiedConnection(state,{...state.checks,...state})}))
 }
 
@@ -342,6 +344,7 @@ export async function receiveWebhook(pool:pg.Pool,cfg:Config,id:string,raw:Buffe
     await scope(db,r.tenant_id,r.store_id)
     await lockDispatch(db,r.tenant_id)
     const c=await channel(db,id)
+    if(c.disconnected_at) return
     const cred=channelCredentials(cfg,c)
     if ('module' in cred) throw signatureError()
     const payload=decodeWebhook(raw,signature,cred.channel_secret)
@@ -355,12 +358,13 @@ export async function receiveModuleWebhook(pool:pg.Pool,cfg:Config,raw:Buffer,si
   const payload=decodeWebhook(raw,signature,module.secret)
   if (!payload.events.length) return
   return tx(pool,async db=>{
-    const {rows:[r]}=await db.query<Route>('SELECT * FROM channel_route WHERE module_channel_id=$1 AND module_bot_id=$2',
+    const {rows:[r]}=await db.query<Route>('SELECT * FROM channel_route WHERE module_channel_id=$1 AND module_bot_id=$2 AND disconnected_at IS NULL',
       [module.id,payload.destination])
     if (!r) return
     await scope(db,r.tenant_id,r.store_id)
     await lockDispatch(db,r.tenant_id)
     const c=await channel(db,r.id)
+    if(c.disconnected_at) return
     const inbox=await inboxEnabled(db,c.store_id)
     const events=payload.events.sort((a,b)=>a.timestamp-b.timestamp)
     let requestedLink=false

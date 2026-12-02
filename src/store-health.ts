@@ -27,7 +27,7 @@ async function healthRows(db:DB,tenant:string,only:string){
  (s.stopped OR t.stopped) AS stopped,s.auto_enabled,s.contract_active,s.eligible_at IS NOT NULL AS eligible,s.auto_enabled_at IS NOT NULL AS auto_started,
  s.forms_enabled,s.recruitment_enabled,s.interviews_enabled,s.google_calendar_enabled,s.token_interviews_enabled,s.reminders_enabled,
  coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'label',c.label,'basic_id',c.basic_id,'stopped',c.stopped,'revision',c.revision,'generation',c.generation,'purpose',c.purpose) ORDER BY c.id)
-   FROM channel c WHERE c.store_id=s.id AND c.purpose IN ('recruitment','shared')),'[]') AS channels,
+   FROM channel c WHERE c.store_id=s.id AND c.disconnected_at IS NULL AND c.purpose IN ('recruitment','shared')),'[]') AS channels,
  (SELECT count(*)::int FROM workflow_form f JOIN channel c ON c.id=f.channel_id WHERE f.store_id=s.id AND f.purpose='recruitment' AND f.published AND NOT c.stopped) AS forms,
  (SELECT count(*)::int FROM scenario q JOIN scenario_version v ON v.scenario_id=q.id AND v.version=q.published_version
    JOIN channel c ON c.id=q.channel_id WHERE q.store_id=s.id AND NOT q.stopped AND NOT c.stopped AND v.graph->>'purpose'='recruitment') AS scenarios,

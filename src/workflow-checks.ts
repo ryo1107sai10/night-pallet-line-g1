@@ -7,7 +7,7 @@ import type { WorkflowSubject } from './forms.js'
 export async function workflowChecks(db:DB,cfg:Config,store:string,use:WorkflowSubject['purpose'],google:InterviewGoogle) {
   const flags=await storeFeatures(db,store)
   const checks:{section:string;text:string}[]=[]
-  const {rows:channels}=await db.query<{id:string}>(`SELECT id FROM channel WHERE purpose IN ($1,'shared')`,[use])
+  const {rows:channels}=await db.query<{id:string}>(`SELECT id FROM channel WHERE disconnected_at IS NULL AND purpose IN ($1,'shared')`,[use])
   let connected=0
   for(const row of channels){
     const connection=await channel(db,row.id)

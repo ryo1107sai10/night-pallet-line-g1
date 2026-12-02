@@ -76,7 +76,7 @@ const guestUnauthorized=()=>new Fault(401,'INTERVIEW_SESSION','予約ページ�
 
 async function recruitmentConnection(db:DB,id:string) {
   const c=await channel(db,id)
-  if (c.purpose==='customer') throw missing()
+  if (c.disconnected_at || c.purpose==='customer') throw missing()
   return c
 }
 
@@ -107,7 +107,7 @@ export async function interviewApplicant(db:DB,credential:string|undefined,write
   const {rows:[applicant]}=await db.query<Applicant>(`SELECT s.tenant_id,s.store_id,s.channel_id,s.applicant_key,s.link_token_hash
     FROM interview_session s JOIN channel c ON c.id=s.channel_id AND (s.audience='guest' OR c.generation=s.generation)
     WHERE s.token_hash=$1 AND s.channel_id=$2 AND s.audience=ANY($3) AND s.expires_at>now()
-      AND c.purpose<>'customer' AND (s.audience='guest' OR NOT c.stopped)
+      AND c.disconnected_at IS NULL AND c.purpose<>'customer' AND (s.audience='guest' OR NOT c.stopped)
       AND (s.audience='guest' OR $4::boolean OR EXISTS(SELECT 1 FROM interview_link_token t WHERE t.token_hash=s.link_token_hash
         AND t.channel_id=s.channel_id AND t.applicant_key=s.applicant_key AND t.generation=s.generation
         AND t.revoked_at IS NULL AND t.used_at IS NULL AND t.expires_at>now()))`,
@@ -170,11 +170,11 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
   const location=await locationFor(db,store)
   const features=await storeFeatures(db,store)
   const hosts=features.interviewers_enabled?await hostsFor(db,store):[]
-  const {rows:channels}=await db.query("SELECT id,label FROM channel WHERE store_id=$1 AND purpose<>'customer' ORDER BY label",[store])
+  const {rows:channels}=await db.query("SELECT id,label FROM channel WHERE store_id=$1 AND disconnected_at IS NULL AND purpose<>'customer' ORDER BY label",[store])
   const {rows:recurring}=await db.query(`SELECT r.channel_id,c.label AS channel_label,r.host_id,r.first_day::text,r.next_day::text,
     r.weekdays,r.start_minute,r.end_minute,r.minutes,r.enabled,r.revision,r.last_status
-    FROM interview_recurring_rule r JOIN channel c ON c.id=r.channel_id WHERE r.store_id=$1 ORDER BY c.label`,[store])
-  const {rows:slots}=await db.query(`SELECT f.*,c.label AS channel_label,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
+    FROM interview_recurring_rule r JOIN channel c ON c.id=r.channel_id WHERE r.store_id=$1 AND c.disconnected_at IS NULL ORDER BY c.label`,[store])
+  const {rows:slots}=await db.query(`SELECT f.*,c.label AS channel_label,c.disconnected_at AS line_disconnected_at,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
     CASE WHEN b.guest_email_box IS NULL THEN b.applicant_key END AS applicant_key,
     a.blocked_at AS applicant_blocked_at,
     CASE WHEN b.arrival_confirmed_revision=b.revision THEN b.arrival_confirmed_at END AS arrival_confirmed_at,
@@ -183,7 +183,7 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
     LEFT JOIN interview_booking b ON b.slot_id=f.id AND b.status='confirmed'
     LEFT JOIN interview_host h ON h.id=f.host_id LEFT JOIN interview_google_sync g ON g.booking_id=b.id
     LEFT JOIN interview_abuse_control a ON a.channel_id=b.channel_id AND a.applicant_key=b.applicant_key
-    WHERE f.store_id=$1 AND f.ends_at>now()-interval '1 day' AND (f.method='onsite' OR b.id IS NOT NULL)
+    WHERE f.store_id=$1 AND (c.disconnected_at IS NULL OR b.id IS NOT NULL) AND f.ends_at>now()-interval '1 day' AND (f.method='onsite' OR b.id IS NOT NULL)
     ORDER BY f.starts_at LIMIT 500`,[store])
   const holiday=await holidayStatuses(db,location,slots)
   const candidates=slots.filter(slot=>!slot.booking_id&&slot.published&&+slot.ends_at>Date.now()&&!holiday(slot))
@@ -502,10 +502,11 @@ async function checkOverlap(db:DB,store:string,start:Date,end:Date,host:string|n
 
 export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,id:string,input:z.infer<typeof interviewVisibility>) {
   await lockDispatch(db,actor.tenant_id)
-  const {rows:[slot]}=await db.query<Range>('SELECT * FROM interview_slot WHERE id=$1 AND store_id=$2 FOR UPDATE',[id,store])
+  const {rows:[slot]}=await db.query<Range&{channel_id:string}>('SELECT * FROM interview_slot WHERE id=$1 AND store_id=$2 FOR UPDATE',[id,store])
   if (!slot) throw missing()
   if (slot.revision!==input.revision) throw conflict()
   if (input.published) {
+    await recruitmentConnection(db,slot.channel_id)
     if(slot.method!=='onsite')throw new Fault(422,'INTERVIEW_ONSITE_REQUIRED','公開できる枠は対面面談です。')
     await requireFeature(db,store,'interviews_enabled')
     if(slot.host_id)await requireHost(db,store,slot.host_id)

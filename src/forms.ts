@@ -24,7 +24,7 @@ type Form={id:string;channel_id:string;title:string;description:string;fields:z.
 export async function listForms(db:DB,store:string,use:WorkflowSubject['purpose']) {
   await requireFeature(db,store,'forms_enabled')
   const {rows:channels}=await db.query(`SELECT id,label FROM channel
-    WHERE purpose=$1 OR purpose='shared' ORDER BY label,id`,[use])
+    WHERE disconnected_at IS NULL AND (purpose=$1 OR purpose='shared') ORDER BY label,id`,[use])
   const {rows:forms}=await db.query<Form>(`SELECT id,channel_id,title,description,fields,published,revision
     FROM workflow_form WHERE purpose=$1 AND NOT chat_only ORDER BY created_at,id`,[use])
   return {channels,forms}
@@ -38,7 +38,7 @@ async function writeForm(db:DB,actor:Actor,store:string,use:WorkflowSubject['pur
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'forms_enabled')
   const connection=await channel(db,data.channel)
-  if(connection.store_id!==store||connection.purpose!==use&&connection.purpose!=='shared')throw missing()
+  if(connection.disconnected_at||connection.store_id!==store||connection.purpose!==use&&connection.purpose!=='shared')throw missing()
   const values=[JSON.stringify(data.fields),data.title,data.description,data.published,data.channel,use]
   const result=data.revision===0
     ? await db.query(`INSERT INTO workflow_form (fields,title,description,published,channel_id,purpose,id,tenant_id,store_id)

@@ -163,9 +163,9 @@ export async function scope(db: DB, tenant: string, store?: string, allStores = 
 }
 
 export type Route = { id: string; tenant_id: string; store_id: string; messaging_id: string | null;
-  module_channel_id: string | null; module_bot_id: string | null }
+  module_channel_id: string | null; module_bot_id: string | null; disconnected_at?: Date | null }
 export async function route(db: DB, channelId: string): Promise<Route> {
-  const result = await db.query<Route>('SELECT * FROM channel_route WHERE id=$1', [channelId])
+  const result = await db.query<Route>('SELECT * FROM channel_route WHERE id=$1 AND disconnected_at IS NULL', [channelId])
   if (!result.rows[0]) throw missing()
   return result.rows[0]
 }

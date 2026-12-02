@@ -39,7 +39,7 @@ async function record(db:DB,c:Channel){return (await db.query<Intake>('SELECT * 
 async function forStore(db:DB,store:string,id:string){
   const c=await channel(db,id)
   // A shared customer/recruitment account cannot infer that a new friend is applying for work.
-  if(c.store_id!==store||c.purpose!=='recruitment')throw missing()
+  if(c.disconnected_at||c.store_id!==store||c.purpose!=='recruitment')throw missing()
   return c
 }
 export async function intakeView(db:DB,actor:Actor,store:string,id:string){
@@ -57,7 +57,7 @@ export async function intakeList(db:DB,actor:Actor,store:string){
     coalesce(i.draft->'unblock'->>'mode','same') AS unblock_mode,
     CASE WHEN i.live IS NULL THEN NULL ELSE coalesce(i.live->'unblock'->>'mode','same') END AS live_unblock_mode
     FROM recruitment_intake i JOIN channel c ON (c.tenant_id,c.store_id,c.id)=(i.tenant_id,i.store_id,i.channel_id)
-    WHERE i.store_id=$1 AND c.purpose='recruitment' ORDER BY c.label,c.id`,[store])
+    WHERE i.store_id=$1 AND c.disconnected_at IS NULL AND c.purpose='recruitment' ORDER BY c.label,c.id`,[store])
   return rows
 }
 async function intakeReadiness(db:DB,c:Channel){

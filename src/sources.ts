@@ -20,7 +20,7 @@ export function sourceInvitationUrl(basicId:string|null,use:WorkflowSubject['pur
 export async function sourceQR(db:DB,store:string,use:WorkflowSubject['purpose'],id:string){
   await requireFeature(db,store,'sources_enabled')
   const {rows:[entry]}=await db.query<{basic_id:string|null}>(`SELECT c.basic_id FROM workflow_source w
-    JOIN channel c ON c.id=w.channel_id WHERE w.id=$1 AND w.store_id=$2 AND w.purpose=$3`,[id,store,use])
+    JOIN channel c ON c.id=w.channel_id WHERE w.id=$1 AND w.store_id=$2 AND w.purpose=$3 AND c.disconnected_at IS NULL`,[id,store,use])
   if(!entry)throw missing()
   const url=sourceInvitationUrl(entry.basic_id,use,id)
   if(!url)throw new Fault(409,'SOURCE_LINE_ID_REQUIRED','公式LINEの@IDを確認してからQRコードを発行してください。')
@@ -39,10 +39,10 @@ export async function recordSource(db:DB,identity:WorkflowSubject,source:string|
 export async function sourceReport(db:DB,store:string,use:WorkflowSubject['purpose'],days:number) {
   await requireFeature(db,store,'sources_enabled')
   // 流入元の帰属は、リッチメニューの postback に含まれる source= をトークン発行時に紐づけて記録する。
-  const {rows:channels}=await db.query(`SELECT id,label FROM channel WHERE purpose IN ($1,'shared')
+  const {rows:channels}=await db.query(`SELECT id,label FROM channel WHERE disconnected_at IS NULL AND purpose IN ($1,'shared')
     ORDER BY label,id`,[use])
   const {rows}=await db.query<{id:string;basic_id:string|null}>(`
-    SELECT w.id,w.label,w.active,c.label AS channel_label,c.basic_id,
+    SELECT w.id,w.label,w.active,c.label AS channel_label,CASE WHEN c.disconnected_at IS NULL THEN c.basic_id END AS basic_id,
       coalesce(stats.opened,0) AS opened,coalesce(stats.forms,0) AS forms,
       coalesce(stats.booked,0) AS booked,coalesce(stats.interviewed,0) AS interviewed,
       coalesce(stats.trials,0) AS trials,coalesce(stats.hired,0) AS hired
@@ -77,7 +77,7 @@ export async function saveSource(db:DB,actor:Actor,store:string,use:WorkflowSubj
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'sources_enabled')
   const connection=await channel(db,data.channel)
-  if(connection.store_id!==store||!['shared',use].includes(connection.purpose))throw missing()
+  if(connection.disconnected_at||connection.store_id!==store||!['shared',use].includes(connection.purpose))throw missing()
   const {rows:[entry]}=await db.query(`INSERT INTO workflow_source (id,tenant_id,store_id,channel_id,purpose,label)
     VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[newId(),actor.tenant_id,store,data.channel,use,data.label])
   await audit(db,actor.tenant_id,store,actor.id,'source.create',entry.id,null,{purpose:use})
@@ -87,7 +87,7 @@ export async function saveSource(db:DB,actor:Actor,store:string,use:WorkflowSubj
 export async function setSourceStatus(db:DB,actor:Actor,store:string,use:WorkflowSubject['purpose'],source:string,active:boolean) {
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'sources_enabled')
-  const result=await db.query('UPDATE workflow_source SET active=$3 WHERE id=$1 AND purpose=$2',[source,use,active])
+  const result=await db.query('UPDATE workflow_source SET active=$3 WHERE id=$1 AND purpose=$2 AND EXISTS(SELECT 1 FROM channel c WHERE c.id=workflow_source.channel_id AND c.disconnected_at IS NULL)',[source,use,active])
   if(!result.rowCount)throw missing()
   await audit(db,actor.tenant_id,store,actor.id,'source.status',source,null,{purpose:use,active})
   return {active}

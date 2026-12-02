@@ -137,7 +137,7 @@ export async function finishModuleLink(db:DB,cfg:Config,actor:Actor,store:string
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['line-module:'+bot.userId])
   await lockDispatch(db,actor.tenant_id)
   const {rows:[existing]}=await db.query<{id:string;tenant_id:string;store_id:string}>(
-    'SELECT id,tenant_id,store_id FROM channel_route WHERE module_channel_id=$1 AND module_bot_id=$2',[moduleId,bot.userId])
+    'SELECT id,tenant_id,store_id FROM channel_route WHERE module_channel_id=$1 AND module_bot_id=$2 AND disconnected_at IS NULL',[moduleId,bot.userId])
   if (existing && (existing.tenant_id!==actor.tenant_id || existing.store_id!==store)) throw accountInUse()
   const id = existing?.id ?? newId()
   if (existing) {
@@ -152,7 +152,7 @@ export async function finishModuleLink(db:DB,cfg:Config,actor:Actor,store:string
       basic_id,management_authority,checks,module_status,module_status_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,'LINE公式アカウント管理者による連携の許可',
         '{"ownership_verified":true,"token_verified":true}','attached',now())
-      ON CONFLICT(bot_user_id) DO NOTHING`,
+      ON CONFLICT(bot_user_id) WHERE disconnected_at IS NULL DO NOTHING`,
     [id,actor.tenant_id,store,bot.displayName,pending.purpose,owner.legal_name,bot.userId,bot.basicId])
     if (!result.rowCount) throw accountInUse()
   }

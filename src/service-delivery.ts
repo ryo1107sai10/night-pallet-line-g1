@@ -23,6 +23,7 @@ type ServiceJob=WorkflowSubject & {id:string;kind:Kind;object_id:string;object_r
 
 export async function queueService(db:DB,cfg:Config,identity:WorkflowSubject,input:Scheduled){
   const c=await channel(db,identity.channel_id)
+  if(c.disconnected_at)return
   const id=newId()
   const {rows:[saved]}=await db.query<{id:string}>(`INSERT INTO service_delivery
     (id,tenant_id,store_id,channel_id,purpose,subject,kind,object_id,object_revision,body_box,actor_id,generation,scope_version,next_at,expires_at)

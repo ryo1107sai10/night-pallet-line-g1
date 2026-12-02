@@ -52,7 +52,7 @@ export async function listMenus(db:DB,store:string,use:WorkflowSubject['purpose'
     coalesce(m.revision,0) AS revision,m.generation=c.generation AS verified,
     (SELECT count(*)::int FROM workflow_contact w WHERE w.channel_id=c.id AND w.purpose=$1 AND w.menu_status='切替済') AS linked
     FROM channel c LEFT JOIN workflow_menu m ON m.channel_id=c.id AND m.purpose=$1
-    WHERE c.purpose IN ($1,'shared') ORDER BY c.label,c.id`,[use])
+    WHERE c.disconnected_at IS NULL AND c.purpose IN ($1,'shared') ORDER BY c.label,c.id`,[use])
   const tags=tagsEnabled?(await db.query(`SELECT tag_key,label,active FROM applicant_tag WHERE store_id=$1 ORDER BY category,label,tag_key`,[store])).rows:[]
   return entries.map(entry=>({...entry,tags_enabled:tagsEnabled,tags}))
 }
@@ -69,7 +69,7 @@ async function validateTagRules(db:DB,store:string,use:WorkflowSubject['purpose'
 export async function validateMenus(db:DB,cfg:Config,api:LineAPI,store:string,use:WorkflowSubject['purpose'],data:MenuInput){
   await requireFeature(db,store,'rich_menus_enabled')
   const c=await channel(db,data.channel)
-  if(c.store_id!==store||!['shared',use].includes(c.purpose))throw missing()
+  if(c.disconnected_at||c.store_id!==store||!['shared',use].includes(c.purpose))throw missing()
   if(!cfg.external||!c.checks.token_verified)throw new Fault(409,'MENU_NOT_READY','公開HTTPS環境で公式LINEのトークンを照合してください。')
   await validateTagRules(db,store,use,data.tag_rules)
   const persisted=data.tag_rules===undefined&&data.revision>0
@@ -109,7 +109,7 @@ async function recruitmentMenuChannel(db:DB,cfg:Config,actor:Actor,store:string,
   if(!['admin','manager'].includes(actor.role))throw forbidden()
   await requireFeature(db,store,'rich_menus_enabled')
   const c=await channel(db,id)
-  if(c.store_id!==store||c.purpose!=='recruitment'||c.module_channel_id)throw missing()
+  if(c.disconnected_at||c.store_id!==store||c.purpose!=='recruitment'||c.module_channel_id)throw missing()
   const {rows:[state]}=await db.query(`SELECT s.stopped OR t.stopped AS stopped FROM store s JOIN tenant t ON t.id=s.tenant_id WHERE s.id=$1`,[store])
   if(!cfg.external||!c.checks.token_verified||!c.checks.ownership_verified||!c.checks.provider_verified||c.stopped||state.stopped)
     throw new Fault(409,'MENU_NOT_READY','公式LINEの接続と停止状態を確認してください。')

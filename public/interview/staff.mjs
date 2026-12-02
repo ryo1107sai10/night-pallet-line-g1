@@ -230,6 +230,7 @@ async function show(){
     section.append(el('strong',formatAppointment(slot,store.timezone)),
       el('p',(slot.method==='online'?'オンライン':'対面')+' · '+slot.channel_label+' · '+
       (slot.holiday_status?slotReasons[slot.holiday_status]:stopped?'受付停止中':slot.in_hours?(slot.published?'公開中':'非公開'):'受付時間外')+
+      (slot.line_disconnected_at?' · LINE連携解除済み':'')+
       (slot.applicant_name?' · 予約済み '+slot.applicant_name+' さん':'')+
       (slot.arrival_confirmed_at?' · LINEで事前確認済み':'')+
       (slot.google_status?' · '+slotReasons[slot.google_status]:'')))
@@ -250,7 +251,7 @@ async function show(){
     else if(slot.booking_id&&availability.google.connected&&availability.google_enabled!==false){
       section.append(el('p',availability.google_write_enabled&&availability.google_write_granted?'Googleカレンダー 未反映 · 予定の反映を再試行できます。':'Googleカレンダー 未反映 · 予約の自動登録を有効にしてください。'))
     }
-    if(Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
+    if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
       const toggle=el('button',slot.published?'公開を停止':'公開する')
       toggle.type='button';toggle.onclick=async()=>{
         toggle.disabled=true

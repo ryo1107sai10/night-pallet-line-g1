@@ -72,7 +72,7 @@ export function lineDispatchFromEnvironment(cfg: Config): LineDispatch | undefin
 
 export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput,google=googleFromEnvironment(cfg)) {
   const {rows: [r]} = await pool.query<Route>(
-    'SELECT * FROM channel_route WHERE id=$1', [input.channel])
+    'SELECT * FROM channel_route WHERE id=$1 AND disconnected_at IS NULL', [input.channel])
   if (!r || !await automationForRoute(pool,cfg,r.store_id,r.tenant_id) ||
       r.module_channel_id && r.module_channel_id !== cfg.lineModule?.id) return
   if (input.source === 'webhook') await processChannelEvents(pool,cfg,r,google)

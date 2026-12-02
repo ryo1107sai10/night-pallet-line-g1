@@ -1,6 +1,6 @@
 import { previousCode } from './helpers/totp.mjs'
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, createHmac } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -526,4 +526,82 @@ test('ブラウザー診断は認証済みの管理画面のみ、固定分類�
   expect(await post(path,platform,data),200)
   expect(await post('/diagnostics/ui',agencyAdmin,{screen:'master',kind:'unhandled_promise'}),200)
   expect(await post('/diagnostics/ui',null,{screen:'master',kind:'javascript'}),401)
+})
+
+test('監督者専用LINE初期化：店舗・予約・履歴を残し旧受付を停止して再登録できる',async()=>{
+  const root='/stores/'+storeId
+  const [original]=expect(await request(root+'/connections',{cookie:master}),200)
+  const payload={revision:original.revision,reason:'ローカル検証',confirmation:'連携解除'}
+  const reset=root+'/connections/'+original.id+'/reset'
+  const prefix='/platform/tenants/'+created.tenant.id
+  expect(await post(prefix+'/enter',platform,{}),200)
+  const supervisor=async(path,data)=>{
+    const response=await send(prefix+'/api/v1'+path,{method:data?'POST':'GET',
+      headers:{Cookie:platform,Origin:origin,'Content-Type':'application/json'},
+      body:data?JSON.stringify(data):undefined})
+    return {status:response.status,data:await response.json()}
+  }
+  const slot=randomUUID(),booking=randomUUID(),queued=randomUUID(),link=randomUUID()
+  await tx(owner,async db=>{
+    await scope(db,created.tenant.id,storeId)
+    await db.query(`INSERT INTO interview_slot(id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published)
+      VALUES($1,$2,$3,$4,now()+interval '1 day',now()+interval '1 day 30 minutes','onsite','検証用',true)`,
+      [slot,created.tenant.id,storeId,original.id])
+    await db.query(`INSERT INTO interview_booking(id,tenant_id,store_id,channel_id,applicant_key,slot_id,applicant_name,status)
+      VALUES($1,$2,$3,$4,'local-applicant',$5,'確認 太郎','confirmed')`,
+      [booking,created.tenant.id,storeId,original.id,slot])
+    await db.query(`INSERT INTO test_send(id,tenant_id,store_id,channel_id,tester_id,actor_id,operation_key,generation,status)
+      SELECT $1,tenant_id,store_id,channel_id,tester_id,actor_id,'reset-queued',generation,'queued'
+      FROM test_send WHERE channel_id=$2 ORDER BY created_at LIMIT 1`,[queued,original.id])
+    await db.query(`INSERT INTO interview_link_token(id,token_hash,tenant_id,store_id,channel_id,generation,user_key,applicant_key,expires_at)
+      VALUES($1,'reset-local-link',$2,$3,$4,$5,'local-user','local-applicant',now()+interval '1 day')`,
+      [link,created.tenant.id,storeId,original.id,original.generation])
+  })
+  expect(await post(reset,master,payload),403)
+  expect(await request(root+'/connections/disconnected',{cookie:master}),403)
+  expect(await supervisor(reset,{...payload,confirmation:'未確認'}),400)
+  expect(await supervisor(reset,{...payload,revision:payload.revision+1}),409)
+  assert.equal(expect(await supervisor(root+'/connections'),200).length,1)
+  const result=expect(await supervisor(reset,payload),200)
+  assert.equal(result.disconnected,true)
+  assert.ok(result.cancelled>=1)
+  assert.equal((await owner.query('SELECT status FROM night.test_send WHERE id=$1',[queued])).rows[0].status,'cancelled')
+  assert.ok((await owner.query('SELECT revoked_at FROM night.interview_link_token WHERE id=$1',[link])).rows[0].revoked_at)
+  assert.equal(expect(await supervisor(root+'/connections'),200).length,0)
+  assert.equal(expect(await supervisor(root+'/connections/disconnected'),200)[0].id,original.id)
+  const archived=await owner.query(`SELECT c.stopped,c.credentials,c.checks,c.disconnected_at,r.disconnected_at AS route_disconnected
+    FROM night.channel c JOIN night.channel_route r ON r.id=c.id WHERE c.id=$1`,[original.id])
+  assert.equal(archived.rows[0].stopped,true)
+  assert.equal(archived.rows[0].credentials,null)
+  assert.deepEqual(archived.rows[0].checks,{})
+  assert.ok(archived.rows[0].disconnected_at&&archived.rows[0].route_disconnected)
+  const history=await owner.query(`SELECT b.status,f.published,b.applicant_name FROM night.interview_booking b
+    JOIN night.interview_slot f ON f.id=b.slot_id WHERE b.id=$1`,[booking])
+  assert.deepEqual(history.rows[0],{status:'confirmed',published:false,applicant_name:'確認 太郎'})
+  const overview=expect(await request(root+'/interviews',{cookie:master}),200)
+  assert.ok(overview.slots.some(s=>s.booking_id===booking))
+  assert.equal(overview.channels.length,0)
+  expect(await supervisor(reset,payload),404)
+  expect(await request('/interview-link/'+original.id+'/reissue-info'),404)
+  expect(await post('/guest-interview/'+original.id+'/session',null,{}),404)
+  const webhook=JSON.stringify({destination:bot,events:[]})
+  const old=await send('/api/v1/webhooks/line/'+original.id,{method:'POST',
+    headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256','a'.repeat(32)).update(webhook).digest('base64')},body:webhook})
+  assert.equal(old.status,404)
+  const originRoute=await owner.query('SELECT id FROM night.channel_route WHERE id=$1 AND disconnected_at IS NULL',[original.id])
+  assert.equal(originRoute.rowCount,0)
+  const audit=await owner.query("SELECT operation FROM night.audit WHERE object_id=$1 AND operation='line.disconnect_reset'",[original.id])
+  assert.equal(audit.rowCount,1)
+  // New registration of the same LINE creates a clean, unverified connection.
+  const fresh=expect(await post(root+'/connections',master,{
+    label:'採用LINE 再接続',purpose:'recruitment',owner_name:'新規法人',provider_id:'provider-1',
+    messaging_id:messaging,account_type:'verified',management_authority:'管理権限を確認済み',
+    token_type:'console',access_token:'test-channel-token',channel_secret:'a'.repeat(32)
+  },idempotency()),201)
+  assert.notEqual(fresh.id,original.id)
+  const connections=expect(await supervisor(root+'/connections'),200)
+  assert.equal(connections.length,1)
+  assert.equal(connections[0].status,'pending')
+  assert.equal(connections[0].id,fresh.id)
+  assert.equal(expect(await request(root+'/connections/'+fresh.id+'/tests',{cookie:master}),200).length,0)
 })

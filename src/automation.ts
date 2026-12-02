@@ -101,7 +101,7 @@ export async function updateAutomation(db:DB,cfg:Config,actor:Actor,id:string,in
   }
   if (input.enabled) {
     // 採用専用OAだけの店舗でも自動配信を有効化できる（採用シナリオの実配信 026）。
-    const {rows}=await db.query('SELECT id FROM channel')
+    const {rows}=await db.query('SELECT id FROM channel WHERE disconnected_at IS NULL')
     let verified=false
     for (const row of rows) if ((await summary(db,cfg,await channel(db,row.id))).status==='connected') verified=true
     if (!verified) throw new Fault(409,'AUTOMATION_LINE_NOT_READY','公式LINEの送受信テストと端末への到着確認が完了していません。公式LINEの接続画面で確認してください。')

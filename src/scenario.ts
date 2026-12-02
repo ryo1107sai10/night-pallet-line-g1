@@ -66,7 +66,7 @@ const record = async (db:DB,store:string,id:string,lock=false) => {
   return result.rows[0]
 }
 const allowedChannel = async (db:DB,store:string,data:Graph) => {
-  const result = await db.query("SELECT id FROM channel WHERE id=$1 AND (purpose=$2 OR purpose='shared') AND store_id=$3",[data.channel,data.purpose,store])
+  const result = await db.query("SELECT id FROM channel WHERE id=$1 AND disconnected_at IS NULL AND (purpose=$2 OR purpose='shared') AND store_id=$3",[data.channel,data.purpose,store])
   if (!result.rowCount) throw missing()
 }
 const complete = (data:Graph) => {
@@ -178,7 +178,7 @@ export async function scenarioReadiness(context:Context,cfg:Config,id:string){
     if(!loc.auto_enabled||!loc.auto_enabled_at)add('automation','店舗の自動配信がオフです。','settings')
     if(loc.stopped||loc.tenant_stopped)add('store_stop','店舗または法人の配信が停止中です。','settings','stop')
     if(current.stopped)add('scenario_stop','このシナリオは停止中です。','settings','stop')
-    const match=await db.query("SELECT id FROM channel WHERE store_id=$1 AND id=$2 AND (purpose=$3 OR purpose='shared')",[store,g.channel,g.purpose])
+    const match=await db.query("SELECT id FROM channel WHERE store_id=$1 AND id=$2 AND disconnected_at IS NULL AND (purpose=$3 OR purpose='shared')",[store,g.channel,g.purpose])
     if(!match.rowCount)add('channel','用途に合う公式LINEが登録されていません。','line')
     else{
       const c=await channel(db,g.channel)
@@ -278,7 +278,7 @@ export async function transitionScenario({db,actor,store}:Context,id:string,inpu
       stopped=data.action==='stop'
       if(!stopped){
         const {rows:[published]}=await db.query<{graph:Graph}>('SELECT graph FROM scenario_version WHERE scenario_id=$1 AND version=$2',[id,version])
-        if(published)await rejectIntakeConflict(db,published.graph)
+        if(published){await allowedChannel(db,store,published.graph);await rejectIntakeConflict(db,published.graph)}
       }
       if (stopped) {
         await db.query(`UPDATE enrollment SET ended_at=now(),end_reason='シナリオ停止'

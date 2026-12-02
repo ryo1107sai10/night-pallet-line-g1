@@ -397,6 +397,25 @@ function teamPanel(staff) {
     details('管理会社スタッフを招待・再招待',form,result),details('スタッフ一覧',list))
 }
 
+function lineResetPanel(base, store, connection) {
+  const reset = details('公式LINEの連携を解除・初期化',
+    el('p','北村さん専用。対象：'+store.name+' ／ '+connection.label+(connection.basic_id?' ('+connection.basic_id+')':''),'muted'),
+    el('p','このLINEの自動配信、旧Webhook、旧予約リンク、新規予約受付を停止します。店舗情報・確定済みの面談・履歴・Googleカレンダー設定は残します。LINE公式アカウント自体は削除しません。以前の予約リンクでは変更・取消もできなくなるため、予約済みのお客様には店舗から案内してください。'),
+    el('p','連携情報と接続テストを初期化します。再連携する際は公式LINEの接続情報を新しく登録し、Webhook URLを変更して接続テストを行ってください。送信処理中のメッセージは取り消せない場合があります。','muted'),
+    formOf([field('解除する理由','reason'),field('確認のため「連携解除」と入力','confirmation')],
+      '連携解除・初期化を確定',async data=>{
+        if(data.confirmation!=='連携解除')throw new Error('確認欄に「連携解除」と入力してください。')
+        if(!confirm(store.name+' の '+connection.label+' を連携解除します。よろしいですか？'))return
+        const result=await api(base+'/connections/'+connection.id+'/reset','POST',{revision:connection.revision,reason:data.reason,confirmation:data.confirmation})
+        channelId=undefined
+        await refresh()
+        location.hash='#line-register'
+        feedback('連携を解除しました。初回接続から登録できます。'+(result.in_flight?'既に送信処理中のメッセージは取り消せない場合があります。':''))
+      },'danger'))
+  reset.id='line-reset'
+  return reset
+}
+
 function connectedPanel(base, c, testers) {
   if (c.module_channel_id) return moduleConnection(base,c,testers)
   const prefix = base + '/connections/' + c.id
@@ -507,6 +526,12 @@ function lineNavigationPanel(store, current, registration) {
     const checkLink=el('a','送受信の接続確認へ','studio-link')
     checkLink.href='#line-connection'
     box.append(checkLink)
+  }
+  if(current){
+    const resetLink=el('a','連携解除・初期化の設定へ','studio-link')
+    resetLink.href='#line-reset'
+    resetLink.addEventListener('click',()=>{const panel=$('#line-reset');if(panel)panel.open=true})
+    box.append(resetLink)
   }
   box.append(registration)
   return box
@@ -870,8 +895,9 @@ async function render() {
   const featurePromise = admin && store ? api(base+'/features') : Promise.resolve(null)
   const masterPromise = session.actor.platform ? api('/agency-master') : Promise.resolve(null)
   const setupPromise = admin && store ? api(base+'/setup') : Promise.resolve(null)
-  const [staff,connections,features,onboarding,detail,agencyMaster,setup] = await Promise.all([
-    staffPromise,connectionPromise,featurePromise,onboardingList,onboardingItem,masterPromise,setupPromise,
+  const archivePromise=session.actor.platform&&store?api(base+'/connections/disconnected'):Promise.resolve([])
+  const [staff,connections,features,onboarding,detail,agencyMaster,setup,archives] = await Promise.all([
+    staffPromise,connectionPromise,featurePromise,onboardingList,onboardingItem,masterPromise,setupPromise,archivePromise,
   ])
   if (generation!==view) return
   const url = new URL(location.href)
@@ -967,7 +993,13 @@ async function render() {
         render().catch(report)
       }
       line.append(picker,connectedPanel(base,current,testers))
+      if(session.actor.platform)line.append(lineResetPanel(base,store,current))
     } else line.append(el('p','この店舗に公式アカウントが登録されていません。'))
+    if(session.actor.platform&&archives.length){
+      const history=details('解除済みの公式LINE（履歴）')
+      for(const item of archives)history.append(el('p',item.label+(item.basic_id?' · '+item.basic_id:'')+' · '+date(item.disconnected_at),'record'))
+      line.append(history)
+    }
     const registration = details('公式LINEの接続情報を登録',lineRegistration(base))
     registration.id = 'line-register'
     registration.open = !current || ['#line-register','#line-setup'].includes(location.hash)

@@ -71,6 +71,7 @@ export async function setStop(db: DB, actor: Actor, level: keyof typeof targets,
 async function processEvents(db: DB,cfg:Config,r:Route,google:ReturnType<typeof googleFromEnvironment>) {
   await lockDispatch(db,r.tenant_id)
   const c=await channel(db,r.id)
+  if(c.disconnected_at) return
   const channelId=r.id
   await db.query("UPDATE interview_line_request SET state='expired',payload_box=NULL,resolved_at=now() WHERE channel_id=$1 AND state='pending' AND (expires_at<=now() OR EXISTS(SELECT 1 FROM interview_link_token t WHERE t.token_hash=interview_line_request.link_token_hash AND (t.revoked_at IS NOT NULL OR t.used_at IS NOT NULL OR t.expires_at<=now())))",[channelId])
   // Expired partial answers are erased even if the applicant never replies again.
@@ -255,6 +256,8 @@ async function claim(db: DB, r: Route) {
 export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=googleFromEnvironment(cfg)) {
   const { rows } = await pool.query<Route>('SELECT * FROM channel_route ORDER BY id')
   for (const r of rows) {
+    // Retain Google synchronization of existing bookings after LINE is disconnected.
+    if(r.disconnected_at){await runGoogleSync(pool,google,r);continue}
     const storeCfg={...cfg,automation:await automationForRoute(pool,cfg,r.store_id,r.tenant_id)}
     if (r.module_channel_id && (!cfg.external || r.module_channel_id!==cfg.lineModule?.id)) continue
     await processChannelEvents(pool,cfg,r,google)
@@ -358,5 +361,5 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
   if(cfg.holidayRefresh){
     try{await refreshJapanHolidays(pool)}catch(error){console.warn(JSON.stringify({severity:'WARNING',event:'japan_holiday_catalog_failed',reason:'database_unavailable'}))}
   }
-  for(const r of rows)await maintainInterviewRecurrence(pool,cfg,r,google)
+  for(const r of rows)if(!r.disconnected_at)await maintainInterviewRecurrence(pool,cfg,r,google)
 }

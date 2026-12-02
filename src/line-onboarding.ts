@@ -95,7 +95,7 @@ export async function changeOnboarding(db:DB,cfg:Config,actor:Actor,store:string
       [hash,actor.tenant_id,store])
   } else {
     if (entry?.mode!=='invite') throw conflict()
-    if (data.connection && !(await db.query('SELECT 1 FROM channel WHERE store_id=$1 AND id=$2',[store,data.connection])).rowCount) throw missing()
+    if (data.connection && !(await db.query('SELECT 1 FROM channel WHERE store_id=$1 AND id=$2 AND disconnected_at IS NULL',[store,data.connection])).rowCount) throw missing()
     await db.query(`UPDATE line_onboarding SET mode='managed',invitation_box=NULL,
       invitation_received_at=NULL,connection_id=$2,revision=revision+1 WHERE store_id=$1`,[store,data.connection])
   }

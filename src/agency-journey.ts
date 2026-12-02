@@ -18,7 +18,7 @@ export async function agencyJourney(db:DB,cfg:Config,google:InterviewGoogle,acto
     (SELECT count(*)::int FROM applicant_tag WHERE store_id=$1) AS tag_count,
     (SELECT count(*)::int FROM applicant_tag WHERE store_id=$1 AND active) AS active_tags,
     (SELECT count(*)::int FROM applicant_tag WHERE store_id=$1 AND active AND cardinality(add_events)>0) AS automatic_tags,
-    (SELECT count(*)::int FROM channel WHERE store_id=$1 AND purpose<>'recruitment') AS other_channels`,[store])
+    (SELECT count(*)::int FROM channel WHERE store_id=$1 AND disconnected_at IS NULL AND purpose<>'recruitment') AS other_channels`,[store])
   const channels=[]
   for(const item of health.channels.filter(c=>c.purpose==='recruitment')){
     const c=await summary(db,cfg,await channel(db,item.id))

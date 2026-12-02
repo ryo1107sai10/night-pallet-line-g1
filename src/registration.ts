@@ -226,7 +226,7 @@ export async function storeSetupState(db: DB, cfg: Config, store: string) {
   const { rows: [setup] } = await db.query<SetupRow>('SELECT * FROM store_setup WHERE store_id=$1', [store])
   const features = await storeFeatures(db, store)
   const { rows: channelRows } = await db.query<{ id: string }>(
-    'SELECT id FROM channel WHERE store_id=$1 ORDER BY label', [store])
+    'SELECT id FROM channel WHERE store_id=$1 AND disconnected_at IS NULL ORDER BY label', [store])
   const connections = []
   for (const row of channelRows) {
     const item = await summary(db, cfg, await channel(db, row.id))

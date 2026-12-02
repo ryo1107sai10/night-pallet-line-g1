@@ -113,7 +113,10 @@ try{
     await p.waitForTimeout(220)
     return await p.locator('#agency-store').inputValue()===second.id?'店舗切替OK':'店舗切替NG'
    })
-   await check(agencyCtx,'エール詳細モード','/master/'+q+'&mode=detail')
+   await check(agencyCtx,'エール詳細モード','/master/'+q+'&mode=detail',async p=>{
+     assert.equal(await p.locator('#line-reset').count(),0)
+     return '解除は監督者のみ'
+   })
    for(const [label,path] of setupPages)await check(agencyCtx,'エール '+label,path)
    // Use browser controls for real local writes; no approved live delivery.
    if(engine===chromium){
@@ -195,6 +198,26 @@ try{
        return '個別招待から6桁コードなしで本人登録成功'
      })
    }finally{await inviteCtx.close()}
+   // Exercise the destructive action on the disposable fixture only, after
+   // all other browser checks have finished.
+   if(engine===webkit){
+     const resetCtx=await context(platformCookie)
+     try{
+       await check(resetCtx,'北村 LINE連携解除・初期化',scope+'/master/'+q,async p=>{
+         const panel=p.locator('#line-reset')
+         await panel.locator('summary').click()
+         await panel.locator('input[name=reason]').fill('ブラウザー検証')
+         await panel.locator('input[name=confirmation]').fill('連携解除')
+         p.once('dialog',dialog=>dialog.accept())
+         await panel.getByRole('button',{name:'連携解除・初期化を確定'}).click()
+         await p.getByText('この店舗に公式アカウントが登録されていません。',{exact:true}).waitFor()
+         assert.equal(await p.locator('#line-reset').count(),0)
+         await p.getByText('解除済みの公式LINE（履歴）',{exact:true}).click()
+         await p.getByText('検証LINE · @fixture',{exact:false}).waitFor({state:'visible'})
+         return '実操作で解除・初回登録に復帰'
+       })
+     }finally{await resetCtx.close()}
+   }
   }finally{await browser.close()}
  }
  assert.deepEqual(failures,[],'Browser smoke failures')

@@ -62,7 +62,7 @@ async function findCampaign(db:DB,id:string){
 
 export async function campaignOverview(db:DB,cfg:Config,store:string){
   await requireFeature(db,store,'campaigns_enabled')
-  const {rows:channels}=await db.query(`SELECT id,label FROM channel WHERE purpose<>'recruitment' ORDER BY label,id`)
+  const {rows:channels}=await db.query(`SELECT id,label FROM channel WHERE disconnected_at IS NULL AND purpose<>'recruitment' ORDER BY label,id`)
   const {rows:filters}=await db.query(`SELECT name,tags,match_mode AS match FROM customer_tag_filter
     WHERE EXISTS (SELECT 1 FROM store WHERE id=$1 AND tags_enabled) ORDER BY name`,[store])
   const {rows:entries}=await db.query<Campaign & {counts:Record<string,number>;channel_label:string}>(`
@@ -79,7 +79,7 @@ export async function prepareCampaign(db:DB,cfg:Config,actor:Actor,store:string,
     await requireFeature(db,store,'campaigns_enabled')
     if(data.criteria.tags.length)await requireFeature(db,store,'tags_enabled')
     const c=await channel(db,data.channel)
-    if(c.purpose==='recruitment'||c.store_id!==store)throw missing()
+    if(c.disconnected_at||c.purpose==='recruitment'||c.store_id!==store)throw missing()
     const time=Date.parse(data.scheduled_at)
     if(time<Date.now()-60000||time>Date.now()+30*day)throw new Fault(422,'CAMPAIGN_DATE','配信予定は現在から30日以内で指定してください。')
     const recipients=await target(db,c.id,data.criteria)
