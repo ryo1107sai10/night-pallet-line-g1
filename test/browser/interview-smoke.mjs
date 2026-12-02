@@ -5,13 +5,15 @@ import {resolve} from 'node:path'
 const app=express(),publicDir=resolve('public')
 const id='00000000-0000-4000-8000-000000000001'
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+86400000))
+let overnight=false
+const nextDate=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10)
 let rejected=false,status='pending',requested=0,hasBooking=false,formEnabled=false,responsePayload=null
 app.use(express.json());app.use('/interview',express.static(publicDir+'/interview'));app.use('/static',express.static(publicDir))
 app.get('/reserve/:id',(_req,res)=>res.sendFile(publicDir+'/interview/token.html'))
 app.get('/age/:id',(_req,res)=>res.sendFile(publicDir+'/interview/age.html'))
 app.get('/api/v1/interview-link/:id/reissue-info',(_req,res)=>res.json({chat:'https://line.me/R/oaMessage/%40qa',reissue:'https://line.me/R/oaMessage/%40qa/?%E9%9D%A2%E8%AB%87%E4%BA%88%E7%B4%84'}))
 app.post('/api/v1/interview-link/:id/redeem',(_req,res)=>rejected?res.status(410).json({code:'LINK_EXPIRED'}):res.json({signed_in:true}))
-app.get('/api/v1/interview/calendar',(_req,res)=>res.json({store:'画面検証店舗',timezone:'Asia/Tokyo',today,hours:{start:1080,end:1440,revision:1},interviews_enabled:true,slots:[{id,starts_at:today+'T19:00:00+09:00',ends_at:today+'T19:30:00+09:00',method:'onsite',available:true}],bookings:hasBooking?[{id,slot_id:id,status:'confirmed',revision:1,starts_at:today+'T19:00:00+09:00',ends_at:today+'T19:30:00+09:00',method:'onsite',applicant_name:'',instructions:null}]:[]}))
+app.get('/api/v1/interview/calendar',(_req,res)=>res.json({store:'画面検証店舗',timezone:'Asia/Tokyo',today,hours:overnight?{start:1020,end:1680,revision:2}:{start:1080,end:1440,revision:1},interviews_enabled:true,slots:[{id,starts_at:overnight?nextDate+'T01:00:00+09:00':today+'T19:00:00+09:00',ends_at:overnight?nextDate+'T01:30:00+09:00':today+'T19:30:00+09:00',method:'onsite',available:true}],bookings:hasBooking?[{id,slot_id:id,status:'confirmed',revision:1,starts_at:today+'T19:00:00+09:00',ends_at:today+'T19:30:00+09:00',method:'onsite',applicant_name:'',instructions:null}]:[]}))
 app.get('/api/v1/interview/notices',(_req,res)=>res.json({reminders:false,waitlist_enabled:false,notices:false,waitlist:null}))
 app.get('/api/v1/interview/form',(_req,res)=>res.json(formEnabled?{id,revision:1,title:'応募フォーム',description:'',submitted:false,fields:[{key:'age',label:'ご年齢',kind:'text',required:true,options:[]},{key:'name',label:'名前',kind:'text',required:true,options:[]}]}:null))
 app.post('/api/v1/interview/form',(req,res)=>{responsePayload=req.body;res.status(201).json({id})})
@@ -80,6 +82,19 @@ try{
  rejected=false;hasBooking=false;formEnabled=true
  await checkAge(page)
  console.log('Mobile Chromium: existing recruitment age field and LINE picker verified')
+ overnight=true;formEnabled=false
+ await page.goto(base+'/reserve/'+id+'?t=overnight')
+ const row=page.locator('tbody tr').filter({has:page.getByRole('rowheader',{name:'25:00',exact:true})})
+ const slot=row.getByRole('button',{name:/01:00/})
+ await slot.waitFor()
+ assert.equal(await slot.count(),1)
+ assert.ok(await page.getByText('24:00以降は翌日の時刻です。',{exact:false}).isVisible())
+ await slot.click()
+ assert.ok(await page.getByRole('button',{name:/確認/}).first().isVisible())
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ overnight=false;formEnabled=true
+ console.log('Mobile Chromium: overnight 25:00 row maps to the next-day 01:00 appointment.')
+
  const desktop=await browser.newPage({viewport:{width:1280,height:800}})
  await checkAge(desktop);await desktop.close()
  console.log('Desktop Chromium: age dropdown and LINE fallback verified')

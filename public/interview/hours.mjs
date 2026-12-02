@@ -2,6 +2,27 @@ export const interval=30
 export const defaultHours=Object.freeze({start:18*60,end:24*60})
 export const clockLabel=minutes=>String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0')
 
+export const dayMinutes=1440
+const dayMs=86400000
+export const shiftDay=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*dayMs).toISOString().slice(0,10)
+export const scheduleLabel=minutes=>minutes>=1440&&minutes!==1440?clockLabel(minutes)+'（翌'+clockLabel(minutes-1440)+'）':clockLabel(minutes)
+export function deriveInterviewHours(business){
+  const duration=business.close-business.open+business.before+business.after
+  if(duration>=dayMinutes)return {start:0,end:dayMinutes}
+  const start=((business.open-business.before)%dayMinutes+dayMinutes)%dayMinutes
+  return {start,end:start+duration}
+}
+// Convert a reception date plus an extended clock value to a civil date/time
+// before timezone conversion. Midnight belongs to the following civil date.
+export function scheduleDateTime(date,minute){
+  if(!Number.isInteger(minute)||minute<0||minute>2880)return ''
+  return shiftDay(date,Math.floor(minute/dayMinutes))+'T'+clockLabel(minute%dayMinutes)
+}
+export function schedulePosition(instant,zone,hours){
+  const local=localTime(instant,zone),spill=hours.end-dayMinutes
+  if(spill>0&&local.minutes<spill)return {...local,date:shiftDay(local.date,-1),minutes:local.minutes+dayMinutes}
+  return local
+}
 export function timeOptions(start,end,includingEnd=false){
   return Array.from({length:Math.max(0,(end-start)/interval+Number(includingEnd))},(_,index)=>start+index*interval)
 }
@@ -25,9 +46,11 @@ export function lastMinute(start,end,zone){
 }
 
 export function fitsHours(start,end,zone,hours){
-  const first=localTime(start,zone),last=localTime(end,zone)
-  const through=endMinute(first,last)
-  return through!==null && first.seconds===0 && last.seconds===0 && new Date(start).getUTCMilliseconds()===0 &&
-    new Date(end).getUTCMilliseconds()===0 && first.minutes%interval===0 && through%interval===0 &&
-    first.minutes>=hours.start && through<=hours.end && through>first.minutes
+  const first=schedulePosition(start,zone,hours),last=localTime(end,zone)
+  const days=(Date.parse(last.date+'T00:00:00Z')-Date.parse(first.date+'T00:00:00Z'))/dayMs
+  const through=days*dayMinutes+last.minutes
+  return Number.isInteger(days) && days>=0 && days<=1 && first.seconds===0 && last.seconds===0 &&
+    new Date(start).getUTCMilliseconds()===0 && new Date(end).getUTCMilliseconds()===0 &&
+    first.minutes%interval===0 && through%interval===0 && first.minutes>=hours.start &&
+    through<=hours.end && through>first.minutes && +new Date(end)>+new Date(start)
 }

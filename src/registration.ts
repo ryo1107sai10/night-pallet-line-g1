@@ -219,9 +219,11 @@ export async function storeSetupState(db: DB, cfg: Config, store: string) {
   const { rows: [info] } = await db.query<{
     name: string; address: string; business_type: string; responsible: string; timezone: string;
     cutoff: string; revision: number; hours_start: number; hours_end: number; hours_revision: number;
+    business_hours:{mode:'manual'|'business';open:number|null;close:number|null;before:number;after:number};
   }>(`SELECT name,address,business_type,responsible,to_char(cutoff,'HH24:MI') AS cutoff,revision,timezone,
     interview_open_minute AS hours_start,interview_close_minute AS hours_end,
-    interview_hours_revision AS hours_revision FROM store WHERE id=$1`, [store])
+    interview_hours_revision AS hours_revision,
+    json_build_object('mode',interview_hours_mode,'open',business_open_minute,'close',business_close_minute,'before',interview_before_open,'after',interview_after_close) AS business_hours FROM store WHERE id=$1`, [store])
   if (!info) throw missing()
   const { rows: [setup] } = await db.query<SetupRow>('SELECT * FROM store_setup WHERE store_id=$1', [store])
   const features = await storeFeatures(db, store)
@@ -256,6 +258,7 @@ export async function storeSetupState(db: DB, cfg: Config, store: string) {
     features: { ...features, confirmed_at: confirmed.features ? setup!.features_confirmed_at : null },
     hours: { start: info.hours_start, end: info.hours_end, revision: info.hours_revision,
       confirmed_at: confirmed.hours ? setup!.hours_confirmed_at : null },
+    business_hours:info.business_hours,
     line: { mode: onboarding?.mode ?? null, connections },
   }
 }

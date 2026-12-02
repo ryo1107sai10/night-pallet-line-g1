@@ -22,7 +22,7 @@ const catalog={
   calendar:{title:'Googleカレンダーと面談予約をつなぐ',steps:{
     open_interviews:['master','#manage-interviews','面談枠の管理を開く','対象の店舗を選んで「面談枠の管理」を押してください。'],
     calendar:['interview','#google-calendar','Googleカレンダーを選ぶ','新OAuth方式が有効なら「Googleカレンダーと連携」で本人が同意し、メインカレンダーを空き時間照合・予定登録に使用します。従来方式の場合は「Googleからカレンダーを選ぶ」を押します。店舗責任者に依頼する場合は「Googleカレンダー連携依頼リンクを発行」でメールを指定しURLを送ります。本人のGoogle認証後、24時間以内に選択します。連携済みの場合は照合先を確認してください。'],
-    hours:['interview','#interview-hours','受付時間を設定する','受付開始と終了を選び、「受付時間を保存する」を押してください。'],
+    hours:['interview','#interview-hours','受付時間を設定する','「開店時間」「閉店時間」を選ぶと開店前・閉店後各1時間を含む受付時間が算出されます。余裕時間を変え、「受付時間を保存する」を押してください。'],
     new_slot:['interview','#new-slot, #slot-help:not(:empty)','対面面談の枠を登録する','面談日、開始時刻、会場案内を入力します。登録フォームの代わりに案内が表示されている場合は、案内の内容を確認してください。'],
   }},
   line_reset:{title:'公式LINEの接続を解除・初期化する',steps:{
@@ -42,7 +42,7 @@ const catalog={
     write:['interview','#google-calendar','予約をGoogleにも登録する場合','「予約をGoogleカレンダーにも自動登録する」で書き込み権限と予定登録の状態を確認します。空き時間だけの共有では予約予定を書き込めません。連携完了後に確認用の予約を行います。'],
   }},
   booking_settings:{title:'面談枠・祝日・受付停止時間を設定する',steps:{
-    hours:['interview','#interview-hours','受付時間・祝日を設定する','受付開始・終了時刻を選択し、祝日を受け付けない場合は「祝日は受付不可」を選んで保存します。'],
+    hours:['interview','#interview-hours','受付時間・祝日を設定する','営業時間または手動の受付時刻を選択し、祝日を受け付けない場合は「祝日は受付不可」を選んで保存します。'],
     batch:['interview','#slot-batch, #new-slot','曜日と受付枠をまとめて設定する','「面談枠をまとめて登録」で曜日・時間帯・所要時間・会場を指定します。「終了日なし（自動追加）」を選ぶ場合も、内容をプレビューしてから確定します。'],
     blocked:['interview','#interview-blocks, #availability','任意の時間を受付不可にする','「面談を受け付けない時間」に開始・終了を入力して受付停止時間を追加します。Googleカレンダーの既存予定も照合されます。確定済み面談は自動取消されません。'],
   }},
@@ -98,7 +98,7 @@ export const tourGuideMeta:Record<TourId,{scope:'store'|'agency'|'platform';desc
   line_reset:{scope:'store',description:'接続を外して初回設定からやり直す（北村さん専用）',keywords:['連携解除','接続解除','接続を解除','連携を解除','接続を外','連携を外','lineを外','ラインを外','lineを初期化','ラインを初期化','再連携','初期化','リセット','赤い解除ボタン','line解除','ライン解除']},
   line_test:{scope:'store',description:'LINEの送受信と接続テストの確認',keywords:['接続テスト','送受信','webhook','トークン照合','lineが届か','lineがこない','メッセージが届か','メッセージが送信されない','動作確認','lineが送れ','lineの返信']},
   google_link:{scope:'store',description:'Googleの認可・共有・予定登録',keywords:['google','グーグル','カレンダー連携','カレンダーid','メインカレンダー','カレンダーに反映','書き込み','safari','ブロックされる','グーグルカレンダー','カレンダー接続']},
-  booking_settings:{scope:'store',description:'受付時間・祝日・終了日なし・受付停止',keywords:['祝日','終了日なし','受付停止','面談枠','面接枠','予約枠','受付時間','30分','受付不可','予定が重な','空き枠']},
+  booking_settings:{scope:'store',description:'受付時間・祝日・終了日なし・受付停止',keywords:['営業時間','開店','閉店','祝日','終了日なし','受付停止','面談枠','面接枠','予約枠','受付時間','30分','受付不可','予定が重な','空き枠']},
   booking_link:{scope:'store',description:'予約URLの期限切れ・LINE本人確認',keywords:['予約リンク','予約url','予約ができない','予約できない','予約の変更','予約のキャンセル','予約確定','有効期限','期限切れ','第三者','いたずら','本人確認']},
   basic_step:{scope:'store',description:'応募から予約までの基本型・ブロック解除',keywords:['基本の型','基本型','面談までの流れ','ブロック解除','ブロックを解除','再追加','年齢制限','年齢分岐','年齢の上限']},
   tags:{scope:'store',description:'自動タグ・手動タグ・タグ別配信',keywords:['タグ付け','タグづけ','採用タグ','タグ別','タグ条件','タグ']},

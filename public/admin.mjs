@@ -1,3 +1,4 @@
+import {createHoursEditor,hoursPayload} from '/interview/hours-form.mjs'
 import {jsonFetch,apiError} from './api-client.mjs'
 import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {lineSetupLinks,lineConsoleId,lineFriendAddUrl,optionalProviderId} from './line-setup.mjs'
@@ -863,14 +864,8 @@ function setupPanel(setup, store, base) {
 
   const hoursBox = stepBox('hours','ステップ3 面談の受付時間',setup.hours.confirmed_at)
   hoursBox.append(el('p','面談を受け付ける時間帯です。公開できる面談枠はこの範囲内だけになります。後から変更できます。','muted'))
-  const minuteChoices = Object.fromEntries(
-    Array.from({length:49},(_,i)=>i*30).map(value=>[value,minuteLabel(value)]))
-  hoursBox.append(formOf([
-    field('開始','start',{choices:minuteChoices,value:String(setup.hours.start)}),
-    field('終了','end',{choices:minuteChoices,value:String(setup.hours.end)}),
-  ],'保存して確定',async data=>{
-    await api(base+'/interviews/hours','PATCH',
-      { start:Number(data.start), end:Number(data.end), revision:setup.hours.revision })
+  hoursBox.append(formOf([createHoursEditor(setup.hours,setup.business_hours??{})],'保存して確定',async data=>{
+    await api(base+'/interviews/hours','PATCH',hoursPayload(data,setup.hours.revision))
     await confirmStep('hours')
     await refresh()
     feedback('面談の受付時間を確定しました。')

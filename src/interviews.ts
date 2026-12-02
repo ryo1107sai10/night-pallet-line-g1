@@ -14,7 +14,7 @@ import { issueManageInterviewLink } from './interview-link.js'
 import { emitApplicantEvent } from './applicant-events.js'
 import { applyApplicantTagRules } from './applicant-tags.js'
 import { hostsFor, queueGoogleSync, requireHost } from './interview-hosts.js'
-import { clockLabel, fitsHours, interval, localTime } from '../public/interview/hours.mjs'
+import { clockLabel, fitsHours, interval, localTime, deriveInterviewHours, scheduleDateTime, schedulePosition } from '../public/interview/hours.mjs'
 import { holidayCatalog, japaneseHolidayStatus } from './japan-holidays.js'
 import { localInstant } from '../public/studio/engine.mjs'
 import { calendarRecord, managedCalendarRecord, googleBusy, localBlocks, overlaps, requireFree, type InterviewGoogle } from './interview-availability.js'
@@ -24,9 +24,17 @@ export const interviewSlotInput=z.strictObject({
   method:z.literal('onsite').default('onsite'),instructions:text(800),published:z.boolean(),
   host_id:uuid.nullable().optional(),
 })
-const gridMinute=z.int().min(0).max(1440).refine(value=>value%interval===0)
-export const interviewHours=z.strictObject({start:gridMinute,end:gridMinute,revision,holidays_closed:z.boolean().optional()})
-  .refine(value=>value.start<value.end,{path:['end'],message:'受付終了は受付開始より後にしてください。'})
+const gridMinute=z.int().min(0).max(2880).refine(value=>value%interval===0)
+const openingMinute=gridMinute.refine(value=>value<1440)
+const buffer=z.int().min(0).max(120).refine(value=>value%interval===0)
+const businessInput=z.strictObject({open:openingMinute,close:gridMinute,before:buffer.default(60),after:buffer.default(60)})
+  .refine(value=>value.close>value.open&&value.close<=value.open+1440,{path:['close'],message:'閉店時間を開店後24時間以内で指定してください。'})
+const hoursCommon={revision,holidays_closed:z.boolean().optional()}
+export const interviewHours=z.union([
+  z.strictObject({...hoursCommon,mode:z.literal('business'),business:businessInput}),
+  z.strictObject({...hoursCommon,mode:z.literal('manual').optional(),start:openingMinute,end:gridMinute,business:businessInput.optional()})
+    .refine(value=>value.start<value.end&&value.end<=value.start+1440,{path:['end'],message:'受付終了は受付開始から24時間以内にしてください。'})
+])
 export const interviewVisibility=z.strictObject({revision,published:z.boolean()})
 const dateInput=z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 export const interviewBatchInput=z.strictObject({
@@ -34,7 +42,7 @@ export const interviewBatchInput=z.strictObject({
   weekdays:z.array(z.int().min(0).max(6)).min(1).max(7).transform(days=>[...new Set(days)].sort()),
   start:gridMinute,end:gridMinute,minutes:z.int().min(30).max(180).refine(value=>value%interval===0),
   instructions:text(800),host_id:uuid.nullable().default(null),repeat_forever:z.boolean().default(false),
-}).refine(input=>input.end-input.start>=input.minutes,{
+}).refine(input=>input.end-input.start>=input.minutes&&input.end-input.start<=1440,{
   path:['end'],message:'終了時刻までに面談1枠分の時間を確保してください。',
 })
 export const interviewBatchPublish=z.strictObject({
@@ -54,7 +62,8 @@ export const recruitmentSubject=(a:Applicant):WorkflowSubject=>({...a,purpose:'r
 type Booking = {id:string;slot_id:string;status:'confirmed'|'cancelled'|'completed';revision:number;applicant_name:string;
   starts_at:Date;ends_at:Date;method:'onsite'|'online';instructions:string}
 type Hours={start:number;end:number;revision:number}
-type Location={name:string;timezone:string;today:string;hours:Hours;holidays_closed:boolean}
+type BusinessHours={mode:'manual'|'business';open:number|null;close:number|null;before:number;after:number}
+type Location={name:string;timezone:string;today:string;civil_today:string;hours:Hours;business_hours:BusinessHours;holidays_closed:boolean}
 type Range = {starts_at:Date;ends_at:Date;method:'onsite'|'online';published:boolean;id:string;revision:number;host_id:string|null}
 type SlotInterval = Pick<Range,'starts_at'|'ends_at'>
 type BatchInput = z.infer<typeof interviewBatchInput>
@@ -63,11 +72,20 @@ const addDays=(value:string,days:number)=>new Date(Date.parse(value+'T00:00:00Z'
 const horizonDays=30
 const initialDays=7
 type RecurringRule={channel_id:string;store_id:string;tenant_id:string;host_id:string|null;first_day:string;next_day:string;weekdays:number[];start_minute:number;end_minute:number;minutes:number;instructions:string;enabled:boolean;revision:number;last_status:string;holiday_catalog_revision:number}
-const holidayFor=(db:DB,location:Location,instant:Date)=>location.holidays_closed?japaneseHolidayStatus(localTime(instant,location.timezone).date,db):Promise.resolve(null)
+const holidayDates=(location:Location,slot:SlotInterval)=>{
+  const first=localTime(slot.starts_at,location.timezone).date
+  const last=localTime(new Date(+slot.ends_at-1),location.timezone).date
+  return first===last?[first]:[first,last]
+}
+const holidayFor=async(db:DB,location:Location,slot:SlotInterval)=>{
+  if(!location.holidays_closed)return null
+  for(const date of holidayDates(location,slot)){const status=await japaneseHolidayStatus(date,db);if(status)return status}
+  return null
+}
 async function holidayStatuses(db:DB,location:Location,slots:SlotInterval[]){
   if(!location.holidays_closed||!slots.length)return (_slot:SlotInterval)=>null
   const catalog=await holidayCatalog(db)
-  return (slot:SlotInterval)=>catalog.status(localTime(slot.starts_at,location.timezone).date)
+  return (slot:SlotInterval)=>holidayDates(location,slot).map(date=>catalog.status(date)).find(Boolean)??null
 }
 
 const taken=()=>new Fault(409,'INTERVIEW_SLOT_TAKEN','この枠は予約できなくなりました。空き枠を選び直してください。')
@@ -126,22 +144,31 @@ export async function interviewAccess(db:DB,actor:Actor,store:string) {
 
 async function locationFor(db:DB,id:string) {
   const {rows:[location]}=await db.query<Location>(`SELECT name,timezone,(now() AT TIME ZONE timezone)::date::text AS today,interview_holidays_closed AS holidays_closed,
-    json_build_object('start',interview_open_minute,'end',interview_close_minute,'revision',interview_hours_revision) AS hours
+    json_build_object('start',interview_open_minute,'end',interview_close_minute,'revision',interview_hours_revision) AS hours,
+    json_build_object('mode',interview_hours_mode,'open',business_open_minute,'close',business_close_minute,
+      'before',interview_before_open,'after',interview_after_close) AS business_hours
     FROM store WHERE id=$1`,[id])
   if(!location)throw missing()
+  location.civil_today=location.today
+  location.today=schedulePosition(new Date(),location.timezone,location.hours).date
   return location
 }
 
 export async function saveInterviewHours(db:DB,actor:Actor,store:string,input:z.infer<typeof interviewHours>) {
   await lockDispatch(db,actor.tenant_id)
   await requireFeature(db,store,'interviews_enabled')
+  const mode=input.mode==='business'?'business':'manual'
+  const effective=input.mode==='business'?deriveInterviewHours(input.business):{start:input.start,end:input.end}
+  const business=input.business
   const {rows:[saved]}=await db.query<Hours>(`UPDATE store SET interview_open_minute=$2,interview_close_minute=$3,
-    interview_holidays_closed=COALESCE($5,interview_holidays_closed),
+    interview_holidays_closed=COALESCE($5,interview_holidays_closed),interview_hours_mode=$6,
+    business_open_minute=COALESCE($7,business_open_minute),business_close_minute=COALESCE($8,business_close_minute),
+    interview_before_open=COALESCE($9,interview_before_open),interview_after_close=COALESCE($10,interview_after_close),
     interview_hours_revision=interview_hours_revision+1 WHERE id=$1 AND interview_hours_revision=$4
     RETURNING interview_open_minute AS start,interview_close_minute AS end,interview_hours_revision AS revision`,
-    [store,input.start,input.end,input.revision,input.holidays_closed??null])
+    [store,effective.start,effective.end,input.revision,input.holidays_closed??null,mode,business?.open??null,business?.close??null,business?.before??null,business?.after??null])
   if (!saved) throw conflict()
-  await audit(db,actor.tenant_id,store,actor.id,'interview.hours',store,null,{start:saved.start,end:saved.end,...(input.holidays_closed===undefined?{}:{holidays_closed:input.holidays_closed})})
+  await audit(db,actor.tenant_id,store,actor.id,'interview.hours',store,null,{start:saved.start,end:saved.end,mode,...(business?{business}:{}),...(input.holidays_closed===undefined?{}:{holidays_closed:input.holidays_closed})})
   return saved
 }
 
@@ -152,8 +179,8 @@ function assertSlotHours(location:Location,start:Date,end:Date) {
   }
 }
 
-async function assertNotHoliday(db:DB,location:Location,start:Date){
-  const status=await holidayFor(db,location,start)
+async function assertNotHoliday(db:DB,location:Location,start:Date,end:Date){
+  const status=await holidayFor(db,location,{starts_at:start,ends_at:end})
   if(status)throw new Fault(422,'INTERVIEW_HOLIDAY',status==='holiday'?'祝日は面談受付不可に設定されています。':'祝日情報を確認できません。受付できる日を選び直してください。')
 }
 
@@ -192,7 +219,7 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
   }))):new Map<string|null,SlotInterval[]|null>()
   const catalog=await holidayCatalog(db)
   const holiday_data={last_success_at:catalog.last_success_at,last_attempt_at:catalog.last_attempt_at,next_attempt_at:catalog.next_attempt_at,last_change_at:catalog.last_change_at,through_year:catalog.through_year,last_error:catalog.last_error}
-  return {channels,hosts,recurring,holiday_data,holidays_closed:location.holidays_closed,interviewers_enabled:features.interviewers_enabled,hours:location.hours,today:location.today,
+  return {channels,hosts,recurring,holiday_data,holidays_closed:location.holidays_closed,interviewers_enabled:features.interviewers_enabled,hours:location.hours,business_hours:location.business_hours,today:location.today,civil_today:location.civil_today,
     timezone:location.timezone,interviews_enabled:features.interviews_enabled,
     slots:slots.map(({guest_email_box,...slot})=>({...slot,
       ...(guest_email_box?{guest_email:unseal(cfg,'guest-interview-email:'+slot.booking_id,guest_email_box)}:{}),
@@ -241,7 +268,7 @@ function expandInterviewBatch(location:Location,input:BatchInput,allowEmpty=fals
     if(!input.weekdays.includes(selected.getUTCDay()))continue
     const civil=selected.toISOString().slice(0,10)
     for(let start=input.start;start+input.minutes<=input.end;start+=input.minutes){
-      const at=localInstant(civil+'T'+clockLabel(start),location.timezone)
+      const at=localInstant(scheduleDateTime(civil,start),location.timezone)
       if(at===null)continue
       const slot={starts_at:new Date(at),ends_at:new Date(at+input.minutes*60000)}
       if((!slots.length||slot.starts_at>=slots[slots.length-1].ends_at)&&
@@ -352,8 +379,11 @@ async function repairRecurringHolidays(pool:pg.Pool,cfg:Config,r:Route,google:In
     const catalog=await holidayCatalog(db),location=await locationFor(db,r.store_id)
     const {rows:changes}=await db.query<{date:string}>(`SELECT DISTINCT unnest(removed_dates) AS date
       FROM japan_holiday_change WHERE revision>$1 AND revision<=$2 ORDER BY date`,[rule.holiday_catalog_revision,catalog.revision])
-    const dates=location.holidays_closed?changes.map(c=>c.date).filter(date=>date>=location.today&&date>=rule.first_day&&
-      date<rule.next_day&&date<=addDays(location.today,horizonDays)&&catalog.status(date)===null):[]
+    const removed=new Set(location.holidays_closed?changes.map(c=>c.date).filter(date=>catalog.status(date)===null):[])
+    // A civil holiday removal also affects the previous reception day's spill
+    // after midnight; only restore slots touching the actual removed dates.
+    const dates=[...new Set([...removed].flatMap(date=>rule.end_minute>1440?[addDays(date,-1),date]:[date]))]
+      .filter(date=>date>=location.today&&date>=rule.first_day&&date<rule.next_day&&date<=addDays(location.today,horizonDays)).sort()
     const lockCurrent=async()=>{
       await lockDispatch(db,r.tenant_id)
       // A later official update or administrative change is handled by the next sweep.
@@ -372,7 +402,7 @@ async function repairRecurringHolidays(pool:pg.Pool,cfg:Config,r:Route,google:In
     let settings:Awaited<ReturnType<typeof batchConfiguration>>,slots:SlotInterval[]
     try{
       settings=await batchConfiguration(db,r.store_id,input)
-      slots=dates.flatMap(date=>expandInterviewBatch(settings.location,{...input,first_day:date,last_day:date},true))
+      slots=dates.flatMap(date=>expandInterviewBatch(settings.location,{...input,first_day:date,last_day:date},true)).filter(slot=>holidayDates(settings.location,slot).some(date=>removed.has(date)))
     }catch(error){
       if(!(error instanceof Fault))throw error
       if(await lockCurrent())await finish(60,false)
@@ -482,7 +512,7 @@ export async function publishInterviewSlot(db:DB,cfg:Config,actor:Actor,store:st
     }
     const location=await locationFor(db,store)
     assertSlotHours(location,start,end)
-    if (input.published) {await assertNotHoliday(db,location,start);await checkOverlap(db,store,start,end,input.host_id??null)}
+    if (input.published) {await assertNotHoliday(db,location,start,end);await checkOverlap(db,store,start,end,input.host_id??null)}
     const id=newId()
     await db.query(`INSERT INTO interview_slot(id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published,host_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,actor.tenant_id,store,input.channel,start,end,input.method,input.instructions,input.published,input.host_id??null])
@@ -513,7 +543,7 @@ export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,i
     if (+slot.starts_at<=Date.now()) throw taken()
     const location=await locationFor(db,store)
     assertSlotHours(location,slot.starts_at,slot.ends_at)
-    await assertNotHoliday(db,location,slot.starts_at)
+    await assertNotHoliday(db,location,slot.starts_at,slot.ends_at)
     await checkOverlap(db,store,slot.starts_at,slot.ends_at,slot.host_id,id)
   }
   await db.query('UPDATE interview_slot SET published=$2,revision=revision+1 WHERE id=$1',[id,input.published])
@@ -547,11 +577,11 @@ export async function interviewCalendar(db:DB,a:Applicant,google:InterviewGoogle
     FROM interview_slot s LEFT JOIN interview_host h ON h.id=s.host_id
     WHERE s.channel_id=$1 AND s.method='onsite' AND s.published AND $4 AND (s.host_id IS NULL OR ($5 AND h.active))
       AND s.starts_at >= ($2::date::timestamp AT TIME ZONE $3)
-      AND s.starts_at < (($2::date+7)::timestamp AT TIME ZONE $3)
-    ORDER BY s.starts_at`,[a.channel_id,start,location.timezone,accepting,features.interviewers_enabled])
+      AND s.starts_at < ((($2::date+7)::timestamp+$6::integer*interval '1 minute') AT TIME ZONE $3)
+    ORDER BY s.starts_at`,[a.channel_id,start,location.timezone,accepting,features.interviewers_enabled,Math.max(0,location.hours.end-1440)])
   const {rows:bookings}=await db.query<Booking>(selectBooking+` WHERE b.channel_id=$1 AND b.applicant_key=$2
     ORDER BY (b.status='confirmed' AND s.starts_at>now()) DESC, b.updated_at DESC LIMIT 10`,[a.channel_id,a.applicant_key])
-  const visible=slots.filter(slot=>fitsHours(slot.starts_at,slot.ends_at,location.timezone,location.hours))
+  const visible=slots.filter(slot=>{const pos=schedulePosition(slot.starts_at,location.timezone,location.hours);return pos.date>=start&&pos.date<addDays(start,7)&&fitsHours(slot.starts_at,slot.ends_at,location.timezone,location.hours)})
   const holiday=await holidayStatuses(db,location,visible)
   for(const slot of visible)if(holiday(slot))slot.available=false
   const candidates=visible.filter(slot=>slot.available)
@@ -603,7 +633,7 @@ async function availableSlot(db:DB,a:Applicant,id:string,google:InterviewGoogle)
   if(slot.host_id)await requireHost(db,a.store_id,slot.host_id)
   const location=await locationFor(db,a.store_id)
   if (!fitsHours(slot.starts_at,slot.ends_at,location.timezone,location.hours)) throw taken()
-  if(await holidayFor(db,location,slot.starts_at))throw taken()
+  if(await holidayFor(db,location,slot))throw taken()
   await requireFree(db,google,a.store_id,slot,slot.calendar_id??undefined,!!a.guest)
   if (+slot.starts_at<=Date.now()) throw taken()
 }

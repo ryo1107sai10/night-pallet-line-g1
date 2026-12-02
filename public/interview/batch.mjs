@@ -1,5 +1,5 @@
 import {formatAppointment} from './calendar.mjs'
-import {clockLabel,interval,timeOptions} from './hours.mjs'
+import {clockLabel,interval,timeOptions,scheduleLabel} from './hours.mjs'
 
 export const slotReasons={past:'受付終了',reserved:'予約済み',published:'公開済み',blocked:'受付停止',
   unpublished:'非公開の登録済み枠',holiday:'祝日・休日（受付不可）',holiday_unavailable:'祝日情報を確認できません',
@@ -20,8 +20,8 @@ export function configureBatch(form,preview,store,settings,{request,active,repor
   channel.replaceChildren(...channels.map(item=>new Option(item.label,item.id)))
   host.replaceChildren(new Option('店舗共通',''),...hosts.filter(item=>item.active).map(item=>new Option(item.name,item.id)))
   host.closest('label').hidden=!settings.interviewers_enabled
-  options(start,timeOptions(hours.start,hours.end-interval,true),clockLabel)
-  options(end,timeOptions(hours.start+interval,hours.end,true),clockLabel)
+  options(start,timeOptions(hours.start,hours.end-interval,true),scheduleLabel)
+  options(end,timeOptions(hours.start+interval,hours.end,true),scheduleLabel)
   end.value=String(hours.end)
   options(minutes,timeOptions(interval,Math.min(180,hours.end-hours.start),true),value=>value+'分')
   first_day.min=last_day.min=today

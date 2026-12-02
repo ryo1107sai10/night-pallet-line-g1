@@ -1,4 +1,4 @@
-import { clockLabel, defaultHours, fitsHours, interval, lastMinute, localTime, timeOptions } from './hours.mjs'
+import { clockLabel, defaultHours, fitsHours, interval, lastMinute, localTime, timeOptions, schedulePosition } from './hours.mjs'
 
 const days=['日','月','火','水','木','金','土']
 const methods={onsite:'対面',online:'オンライン'}
@@ -106,7 +106,7 @@ export async function mountInterview(root,service) {
     for(const slot of data.slots){
       if(slot.method!=='onsite')continue
       if(!fitsHours(slot.starts_at,slot.ends_at,data.timezone,hours))continue
-      const {date,minutes}=localTime(slot.starts_at,data.timezone)
+      const {date,minutes}=schedulePosition(slot.starts_at,data.timezone,hours)
       if(!dates.includes(date))continue
       const key=date+'/'+minutes
       const sameTime=pending.get(key)??[]
@@ -119,6 +119,7 @@ export async function mountInterview(root,service) {
     prev.disabled=start<=data.today;forward.disabled=start>=shift(data.today,90)
     bar.append(prev,forward)
     cal.append(el('p','受付時間 '+clockLabel(hours.start)+'〜'+clockLabel(hours.end)+' · '+interval+'分刻み'))
+    if(hours.end>1440)cal.append(el('p','24:00以降は翌日の時刻です。確定画面には実際の面談日・時間が表示されます。','small'))
     const legend=el('ul',null,'calendar-legend')
     legend.setAttribute('aria-label','空き状況の見方')
     legend.append(el('li','○ 空きあり','available'),el('li','× 受付不可'),el('li','— 枠なし'))

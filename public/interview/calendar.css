@@ -114,3 +114,6 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
   .interview-app .line-confirm-flow li::after{display:none}
   .interview-app .line-confirm-flow b{flex-shrink:0}
 }
+
+.interview-app .interview-hours-preview{font-weight:700;background:#e4f5ef;color:#125d49;padding:10px 12px;border-radius:10px;overflow-wrap:anywhere}
+@media(max-width:480px){.interview-app .hours-editor .time-fields{grid-template-columns:minmax(0,1fr)}}

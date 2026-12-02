@@ -14,22 +14,19 @@
 <div class="columns">
 <section class="box stack"><h2>面談スケジュール</h2><label class="field">店舗<select id="stores"></select></label><label><input type="checkbox" id="interviews-today" class="inline-check"> 今日の予約だけ表示</label><div id="interview-abuse" class="stack" hidden></div><div id="slots"></div></section>
 <div class="stack">
-<section class="box stack"><h2>受付時間の設定</h2>
+<section class="box stack"><h2>営業時間・面接受付時間の設定</h2>
 <form id="interview-hours" class="stack" hidden>
-<div class="time-fields">
-<label class="field">受付開始<select name="start" required></select></label>
-<label class="field">受付終了<select name="end" required></select></label>
-</div>
+<div class="hours-editor-host"></div>
 <label class="interview-setting-check"><input type="checkbox" name="holidays_closed" class="inline-check"> <span><strong>祝日は受付不可</strong><small>内閣府の公式データを毎日照合し、日本の祝日・振替休日などを受付不可にします。</small></span></label>
 <p id="holiday-data-status" class="field-hint" role="status"></p>
-<p>30分刻みで選べます。受付時間外の枠は予約カレンダーに表示されません。確定済みの面談は保持します。</p>
+<p>30分刻みで設定できます。受付時間外の枠は予約カレンダーに表示されません。確定済みの面談は保持します。追加枠を受け付けるには、下の登録・一括公開から公開してください。</p>
 <button type="submit" class="primary">受付時間を保存する</button>
 </form></section>
 <section class="box stack"><h2>面談枠を登録</h2>
 <form id="new-slot" class="stack" hidden>
 <label class="field">採用用公式アカウント<select name="channel" required></select></label>
 <label class="field" id="host-field" hidden>面談担当者<select name="host"></select></label>
-<label class="field">面談日<input type="date" name="date" required></label>
+<label class="field">面談日<input type="date" name="date" required></label><p id="slot-day-hint" class="field-hint" hidden>深夜枠は、選んだ日付の翌日になります（例：25:00は翌1:00）。</p>
 <div class="time-fields">
 <label class="field">開始時刻<select name="time" required></select></label>
 <label class="field">所要時間<select name="minutes"><option value="30">30分</option><option value="60">60分</option><option value="90">90分</option></select></label>
@@ -40,7 +37,7 @@
 </form><p id="slot-help"></p>
 </section>
 <section class="box stack" id="slot-batch" hidden>
-<h2>面談枠をまとめて公開</h2>
+<h2>面談枠をまとめて公開</h2><p id="batch-day-hint" class="field-hint" hidden>曜日は受付開始日の曜日です。24:00以降は選んだ日付の翌日の枠になります。</p>
 <div id="recurring-rules" class="stack"></div>
 <form id="batch-form" class="stack">
   <label class="field">採用用公式アカウント<select name="channel" required></select></label>

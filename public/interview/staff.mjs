@@ -2,8 +2,8 @@ import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks,rememberReturnWorkspace} from '/static/workspace-path.mjs'
 import {formatAppointment} from './calendar.mjs'
 import {localInstant,localPart} from '../studio/engine.mjs'
-import {clockLabel, timeOptions, interval} from './hours.mjs'
-import {configureHours} from './hours-form.mjs'
+import {clockLabel, timeOptions, interval,scheduleLabel,scheduleDateTime} from './hours.mjs'
+import {configureHours,hoursPayload} from './hours-form.mjs'
 import {drawAvailability} from './availability.mjs'
 import {configureBatch,slotReasons} from './batch.mjs'
 scopeWorkspaceLinks()
@@ -82,7 +82,7 @@ async function show(){
   $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const [{channels,slots,hours,business_hours,today,civil_today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
   if(current!==requestNumber)return
   const refresh=async message=>{
     if(selected.id!==store.id)return
@@ -167,7 +167,7 @@ async function show(){
       await refresh('受付停止時間を解除しました。')
     },
   })
-  configureHours(hoursForm,hours)
+  configureHours(hoursForm,hours,business_hours)
   hoursForm.elements.holidays_closed.checked=!!holidays_closed
   const holidayStatus=$('#holiday-data-status')
   if(holidayStatus&&holiday_data){
@@ -181,19 +181,21 @@ async function show(){
     const button=hoursForm.querySelector('button')
     button.disabled=true
     try{
-      await api(path(store)+'/hours','PATCH',{start:Number(hoursForm.elements.start.value),
-        end:Number(hoursForm.elements.end.value),revision:hours.revision,holidays_closed:hoursForm.elements.holidays_closed.checked})
+      const fields=Object.fromEntries(new FormData(hoursForm))
+      await api(path(store)+'/hours','PATCH',hoursPayload(fields,hours.revision,hoursForm.elements.holidays_closed.checked))
       if(selected.id===store.id)await show()
       notice('受付時間を保存しました。')
     }catch(error){notice(error.message)}finally{button.disabled=false}
   }
   const {date,minutes,time}=form.elements
   date.min=today
+  $('#slot-day-hint').hidden=hours.end<=1440
+  $('#batch-day-hint').hidden=hours.end<=1440
   const updateTimes=()=>{
     const last=hours.end-Number(minutes.value)
     const chosen=time.value
     const options=last<hours.start?[]:timeOptions(hours.start,last,true)
-    time.replaceChildren(new Option('開始時刻を選択',''),...options.map(value=>new Option(clockLabel(value),clockLabel(value))))
+    time.replaceChildren(new Option('開始時刻を選択',''),...options.map(value=>new Option(scheduleLabel(value),clockLabel(value))))
     if(options.some(value=>clockLabel(value)===chosen))time.value=chosen
   }
   const selectedLength=minutes.value
@@ -227,7 +229,7 @@ async function show(){
   $('#slot-help').textContent=!interviews_enabled?'この店舗では面談予約の新規受付を停止しています。':
     channels.length?'':'先に採用用または兼用の公式アカウントを登録してください。'
   const todayOnly=$('#interviews-today').checked
-  const visible=todayOnly?slots.filter(slot=>slot.booking_id&&localPart(Date.parse(slot.starts_at),store.timezone).date===today):slots
+  const visible=todayOnly?slots.filter(slot=>slot.booking_id&&localPart(Date.parse(slot.starts_at),store.timezone).date===(civil_today??today)):slots
   $('#slots').replaceChildren(...visible.map(slot=>{
     const section=el('article','');section.className='record stack'
     section.id='slot-'+slot.id
@@ -282,7 +284,8 @@ form.onsubmit=async event=>{
   const data=new FormData(form),store=selected,button=form.querySelector('button')
   button.disabled=true
   try{
-    const start=localInstant(data.get('date')+'T'+data.get('time'),store.timezone)
+    const [hour,minute]=String(data.get('time')).split(':').map(Number)
+    const start=localInstant(scheduleDateTime(String(data.get('date')),hour*60+minute),store.timezone)
     if(start===null)throw new Error('店舗のタイムゾーンで有効な日時を指定してください。')
     const settings={channel:data.get('channel'),starts_at:new Date(start).toISOString(),
       ends_at:new Date(start+Number(data.get('minutes'))*60000).toISOString(),

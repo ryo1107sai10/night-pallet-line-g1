@@ -126,3 +126,7 @@ button.line-disconnect-button:hover,button.line-disconnect-button:focus-visible{
 .line-disconnect-action small{color:#70414a;line-height:1.5}
 #line-reset{scroll-margin-top:20px}
 @media(max-width:700px){.line-disconnect-action{align-items:stretch}.line-disconnect-action button{width:100%;white-space:normal}}
+
+.hours-editor .time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.hours-editor .interview-hours-preview{font-weight:700;padding:10px 12px;border:1px solid #b7dbcc;border-radius:8px;background:#e4f5ef;color:#125d49}
+@media(max-width:480px){.hours-editor .time-fields{grid-template-columns:minmax(0,1fr)}}
