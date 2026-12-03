@@ -44,9 +44,9 @@ export function staffWeekModel(settings,availability,now=Date.now()){
     if(slots.length){
       if(slots.some(s=>s.booking_id)){kind='booked';reason='予約済み'}
       else if(start===null||start<=now){kind='past';reason='受付終了'}
-      else if(slots.some(s=>s.published&&s.in_hours&&!s.holiday_status&&!s.google_status&&!s.line_disconnected_at&&!blocks.some(block=>overlap(Date.parse(s.starts_at),Date.parse(s.ends_at),block)))&&!stopped&&!googleBusy&&!googleUnknown&&settings.interviews_enabled){kind='open';reason='公開中'}
+      else if(slots.some(s=>s.published&&s.in_hours&&!s.host_unavailable&&!s.holiday_status&&!s.google_status&&!s.line_disconnected_at&&!blocks.some(block=>overlap(Date.parse(s.starts_at),Date.parse(s.ends_at),block)))&&!stopped&&!googleBusy&&!googleUnknown&&settings.interviews_enabled){kind='open';reason='公開中'}
       else if(slots.every(s=>!s.published)){kind='private';reason='非公開'}
-      else{kind='blocked';reason=googleBusy||slots.some(s=>s.google_status==='google_busy')?'Google予定と重複':googleUnknown||slots.some(s=>s.google_status==='google_unavailable')?'Googleカレンダー確認不可':stopped?'受付停止時間':slots.some(s=>s.holiday_status)?'祝日・休日':'受付不可'}
+      else{kind='blocked';reason=googleBusy||slots.some(s=>s.google_status==='google_busy')?'Google予定と重複':googleUnknown||slots.some(s=>s.google_status==='google_unavailable')?'Googleカレンダー確認不可':stopped?'受付停止時間':slots.some(s=>s.holiday_status)?'祝日・休日':slots.some(s=>s.host_unavailable)?'面談担当者が無効':'受付不可'}
     }else if(start===null||start<=now){kind='unavailable';reason='受付終了'}
     else if(date>shiftDay(settings.today,90)){kind='unavailable';reason='公開対象期間外'}
     else if(!settings.interviews_enabled||!settings.channels?.length){kind='unavailable';reason='新規登録不可'}

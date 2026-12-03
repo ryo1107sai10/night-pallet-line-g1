@@ -35,12 +35,12 @@ export async function setInterviewNotices(db:DB,cfg:Config,identity:WorkflowSubj
   if(!enabled){
     await interruptService(db,'subject',identity.subject,'応募者が通知を停止',[...allNotices])
     await db.query('DELETE FROM interview_waitlist WHERE channel_id=$1 AND applicant_key=$2',[identity.channel_id,identity.subject])
-  }else await scheduleInterviewNotices(db,cfg,identity)
+  }else await scheduleInterviewNotices(db,cfg,identity,undefined,true)
   await audit(db,identity.tenant_id,identity.store_id,null,'interview.notification_preferences',identity.channel_id,null,{enabled})
   return interviewNotices(db,identity)
 }
 
-export async function scheduleInterviewNotices(db:DB,cfg:Config,identity:WorkflowSubject,manageUrl?:string){
+export async function scheduleInterviewNotices(db:DB,cfg:Config,identity:WorkflowSubject,manageUrl?:string,resumeConsent=false){
   const flags=await storeFeatures(db,identity.store_id)
   if(!flags.reminders_enabled)return
   const {rows:[booking]}=await db.query<{id:string;revision:number;starts_at:Date;timezone:string}>(`
@@ -49,7 +49,7 @@ export async function scheduleInterviewNotices(db:DB,cfg:Config,identity:Workflo
       AND c.subject=b.applicant_key AND c.notices
     WHERE b.channel_id=$1 AND b.applicant_key=$2 AND b.status='confirmed' AND s.starts_at>now()`,[identity.channel_id,identity.subject])
   if(!booking)return
-  const input={object:booking.id,revision:booking.revision,expiry:booking.starts_at}
+  const input={object:booking.id,revision:booking.revision,expiry:booking.starts_at,resumeConsent}
   await queueService(db,cfg,identity,{...input,kind:'interview_confirm',due:new Date(),
     ...(manageUrl?{body:manageUrl}:{})})
   const civilDate=localPart(+booking.starts_at,booking.timezone).date

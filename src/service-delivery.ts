@@ -16,7 +16,7 @@ import { issueInterviewLinkToken } from './interview-link.js'
 import { storeHolidayStatus } from './japan-holidays.js'
 
 type Kind='interview_confirm'|'interview_reminder'|'interview_waitlist'|'chat_reply'|'interview_link'|'customer_link'|'intake_prompt'|'interview_reminder_3h'|'interview_request'|'interview_request_result'
-type Scheduled={kind:Kind;object:string;revision:number;due:Date;expiry:Date;body?:string;actor?:string}
+type Scheduled={kind:Kind;object:string;revision:number;due:Date;expiry:Date;body?:string;actor?:string;resumeConsent?:boolean}
 type ServiceJob=WorkflowSubject & {id:string;kind:Kind;object_id:string;object_revision:number;body_box:string|null;
   actor_id:string|null;generation:number;scope_version:string;status:string;attempt:number;next_at:Date|number;expires_at:Date;
   first_attempt_at:Date|null}
@@ -28,9 +28,16 @@ export async function queueService(db:DB,cfg:Config,identity:WorkflowSubject,inp
   const {rows:[saved]}=await db.query<{id:string}>(`INSERT INTO service_delivery
     (id,tenant_id,store_id,channel_id,purpose,subject,kind,object_id,object_revision,body_box,actor_id,generation,scope_version,next_at,expires_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-    ON CONFLICT(channel_id,purpose,subject,kind,object_id,object_revision) DO NOTHING RETURNING id`,
+    ON CONFLICT(channel_id,purpose,subject,kind,object_id,object_revision) DO UPDATE
+      SET status='queued',next_at=excluded.next_at,expires_at=excluded.expires_at,reason=NULL
+      WHERE $16 AND service_delivery.kind IN ('interview_reminder','interview_reminder_3h')
+        AND service_delivery.status='cancelled' AND service_delivery.reason='応募者が通知を停止'
+        AND service_delivery.attempt=0 AND service_delivery.first_attempt_at IS NULL
+        AND service_delivery.generation=excluded.generation AND service_delivery.scope_version=excluded.scope_version
+        AND service_delivery.expires_at>now()
+    RETURNING id`,
   [id,identity.tenant_id,identity.store_id,identity.channel_id,identity.purpose,identity.subject,input.kind,input.object,input.revision,
-    input.body===undefined?null:seal(cfg,'service:'+id,input.body),input.actor??null,c.generation,await deliveryScope(db,c.id),input.due,input.expiry])
+    input.body===undefined?null:seal(cfg,'service:'+id,input.body),input.actor??null,c.generation,await deliveryScope(db,c.id),input.due,input.expiry,!!input.resumeConsent])
   return saved?.id
 }
 

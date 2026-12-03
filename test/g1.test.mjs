@@ -1224,6 +1224,9 @@ test('担当者別の空き枠・Googleへの登録と取消・LINEメニュー�
   const later=expect(await offer(host.id,19),201)
   expect(await offer(host.id,18),409)
   hostBusy=[{start:at(18),end:at(18.5)}]
+  const staffView=expect(await request(path,{cookie:admin}),200)
+  assert.equal(staffView.slots.find(s=>s.id===personal.id).google_status,'google_busy')
+  assert.equal(staffView.slots.find(s=>s.id===parallel.id).google_status,null)
   const candidates=expect(await request('/interview/calendar',{cookie:first.cookie}),200)
   assert.equal(candidates.slots.find(slot=>slot.id===personal.id).available,false)
   assert.equal(candidates.slots.find(slot=>slot.id===parallel.id).available,true)
@@ -1242,7 +1245,21 @@ test('担当者別の空き枠・Googleへの登録と取消・LINEメニュー�
   assert.ok(menus.some(item=>item.method==='POST'&&item.pathname.endsWith('/'+booked)&&item.pathname.includes(user)))
   assert.ok(pushesLog.some(item=>item.to===user&&item.messages[0].text.includes('面談予約が確定しました。')))
   const notices=expect(await request(root+'/workflows/recruitment/delivery',{cookie:admin}),200)
-  assert.ok(notices.some(item=>item.kind==='interview_reminder'&&item.status==='queued'))
+  const reminder=notices.find(item=>item.kind==='interview_reminder'&&item.status==='queued')
+  assert.ok(reminder)
+  const sentBeforeToggle=pushesLog.filter(item=>item.to===user&&item.messages[0].text.includes('面談予約が確定しました。')).length
+  // Turning notices off and back on restores only an unattempted future reminder;
+  // the accepted confirmation must not be sent a second time.
+  expect(await put('/interview/notices',first.cookie,{enabled:false}),200)
+  let delivery=expect(await request(root+'/workflows/recruitment/delivery',{cookie:admin}),200)
+  assert.equal(delivery.find(i=>i.id===reminder.id).status,'cancelled')
+  expect(await put('/interview/notices',first.cookie,{enabled:true}),200)
+  expect(await put('/interview/notices',first.cookie,{enabled:true}),200)
+  delivery=expect(await request(root+'/workflows/recruitment/delivery',{cookie:admin}),200)
+  assert.equal(delivery.find(i=>i.id===reminder.id).status,'queued')
+  assert.equal(delivery.filter(i=>i.kind==='interview_confirm'&&i.status==='accepted').length,1)
+  await worker()
+  assert.equal(pushesLog.filter(item=>item.to===user&&item.messages[0].text.includes('面談予約が確定しました。')).length,sentBeforeToggle)
   expect(await patch('/interview/bookings/'+appointment.id,first.cookie,{action:'cancel',revision:1}),200)
   await worker()
   assert.equal(remoteEvents.has(calendarKey),false)

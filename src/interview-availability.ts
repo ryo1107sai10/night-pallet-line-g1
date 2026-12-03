@@ -48,6 +48,11 @@ const boxContext=(tenant:string, store:string)=>'interview-google:'+tenant+':'+s
 export const overlaps=(a:Interval,b:Interval)=>+a.starts_at<+b.ends_at && +a.ends_at>+b.starts_at
 const unavailable=()=>new Fault(503,'GOOGLE_UNAVAILABLE','Googleカレンダーの空き状況を確認できません。時間をおいてお試しください。',true)
 const invalidState=()=>new Fault(409,'GOOGLE_STATE','連携の有効期限が切れました。管理画面からやり直してください。')
+// Expected integration failures are not failures of the booking management
+// screen itself. Affected slots remain closed; cancellation/history remain usable.
+export const isGoogleAvailabilityFailure=(error:unknown):error is Fault=>
+  error instanceof Fault&&['GOOGLE_UNAVAILABLE','GOOGLE_RECONNECT_REQUIRED','GOOGLE_CALENDAR_MISMATCH'].includes(error.code)
+
 const day=86400000
 
 export class InterviewGoogle {
@@ -659,6 +664,12 @@ export async function googleBusy(db:DB,google:InterviewGoogle,store:string,range
     }
     return record?await google.busy(record,range,alternate):[]
   }catch(error){
+    if(record?.oauth_events&&error instanceof Fault&&error.code==='GOOGLE_RECONNECT_REQUIRED'){
+      // Persist the observation from successful read transactions so other
+      // instances show the same status. Never mark a newly replaced credential.
+      await db.query(`UPDATE interview_google_calendar SET reconnect_required_at=clock_timestamp()
+        WHERE store_id=$1 AND oauth_events AND refresh_box=$2 AND reconnect_required_at IS NULL`,[store,record.refresh_box])
+    }
     console.warn(JSON.stringify({severity:'WARNING',event:'integration_failure',provider:'google',operation:'availability'}))
     throw error
   }
@@ -672,7 +683,7 @@ export async function availabilityOverview(db:DB,store:string,google:InterviewGo
     WHERE store_id=$1 AND ends_at>now() ORDER BY starts_at LIMIT 200`,[store])
   const reconnect=!!(record?.oauth_events&&(record.reconnect_required_at||!google.eventsOAuth||google.eventsOAuth.needsReconnect({...record,linked_by:record.linked_by??null})))
   const connection=shared?{configured:shared.freebusy_via_oauth?!!(record?.oauth_events?google.eventsOAuth:google.configured):shared.managed?!!google.managedAccount:true,connected:shared.freebusy_via_oauth?record?.calendar_id===shared.calendar_id&&!reconnect:true,calendar_id:shared.calendar_id,shared:true}:
-    {configured:google.configured,connected:!!record,calendar_id:record?.calendar_id??null}
+    {configured:google.configured,connected:!!record&&!reconnect,calendar_id:record?.calendar_id??null}
   return {google:connection,events_oauth:!!record?.oauth_events,events_oauth_available:canManage&&!!google.eventsOAuth?.allows(store),google_reconnect_required:reconnect,primary_oauth:!!shared?.freebusy_via_oauth,user_oauth_write_available:google.userOAuthWriteAllowed,
     ...(canManage&&google.canManageLink(store)?{managed_calendar_account:google.managedAccount,calendar_picker_available:google.configured}:{}),
     google_enabled:features.google_calendar_enabled,google_write_enabled:features.google_write_enabled,
@@ -696,8 +707,8 @@ export async function addBlock(db:DB,cfg:Config,actor:Actor,store:string,key:str
     const id=newId()
     await db.query('INSERT INTO interview_block VALUES($1,$2,$3,$4,$5,$6)',[id,actor.tenant_id,store,start,end,input.note])
     const {rows:[impact]}=await db.query(`SELECT count(*)::int AS count FROM interview_booking b
-      JOIN interview_slot s ON b.slot_id=s.id WHERE b.status='confirmed' AND s.ends_at>now()
-      AND s.starts_at<$2 AND s.ends_at>$1`,[start,end])
+      JOIN interview_slot s ON b.slot_id=s.id WHERE b.store_id=$3 AND b.status='confirmed' AND s.ends_at>now()
+      AND s.starts_at<$2 AND s.ends_at>$1`,[start,end,store])
     await audit(db,actor.tenant_id,store,actor.id,'interview.block.add',id,null,{confirmed:impact.count})
     return {id,confirmed:impact.count}
   })

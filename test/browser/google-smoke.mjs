@@ -9,7 +9,7 @@ const app=express(),consent=express(),publicDir=resolve('public')
 const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
-let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false
+let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false,googleReconnect=false
 let staffSlots=[],historyEvents=[]
 let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload,weeklySchedule=null
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
@@ -25,7 +25,7 @@ app.get(root,(req,res)=>{
  const start=mondayOf(targeted?.reception_date??(req.query.week&&req.query.week!=='current'?req.query.week:today))
  const slots=staffSlots.filter(s=>!req.query.week||s.reception_date>=start&&s.reception_date<shiftDay(start,7))
  res.json({channels:[{id:store,label:'テストLINE'}],slots,hours,business_hours:businessHours,weekly_schedule:weeklySchedule,holiday_dates:[],today,timezone:'Asia/Tokyo',interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true,
-  ...(req.query.week?{week:{start,end:shiftDay(start,6),earliest:mondayOf(shiftDay(today,-90)),latest:mondayOf(shiftDay(today,90)),google_status:'verified',google_busy:[],local_blocks:[]}}:{})})
+  ...(req.query.week?{week:{start,end:shiftDay(start,6),earliest:mondayOf(shiftDay(today,-90)),latest:mondayOf(shiftDay(today,90)),google_status:googleReconnect?'unavailable':'verified',google_busy:[],local_blocks:[]}}:{})})
 })
 app.post(root+'/slots',(req,res)=>{
  const date=shiftDay(mondayOf(shiftDay(today,7)),1),instant=new Date(scheduleDateTime(date,1500)+':00+09:00').toISOString()
@@ -63,7 +63,7 @@ app.patch(root+'/hours',(req,res)=>{
  hours={...weeklyBounds(weeklySchedule,hours),revision:hours.revision+1}
  res.json(hours)
 })
-app.get(root+'/availability',(req,res)=>res.json({google:{configured:true,connected,calendar_id:connected?primary:null,shared:true},google_enabled:true,managed_calendar_account:'calendar-test@example.test',calendar_picker_available:true,google_write_enabled:false,managed_calendar_linked:connected,primary_oauth:connected,calendar_request:calendarRequest,events_oauth_available:eventsMode,events_oauth:eventsLinked,google_write_granted:eventsLinked,blocks:[]}))
+app.get(root+'/availability',(req,res)=>res.json({google:{configured:true,connected:connected&&!googleReconnect,calendar_id:connected?primary:null,shared:true},google_enabled:true,managed_calendar_account:'calendar-test@example.test',calendar_picker_available:true,google_write_enabled:false,managed_calendar_linked:connected,primary_oauth:connected,calendar_request:calendarRequest,events_oauth_available:eventsMode,events_oauth:eventsLinked,google_write_granted:eventsLinked,google_reconnect_required:googleReconnect,blocks:[]}))
 let base,external
 function oauthUrl(state){return external+'/authorize?state='+store+'.'+state}
 app.post(root+'/availability/google/events',(_req,res)=>res.json({url:oauthUrl('E'.repeat(43))}))
@@ -228,6 +228,18 @@ try{
 
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
  console.log('WebKit / iPhone: week navigation, overnight cell selection, registration, visibility toggle, booking details and current-week return verified.')
+ // Revoked Google access must not replace the management workspace with an error.
+ googleReconnect=true;eventsMode=true;eventsLinked=true
+ await page.reload()
+ await page.getByText('空き時間照合：認可失効・再連携が必要です',{exact:true}).waitFor()
+ await page.getByRole('button',{name:'Googleカレンダーと再連携',exact:true}).waitFor()
+ await page.locator('#open-interview-history').click()
+ await page.locator('#interview-history').getByText('理由：本人希望の取消',{exact:true}).waitFor()
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ googleReconnect=false;eventsMode=false;eventsLinked=false
+ await page.reload()
+ console.log('WebKit: Google authorization loss leaves calendar management, history and reconnect guidance usable (mock).')
+
  await page.getByRole('button',{name:'Googleからカレンダーを選ぶ'}).click()
  await page.getByRole('link',{name:'許可する'}).click()
  await page.getByRole('heading',{name:'連携するカレンダーを選ぶ'}).waitFor()

@@ -19,7 +19,7 @@ import { weeklyBounds,weeklyPosition,windowsForDay,type WeeklySchedule } from '.
 import {interviewSnapshot,recordInterviewHistory} from './interview-history.js'
 import { holidayCatalog, japaneseHolidayStatus,type HolidayStatus } from './japan-holidays.js'
 import { localInstant } from '../public/studio/engine.mjs'
-import { calendarRecord, managedCalendarRecord, googleBusy, localBlocks, overlaps, requireFree, type InterviewGoogle } from './interview-availability.js'
+import { calendarRecord, managedCalendarRecord, googleBusy, isGoogleAvailabilityFailure, localBlocks, overlaps, requireFree, type InterviewGoogle } from './interview-availability.js'
 
 export const interviewSlotInput=z.strictObject({
   channel:uuid,starts_at:z.iso.datetime({offset:true}),ends_at:z.iso.datetime({offset:true}),
@@ -292,7 +292,9 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
     return pos.date>=weekStart!&&pos.date<addDays(weekStart!,7)
   }):rawSlots
   const holiday=await holidayStatuses(db,location,slots)
-  const candidates=slots.filter(slot=>!slot.booking_id&&slot.published&&+slot.ends_at>Date.now()&&!holiday(slot))
+  const hostUnavailable=(slot:{host_id:string|null})=>!!slot.host_id&&!hosts.some(host=>host.id===slot.host_id&&host.active)
+  const candidates=slots.filter(slot=>!slot.booking_id&&slot.published&&+slot.ends_at>Date.now()&&!holiday(slot)&&!hostUnavailable(slot))
+  const candidateIds=new Set(candidates.map(slot=>slot.id))
   const requestedRanges=candidates.map(slot=>({
     starts_at:slot.starts_at,ends_at:slot.ends_at,host_calendar:hosts.find(host=>host.id===slot.host_id)?.calendar_id,
   }))
@@ -318,21 +320,22 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
       ...(weekStart?{reception_date:staffSlotPosition(location,slot).date,reception_minute:staffSlotPosition(location,slot).minutes}:{}),
       ...(guest_email_box?{guest_email:unseal(cfg,'guest-interview-email:'+slot.booking_id,guest_email_box)}:{}),
       in_hours:!!slotPosition(location,slot.starts_at,slot.ends_at),
+      host_unavailable:hostUnavailable(slot),
       holiday_status:holiday(slot),
-      google_status:candidates.includes(slot)?calendarSlotStatus(calendar,slot,hosts.find(host=>host.id===slot.host_id)?.calendar_id):null}))}
+      google_status:candidateIds.has(slot.id)?calendarSlotStatus(calendar,slot,hosts.find(host=>host.id===slot.host_id)?.calendar_id):null}))}
 }
 
 async function busyForSchedule(db:DB,google:InterviewGoogle,store:string,
   slots:(SlotInterval & {host_calendar?:string|null})[]){
   const result=new Map<string|null,SlotInterval[]|null>()
   if(!slots.length)return result
-  const range={starts_at:slots[0].starts_at,ends_at:new Date(Math.max(...slots.map(slot=>+slot.ends_at)))}
+  const range={starts_at:new Date(Math.min(...slots.map(slot=>+slot.starts_at))),ends_at:new Date(Math.max(...slots.map(slot=>+slot.ends_at)))}
   const calendars=[...new Set<string|null>([null,...slots.map(slot=>slot.host_calendar??null)])]
   // The store-wide calendar always applies, even when an individual interviewer has a calendar.
   await Promise.all(calendars.map(async id=>{
     try{result.set(id,await googleBusy(db,google,store,range,id??undefined,true))}
     catch(error){
-      if(!(error instanceof Fault)||error.code!=='GOOGLE_UNAVAILABLE')throw error
+      if(!isGoogleAvailabilityFailure(error))throw error
       result.set(id,null)
     }
   }))
@@ -710,7 +713,7 @@ export async function interviewCalendar(db:DB,a:Applicant,google:InterviewGoogle
     let external:typeof local=[]
     try {external=await googleBusy(db,google,a.store_id,range,undefined,!!a.guest)}
     catch(error){
-      if(!(error instanceof Fault)||error.code!=='GOOGLE_UNAVAILABLE')throw error
+      if(!isGoogleAvailabilityFailure(error))throw error
       googleUnavailable=true
     }
     const baseUnavailable=googleUnavailable
@@ -719,7 +722,7 @@ export async function interviewCalendar(db:DB,a:Applicant,google:InterviewGoogle
       if(!calendar)continue
       try{personal.set(calendar,await googleBusy(db,google,a.store_id,range,calendar,!!a.guest))}
       catch(error){
-        if(!(error instanceof Fault)||error.code!=='GOOGLE_UNAVAILABLE')throw error
+        if(!isGoogleAvailabilityFailure(error))throw error
         googleUnavailable=true
         personal.set(calendar,null)
       }
@@ -753,7 +756,11 @@ async function availableSlot(db:DB,a:Applicant,id:string,google:InterviewGoogle)
   const location=await locationFor(db,a.store_id)
   if (!slotPosition(location,slot.starts_at,slot.ends_at)) throw taken()
   if(await holidayFor(db,location,slot))throw taken()
-  await requireFree(db,google,a.store_id,slot,slot.calendar_id??undefined,!!a.guest)
+  try{await requireFree(db,google,a.store_id,slot,slot.calendar_id??undefined,!!a.guest)}
+  catch(error){
+    if(isGoogleAvailabilityFailure(error)&&error.code!=='GOOGLE_UNAVAILABLE')throw new Fault(503,'GOOGLE_UNAVAILABLE','店舗のGoogleカレンダーを確認できないため、現在この枠は予約できません。時間をおいてお試しください。',true)
+    throw error
+  }
   if (+slot.starts_at<=Date.now()) throw taken()
 }
 

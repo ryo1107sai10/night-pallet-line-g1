@@ -267,6 +267,7 @@ async function show(){
       (slot.line_disconnected_at?' · LINE連携解除済み':'')+
       (slot.applicant_name?' · 予約済み '+slot.applicant_name+' さん':'')+
       (slot.arrival_confirmed_at?' · LINEで事前確認済み':'')+
+      (slot.host_unavailable?' · 面談担当者が無効':'')+
       (slot.google_status?' · '+slotReasons[slot.google_status]:'')))
     if(slot.guest_email)section.append(el('p','連絡先 '+slot.guest_email))
     if(slot.host_name)section.append(el('p','担当 '+slot.host_name))
@@ -304,7 +305,7 @@ async function show(){
           }}))
       }
     }
-    if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
+    if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.host_unavailable&&!slot.holiday_status&&interviews_enabled))){
       section.append(visibilityEditor(slot,{active:()=>current===requestNumber,report:notice,save:async input=>{
         await api(path(store)+'/slots/'+slot.id,'PATCH',input)
         if(current===requestNumber)await refresh('公開状態を変更しました。')

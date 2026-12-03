@@ -23,7 +23,7 @@ const origin='https://example.test',cfg={origin,master:randomBytes(32),external:
 const email='owner@example.test',password='Synthetic-local-password-2026!'
 const key=randomBytes(32),refresh='synthetic-refresh-token',access='synthetic-access-token'
 const mock=express(),events=new Map(),calls=[]
-let refreshes=0,revocations=0,invalidGrant=false,primary=email
+let refreshes=0,revocations=0,invalidGrant=false,rejectBusy=false,primary=email
 mock.use(express.json());mock.use(express.urlencoded({extended:false}))
 mock.post('/token',(req,res)=>{
   if(req.body.grant_type==='refresh_token'){
@@ -41,13 +41,14 @@ mock.use('/calendar/v3',(req,res,next)=>{assert.equal(req.get('Authorization'),'
 mock.get('/calendar/v3/users/me/calendarList/primary',(_req,res)=>res.json({id:primary,summary:'架空店舗カレンダー',primary:true,accessRole:'owner'}))
 mock.post('/calendar/v3/freeBusy',(req,res)=>{
   assert.deepEqual(req.body.items,[{id:'primary'}])
+  if(rejectBusy)return res.status(401).json({error:{message:'revoked'}})
   res.json({calendars:{[primary]:{busy:[{start:req.body.timeMin,end:new Date(Date.parse(req.body.timeMin)+1800000).toISOString()}]}}})
 })
 mock.get('/calendar/v3/calendars/primary/events',(_req,res)=>res.json({items:[...events.values()]}))
 mock.post('/calendar/v3/calendars/primary/events',(req,res)=>{if(events.has(req.body.id))return res.status(409).json({error:{message:'already exists'}});events.set(req.body.id,req.body);res.json(req.body)})
 mock.patch('/calendar/v3/calendars/primary/events/:id',(req,res)=>{if(!events.has(req.params.id))return res.status(404).json({error:{message:'not found'}});const event={id:req.params.id,...req.body};events.set(req.params.id,event);res.json(event)})
 mock.delete('/calendar/v3/calendars/primary/events/:id',(req,res)=>{if(!events.delete(req.params.id))return res.status(404).json({error:{message:'not found'}});res.status(204).end()})
-let googleMock,baseMock,pg,owner,pool,server,base,dir,admin,tenant,store,other,google,sdk
+let googleMock,baseMock,pg,owner,pool,server,base,dir,admin,tenant,store,other,google,sdk,appointmentChannel
 const call=async(path,{method='GET',cookie=admin,data}={})=>{
   const r=await fetch(base+'/api/v1'+path,{method,headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),...(data===undefined?{}:{'Content-Type':'application/json','Idempotency-Key':randomUUID()})},body:data===undefined?undefined:JSON.stringify(data)})
   return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]}
@@ -143,7 +144,7 @@ test('実googleapis SDKを模擬Google APIにつなぎ、保存されたrefresh_
 })
 
 test('既存面談の同期ワーカーでもOAuthで予約登録・日時変更・キャンセルを反映',async()=>{
- const channel=expect(await call('/stores/'+store+'/connections',{method:'POST',data:{owner_name:'架空法人',provider_id:'provider',account_type:'unverified',management_authority:'検証用',channel_secret:'a'.repeat(32),token_type:'console',label:'採用OA',purpose:'recruitment',messaging_id:'1234567890',access_token:'test-channel-token'}}),201).id
+ const channel=appointmentChannel=expect(await call('/stores/'+store+'/connections',{method:'POST',data:{owner_name:'架空法人',provider_id:'provider',account_type:'unverified',management_authority:'検証用',channel_secret:'a'.repeat(32),token_type:'console',label:'採用OA',purpose:'recruitment',messaging_id:'1234567890',access_token:'test-channel-token'}}),201).id
  const booking=randomUUID(),slot=randomUUID(),start=new Date(Date.now()+86400000),end=new Date(+start+1800000)
  const scoped=fn=>tx(pool,async db=>{await scope(db,tenant,store);return fn(db)})
  const route=(await pool.query('SELECT * FROM channel_route WHERE id=$1',[channel])).rows[0]
@@ -170,6 +171,33 @@ test('既存面談の同期ワーカーでもOAuthで予約登録・日時変更
  await runGoogleSync(pool,google,route)
  assert.equal(events.has(id),false)
  assert.equal((await scoped(db=>db.query('SELECT status FROM interview_google_sync WHERE booking_id=$1',[booking]))).rows[0].status,'synced')
+})
+
+test('Google OAuth失効時も管理画面と履歴を開ける・応募者の新規予約だけを安全に止める',async()=>{
+ const interview='/stores/'+store+'/interviews'
+ const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+2*86400000))
+ const starts=new Date(date+'T18:00:00+09:00'),end=new Date(+starts+1800000)
+ await tx(pool,async db=>{await scope(db,tenant,store);await db.query('UPDATE store SET guest_interviews_enabled=true WHERE id=$1',[store])})
+ const slot=expect(await call(interview+'/slots',{method:'POST',data:{channel:appointmentChannel,starts_at:starts.toISOString(),ends_at:end.toISOString(),instructions:'検証用',published:true}}),201)
+ const guest='/guest-interview/'+appointmentChannel
+ const session=await call(guest+'/session',{method:'POST',cookie:null,data:{}});expect(session,201)
+ rejectBusy=true;invalidGrant=true
+ try{
+  const overview=expect(await call(interview+'?week='+date),200)
+  assert.equal(overview.week.google_status,'unavailable')
+  assert.equal(overview.slots.find(s=>s.id===slot.id).google_status,'google_unavailable')
+  assert.ok((await readCredential(store)).reconnect_required_at)
+  const status=expect(await call(root(store)),200)
+  assert.equal(status.google.connected,false);assert.equal(status.google_reconnect_required,true)
+  expect(await call(interview+'/history'),200)
+  const calendar=expect(await call(guest+'/calendar?start='+date,{cookie:session.cookie}),200)
+  assert.equal(calendar.availability_warning,true);assert.equal(calendar.slots.find(s=>s.id===slot.id).available,false)
+  expect(await call(guest+'/bookings',{method:'POST',cookie:session.cookie,data:{slot:slot.id,name:'架空応募者',email:'test@example.test'}}),503)
+ }finally{rejectBusy=false;invalidGrant=false}
+ // A real reauthorization clears the stored marker and restores the read path.
+ const state=await start(store);expect(await complete(store,state),200)
+ assert.equal((await readCredential(store)).reconnect_required_at,null)
+ assert.equal(expect(await call(interview+'?week='+date),200).week.google_status,'verified')
 })
 
 test('新規セッションでの自動トークン更新・invalid_grant・取消と削除',async()=>{

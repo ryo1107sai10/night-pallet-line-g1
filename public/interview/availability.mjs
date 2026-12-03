@@ -29,7 +29,7 @@ export function drawAvailability(root,state,zone,controls){
     '連携すると、予定ありの時間帯と重なる面談枠を受付対象から外します。'))
   if(!controls.demo){
     const stateBox=el('div',null,'record stack')
-    const checking=state.google_enabled===false?'OFF（Google予定は照合しません）':state.google.connected?'連携済み':'未連携（Google照合が必要な予約は受付できません）'
+    const checking=state.google_enabled===false?'OFF（Google予定は照合しません）':state.google_reconnect_required?'認可失効・再連携が必要です':state.google.connected?'連携済み':'未連携（Google照合が必要な予約は受付できません）'
     const writing=state.google_write_enabled?(state.google_reconnect_required?'Googleの再連携が必要です':state.google_write_granted&&state.google.connected?'予定登録の準備済み':'ON・Googleへの書き込み権限を確認してください'):'OFF（Googleに予約予定を書き込みません）'
     stateBox.append(el('strong','接続状態'),el('p','空き時間照合：'+checking),el('p','予定登録：'+writing))
     busyList.append(stateBox)

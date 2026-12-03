@@ -29,3 +29,16 @@ test('管理週間カレンダーは営業日、30分枠、祝日・休憩・Goo
  assert.equal(unknown.cells.get(day+'/1470').kind,'unavailable')
  assert.equal(unknown.cells.get(day+'/1080').kind,'booked')
 })
+
+test('担当者単位のGoogle重複・確認不可を○にせず、他の担当者の空きと既存予約を維持',()=>{
+ const slots=[slot('busy-host',day,1080,30,{google_status:'google_busy'}),slot('unknown-host',day,1110,30,{google_status:'google_unavailable'}),
+   slot('disabled-host',day,1140,30,{host_unavailable:true}),slot('free-host',day,1170,30),slot('booked-host',day,1440,30,{booking_id:'b',host_unavailable:true,google_status:'google_unavailable'})]
+ const model=staffWeekModel({...settings,slots},{blocks:[]},now)
+ const cell=n=>model.cells.get(day+'/'+n)
+ assert.equal(cell(1080).reason,'Google予定と重複');assert.equal(cell(1080).kind,'blocked')
+ assert.equal(cell(1110).reason,'Googleカレンダー確認不可');assert.equal(cell(1110).kind,'blocked')
+ assert.equal(cell(1140).reason,'面談担当者が無効');assert.equal(cell(1140).kind,'blocked')
+ assert.equal(cell(1170).kind,'open');assert.equal(cell(1440).kind,'booked')
+ const parallel=staffWeekModel({...settings,slots:[...slots,slot('parallel',day,1080,30)]},{blocks:[]},now)
+ assert.equal(parallel.cells.get(day+'/1080').kind,'open')
+})

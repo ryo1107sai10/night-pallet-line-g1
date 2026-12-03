@@ -375,3 +375,24 @@ test('担当者の予約変更理由・前後日時・取消を監査履歴に�
  expect(await visibility({revision:2,published:false,reason:'変化なし'}),200)
  assert.equal(expect(await history('?slot='+own),200).items.filter(e=>e.operation==='interview.slot.visibility').length,1)
 })
+
+
+test('担当者の同時変更は一件だけ確定し、変更ログも一件だけ記録する',async()=>{
+ const date=shiftDay(civilToday(),62)
+ const make=async(min)=>expect(await call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(date,min),ends_at:at(date,min+30),instructions:'同時変更検証',published:true}}),201).id
+ const first=await make(1080),second=await make(1140),third=await make(1200)
+ const guest='/guest-interview/'+connection
+ const session=await call(guest+'/session',{method:'POST',cookie:null,data:{}});expect(session,201)
+ const booking=expect(await call(guest+'/bookings',{method:'POST',cookie:session.cookie,data:{slot:first,name:'同時変更 検証',email:'race@example.test'}}),201)
+ const update=(slot,reason)=>call(root(store)+'/bookings/'+booking.id,{method:'PATCH',data:{action:'reschedule',revision:1,slot,reason,applicant_notified:true}})
+ const result=await Promise.all([update(second,'担当者Aの変更'),update(third,'担当者Bの変更')])
+ assert.deepEqual(result.map(r=>r.status).sort(),[200,409])
+ const winner=result.find(r=>r.status===200).data
+ const log=expect(await call(root(store)+'/history?booking='+booking.id),200).items
+ assert.equal(log.length,2);assert.equal(log[0].after.slot_id,winner.slot_id);assert.equal(log[0].before.slot_id,first)
+ assert.equal(log.filter(e=>e.operation==='interview.reschedule').length,1)
+ const otherImpact=expect(await call(root(other)+'/availability/blocks',{method:'POST',data:{starts_at:winner.starts_at,ends_at:winner.ends_at,note:'別店舗の検証'}}),201)
+ assert.equal(otherImpact.confirmed,0)
+ const sameImpact=expect(await call(root(store)+'/availability/blocks',{method:'POST',data:{starts_at:winner.starts_at,ends_at:winner.ends_at,note:'同店舗の検証'}}),201)
+ assert.equal(sameImpact.confirmed,1)
+})

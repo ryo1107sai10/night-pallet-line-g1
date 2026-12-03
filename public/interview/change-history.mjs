@@ -107,7 +107,7 @@ export function bookingEditor(slot,{store,today,load,save,active,report}){
      const data=await load(selectedDay)
      if(!active()||generation!==run||action.value==='cancel')return
      const blocks=data.week?.local_blocks??[]
-     const choices=data.slots.filter(s=>s.id!==slot.id&&s.channel_id===slot.channel_id&&!s.booking_id&&s.published&&s.in_hours&&!s.holiday_status&&!s.google_status&&!s.line_disconnected_at&&
+     const choices=data.slots.filter(s=>s.id!==slot.id&&s.channel_id===slot.channel_id&&!s.booking_id&&s.published&&s.in_hours&&!s.host_unavailable&&!s.holiday_status&&!s.google_status&&!s.line_disconnected_at&&
        s.reception_date===selectedDay&&Date.parse(s.starts_at)>Date.now()&&!blocks.some(b=>Date.parse(s.starts_at)<Date.parse(b.ends_at)&&Date.parse(s.ends_at)>Date.parse(b.starts_at)))
      choice.replaceChildren(new Option('日時を選択',''),...choices.map(s=>new Option(formatAppointment(s,store.timezone)+(s.host_name?' · '+s.host_name:''),s.id)))
      choice.disabled=false;submit.disabled=!choices.length
