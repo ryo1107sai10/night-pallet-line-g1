@@ -62,6 +62,8 @@ const start=async id=>{
  assert.equal(url.searchParams.get('access_type'),'offline')
  assert.equal(url.searchParams.get('prompt'),'consent')
  assert.deepEqual(url.searchParams.get('scope').split(' '),eventOAuthScopes)
+ assert.ok(url.searchParams.get('scope').split(' ').includes('https://www.googleapis.com/auth/calendar.events.owned'))
+ assert.ok(!url.searchParams.get('scope').split(' ').includes('https://www.googleapis.com/auth/calendar.events'))
  assert.equal(url.searchParams.get('code_challenge_method'),'S256')
  return url.searchParams.get('state').split('.')[1]
 }

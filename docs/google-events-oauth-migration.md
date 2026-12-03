@@ -23,8 +23,8 @@
 
 | スコープ | 用途 |
 | --- | --- |
-| `https://www.googleapis.com/auth/calendar.events` | 指定された予定参照・作成・更新・取消 |
-| `https://www.googleapis.com/auth/calendar.events.freebusy` | 既存の FreeBusy API による重複予約防止（calendar.events 単独では FreeBusy は認可されない） |
+| `https://www.googleapis.com/auth/calendar.events.owned` | 本人が所有するカレンダーの予定参照・作成・更新・取消（アプリ内ではメインのみ）。全カレンダーへの編集権限を要求しない |
+| `https://www.googleapis.com/auth/calendar.events.freebusy` | 既存の FreeBusy API による重複予約防止（calendar.events.owned 単独では FreeBusy は認可されない） |
 | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` | メインカレンダーの正式 ID と所有者を確認し、別店舗のカレンダーとの二重紐付けを防ぐ |
 
 Googleは予定編集のスコープを認可画面に表示します。店舗専用のGoogleアカウントを推奨します。公開サービスで新しいセンシティブスコープを用いる場合は、GoogleのOAuth審査・組織管理者の許可が必要になることがあります。検証を通過するまで本番店舗には有効化しません。従来の共有方式は選択できます。

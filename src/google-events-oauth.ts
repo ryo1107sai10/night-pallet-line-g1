@@ -4,10 +4,10 @@ import {z} from 'zod'
 import {Fault,seal,unseal,type Config} from './core.js'
 import type {OAuth2Client} from 'google-auth-library'
 
-// Request event read/write plus the two existing least-privilege scopes:
-// freeBusy.query does not accept calendar.events, and calendarList.get is
-// required to identify and isolate the actual owner's primary calendar.
-export const eventScope='https://www.googleapis.com/auth/calendar.events'
+// Only the calendar owner's primary calendar is used: do not request edit
+// access to calendars shared with them. FreeBusy and CalendarList still
+// require their separate narrowly scoped grants.
+export const eventScope='https://www.googleapis.com/auth/calendar.events.owned'
 export const eventOAuthScopes=[eventScope,'https://www.googleapis.com/auth/calendar.events.freebusy','https://www.googleapis.com/auth/calendar.calendarlist.readonly'] as const
 export const oauthEventsMarker='__events_oauth_primary__'
 export type EventsCredential={tenant_id:string;store_id:string;calendar_id:string;refresh_box:string;linked_by:string|null}
