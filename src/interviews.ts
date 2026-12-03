@@ -649,7 +649,6 @@ export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,i
   const {rows:[slot]}=await db.query<Range&{channel_id:string}>('SELECT * FROM interview_slot WHERE id=$1 AND store_id=$2 FOR UPDATE',[id,store])
   if (!slot) throw missing()
   if (slot.revision!==input.revision) throw conflict()
-  if(slot.published===input.published)return {updated:true}
   if (input.published) {
     await recruitmentConnection(db,slot.channel_id)
     if(slot.method!=='onsite')throw new Fault(422,'INTERVIEW_ONSITE_REQUIRED','公開できる枠は対面面談です。')
@@ -661,6 +660,7 @@ export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,i
     await assertNotHoliday(db,location,slot.starts_at,slot.ends_at)
     await checkOverlap(db,store,slot.starts_at,slot.ends_at,slot.host_id,id)
   }
+  if(slot.published===input.published)return {updated:true}
   await db.query('UPDATE interview_slot SET published=$2,revision=revision+1 WHERE id=$1',[id,input.published])
   await recordInterviewHistory(db,{tenant_id:actor.tenant_id,store_id:store},{operation:'interview.slot.visibility',object_id:id,source:'staff',actor,reason:input.reason,before:interviewSnapshot(slot,slot.published?'published':'unpublished'),after:interviewSnapshot(slot,input.published?'published':'unpublished'),details:{published:input.published}})
   return {updated:true}
