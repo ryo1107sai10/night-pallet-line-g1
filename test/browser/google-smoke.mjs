@@ -160,7 +160,11 @@ try{
  await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).waitFor()
  await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).click()
  await page.locator('#slots').getByRole('button',{name:'公開を停止',exact:true}).click()
- await calendar.getByRole('button',{name:nextTuesday+' 25:00 非公開',exact:true}).waitFor()
+ const privateCell=calendar.getByRole('button',{name:nextTuesday+' 25:00 非公開',exact:true})
+ await privateCell.waitFor()
+ assert.equal(await privateCell.innerText(),'×')
+ await privateCell.click()
+ await page.locator('#slots').getByRole('button',{name:'公開する',exact:true}).waitFor()
  await page.getByText('公開状態を変更しました。',{exact:true}).waitFor()
  // Simulated confirmed booking: opening the cell retains access to the full detail.
  staffSlots[0].booking_id='f5000000-1234-4000-9000-000000000003';staffSlots[0].applicant_name='架空応募者'
@@ -169,6 +173,15 @@ try{
  await page.locator('#slots').getByText(/予約済み 架空応募者/).waitFor()
  await calendar.getByRole('button',{name:'今週',exact:true}).click()
  await calendar.getByRole('columnheader',{name:mondayOf(today)+' 月曜日',exact:true}).waitFor()
+ const pastDate=shiftDay(mondayOf(today),-6)
+ staffSlots.push({id:'f5000000-1234-4000-9000-000000000004',reception_date:pastDate,reception_minute:1080,starts_at:new Date(scheduleDateTime(pastDate,1080)+':00+09:00').toISOString(),ends_at:new Date(scheduleDateTime(pastDate,1110)+':00+09:00').toISOString(),revision:1,channel_label:'テストLINE',method:'onsite',published:true,in_hours:true})
+ await calendar.getByRole('button',{name:'‹ 前の週',exact:true}).click()
+ const pastCell=calendar.getByRole('button',{name:pastDate+' 18:00 受付終了',exact:true})
+ await pastCell.waitFor();assert.equal(await pastCell.innerText(),'×')
+ await pastCell.click();await page.locator('#slots').getByText(/受付終了/).waitFor()
+ await calendar.getByRole('button',{name:'今週',exact:true}).click()
+ await calendar.getByRole('columnheader',{name:mondayOf(today)+' 月曜日',exact:true}).waitFor()
+
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
  console.log('WebKit / iPhone: week navigation, overnight cell selection, registration, visibility toggle, booking details and current-week return verified.')
  await page.getByRole('button',{name:'Googleからカレンダーを選ぶ'}).click()

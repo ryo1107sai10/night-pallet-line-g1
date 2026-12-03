@@ -259,7 +259,7 @@ async function show(){
       Date.parse(slot.ends_at)>Date.parse(block.starts_at))
     section.append(el('strong',formatAppointment(slot,store.timezone)),
       el('p',(slot.method==='online'?'オンライン':'対面')+' · '+slot.channel_label+' · '+
-      (slot.holiday_status?slotReasons[slot.holiday_status]:stopped?'受付停止中':slot.in_hours?(slot.published?'公開中':'非公開'):'受付時間外')+
+      (Date.parse(slot.starts_at)<=Date.now()&&!slot.booking_id?'受付終了':slot.holiday_status?slotReasons[slot.holiday_status]:stopped?'受付停止中':slot.in_hours?(slot.published?'公開中':'非公開'):'受付時間外')+
       (slot.line_disconnected_at?' · LINE連携解除済み':'')+
       (slot.applicant_name?' · 予約済み '+slot.applicant_name+' さん':'')+
       (slot.arrival_confirmed_at?' · LINEで事前確認済み':'')+

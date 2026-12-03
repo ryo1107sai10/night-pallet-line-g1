@@ -58,7 +58,7 @@ export function staffWeekModel(settings,availability,now=Date.now()){
   }
   return {week,dates,times:[...times].sort((a,b)=>a-b),cells,holidays}
 }
-const marks={new:'＋',open:'○',booked:'予約',private:'非',blocked:'×',past:'済',unavailable:'×'}
+const marks={new:'＋',open:'○',booked:'予約',private:'×',blocked:'×',past:'×',unavailable:'×'}
 export function drawStaffWeek(root,settings,availability,callbacks){
   const {week,dates,times,cells,holidays}=staffWeekModel(settings,availability)
   root.replaceChildren()
@@ -70,7 +70,7 @@ export function drawStaffWeek(root,settings,availability,callbacks){
   const period=el('strong',brief(dates[0])+' 〜 '+brief(dates[6]),'staff-week-period')
   bar.append(back,el('div',null,'staff-week-middle'),next);bar.children[1].append(period,current)
   const legend=el('ul',null,'calendar-legend staff-week-legend')
-  for(const [kind,label] of [['new','＋ 登録可'],['open','○ 公開中（空き）'],['booked','予約 予約済み'],['private','非 非公開'],['blocked','× 受付不可'],['past','済 受付終了']]){
+  for(const [kind,label] of [['new','＋ 登録可'],['open','○ 公開中（空き）'],['booked','予約 予約済み'],['blocked','× 受付不可・非公開・受付終了']]){
     const item=el('li',label,'staff-legend-'+kind);legend.append(item)
   }
   root.append(bar,legend,el('p','＋を押すとその日時の登録画面へ。登録済みの枠を押すと予約情報・公開設定を確認できます。','field-hint'))
@@ -107,7 +107,7 @@ export function drawStaffWeek(root,settings,availability,callbacks){
       cell.classList.add('staff-cell-'+info.kind)
       const label=date+' '+clockLabel(minute)+' '+info.reason+(info.slots.length>1?' '+info.slots.length+'件':'')
       if(info.kind==='new'||info.slots.length){
-        const btn=addButton(marks[info.kind]+(info.slots.length>1?'·'+info.slots.length:''),()=>{
+        const btn=addButton(marks[info.kind]+(marks[info.kind]!=='×'&&info.slots.length>1?'·'+info.slots.length:''),()=>{
           for(const selected of root.querySelectorAll('[aria-pressed="true"]'))selected.setAttribute('aria-pressed','false')
           btn.setAttribute('aria-pressed','true')
           if(info.slots.length)callbacks.select(info.slots,info)

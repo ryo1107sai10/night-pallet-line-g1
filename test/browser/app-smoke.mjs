@@ -241,7 +241,7 @@ try{
        await f.locator('button[type=submit]').click();assert.equal((await saved).ok(),true)
        await p.locator('#notice').filter({hasText:'面談枠を登録しました'}).waitFor()
        const cell=p.locator('#staff-week').getByRole('button',{name:day+' 18:00 非公開',exact:true})
-       await cell.waitFor();await cell.click()
+       await cell.waitFor();assert.equal(await cell.innerText(),'×');await cell.click()
        await p.locator('#slots').getByRole('button',{name:'公開する',exact:true}).waitFor()
        await p.locator('#staff-week').getByRole('button',{name:'次の週 ›',exact:true}).click()
        await cell.waitFor({state:'detached'})

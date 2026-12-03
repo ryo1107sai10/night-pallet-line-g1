@@ -135,9 +135,8 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 .interview-app .staff-legend-new,.interview-app .staff-week-table td.staff-cell-new{color:#17664e;background:#effaf5}
 .interview-app .staff-legend-open,.interview-app .staff-week-table td.staff-cell-open{color:#6036a4;background:#f2eaff}
 .interview-app .staff-legend-booked,.interview-app .staff-week-table td.staff-cell-booked{color:#134c8a;background:#e2efff}
-.interview-app .staff-legend-private,.interview-app .staff-week-table td.staff-cell-private{color:#9a611a;background:#fff3dc}
-.interview-app .staff-legend-blocked,.interview-app .staff-week-table td.staff-cell-blocked{color:#8b3d4b;background:#fcebed}
-.interview-app .staff-legend-past,.interview-app .staff-week-table td.staff-cell-past,.interview-app .staff-week-table td.staff-cell-unavailable{color:#82798c;background:#f6f4f8}
+.interview-app .staff-legend-blocked,.interview-app .staff-week-table td.staff-cell-private,.interview-app .staff-week-table td.staff-cell-blocked,
+.interview-app .staff-week-table td.staff-cell-past,.interview-app .staff-week-table td.staff-cell-unavailable{color:#82798c;background:#f6f4f8}
 .interview-app .staff-week-table td{height:44px}
 .interview-app .staff-week-table .staff-week-cell{display:block;width:100%;height:100%;min-width:0;min-height:44px;line-height:1.1;padding:0 1px;color:inherit;background:transparent;border:0;border-radius:0;font-size:clamp(12px,3.1vw,17px);overflow-wrap:anywhere;font-weight:750}
 .interview-app .staff-week-table .staff-cell-new .staff-week-cell,.interview-app .staff-week-table .staff-cell-open .staff-week-cell{font-size:20px}
@@ -156,3 +155,6 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 }
 .interview-app .staff-week-legend li{padding:3px 7px;border-radius:7px}
 .interview-app .staff-week-batch{justify-self:start}
+.interview-app .staff-week-table :is(.staff-cell-private,.staff-cell-blocked,.staff-cell-past) .staff-week-cell,
+.interview-app .staff-week-table .staff-cell-unavailable .calendar-marker{font-size:17px;font-weight:500}
+.interview-app .staff-week-table .staff-cell-unavailable .calendar-marker{color:inherit}
