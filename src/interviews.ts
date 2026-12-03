@@ -81,12 +81,15 @@ const day=86400000
 const addDays=(value:string,days:number)=>new Date(Date.parse(value+'T00:00:00Z')+days*day).toISOString().slice(0,10)
 const horizonDays=30
 const initialDays=7
-type RecurringRule={channel_id:string;store_id:string;tenant_id:string;host_id:string|null;first_day:string;next_day:string;weekdays:number[];start_minute:number;end_minute:number;minutes:number;instructions:string;enabled:boolean;revision:number;last_status:string;holiday_catalog_revision:number;use_weekly_schedule:boolean}
-const holidayDates=(location:Location,slot:SlotInterval)=>{
+type RecurringRule={channel_id:string;store_id:string;tenant_id:string;host_id:string|null;first_day:string;next_day:string;weekdays:number[];start_minute:number;end_minute:number;minutes:number;instructions:string;enabled:boolean;revision:number;last_status:string;holiday_catalog_revision:number;use_weekly_schedule:boolean;reception_holiday_version:number}
+const civilSlotDates=(location:Location,slot:SlotInterval)=>{
   const first=localTime(slot.starts_at,location.timezone).date
   const last=localTime(new Date(+slot.ends_at-1),location.timezone).date
   return first===last?[first]:[first,last]
 }
+// Reception day is also the date shown on the booking calendar (25:00 = next day 01:00).
+const receptionDay=(location:Location,slot:SlotInterval)=>
+  slotPosition(location,slot.starts_at,slot.ends_at)?.date??localTime(slot.starts_at,location.timezone).date
 const holidayFor=async(db:DB,location:Location,slot:SlotInterval)=>{
   if(location.weekly_schedule?.holiday.mode==='custom'){
     // If the official catalog lacks coverage, never assume normal reception hours.
@@ -94,8 +97,7 @@ const holidayFor=async(db:DB,location:Location,slot:SlotInterval)=>{
     if([first,addDays(first,-1)].some(date=>location.holidayStatus?.(date)==='holiday_unavailable'))return 'holiday_unavailable'
   }
   if(!location.holidays_closed)return null
-  for(const date of holidayDates(location,slot)){const status=await japaneseHolidayStatus(date,db);if(status)return status}
-  return null
+  return japaneseHolidayStatus(receptionDay(location,slot),db)
 }
 async function holidayStatuses(db:DB,location:Location,slots:SlotInterval[]){
   if(!slots.length)return (_slot:SlotInterval)=>null
@@ -104,7 +106,7 @@ async function holidayStatuses(db:DB,location:Location,slots:SlotInterval[]){
     return location.weekly_schedule?.holiday.mode==='custom'&&[first,addDays(first,-1)].some(date=>location.holidayStatus?.(date)==='holiday_unavailable')?'holiday_unavailable':null
   }
   const catalog=await holidayCatalog(db)
-  return (slot:SlotInterval)=>holidayDates(location,slot).map(date=>catalog.status(date)).find(Boolean)??null
+  return (slot:SlotInterval)=>catalog.status(receptionDay(location,slot))
 }
 
 const taken=()=>new Fault(409,'INTERVIEW_SLOT_TAKEN','この枠は予約できなくなりました。空き枠を選び直してください。')
@@ -405,12 +407,12 @@ export async function publishInterviewBatch(db:DB,cfg:Config,actor:Actor,store:s
     if(!available.length&&!input.repeat_forever)throw new Fault(409,'INTERVIEW_BATCH_EMPTY','公開できる面談枠がありません。')
     if(input.repeat_forever){
       if(plan.slots.some(slot=>slot.reason==='google_unavailable'||slot.reason==='holiday_unavailable'))throw new Fault(503,'INTERVIEW_RECURRENCE_UNAVAILABLE','Googleカレンダーまたは祝日情報を確認できません。自動追加を開始する前に接続をご確認ください。')
-      const result=await db.query(`INSERT INTO interview_recurring_rule (channel_id,tenant_id,store_id,host_id,first_day,next_day,weekdays,start_minute,end_minute,minutes,instructions,holiday_catalog_revision,use_weekly_schedule)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      const result=await db.query(`INSERT INTO interview_recurring_rule (channel_id,tenant_id,store_id,host_id,first_day,next_day,weekdays,start_minute,end_minute,minutes,instructions,holiday_catalog_revision,use_weekly_schedule,reception_holiday_version)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1)
         ON CONFLICT(channel_id) DO UPDATE SET host_id=excluded.host_id,first_day=excluded.first_day,next_day=excluded.next_day,
           weekdays=excluded.weekdays,start_minute=excluded.start_minute,end_minute=excluded.end_minute,minutes=excluded.minutes,instructions=excluded.instructions,
           enabled=true,revision=interview_recurring_rule.revision+1,next_attempt=clock_timestamp(),last_status='ready',
-          holiday_catalog_revision=excluded.holiday_catalog_revision,use_weekly_schedule=excluded.use_weekly_schedule,holiday_repair_at=clock_timestamp() WHERE NOT interview_recurring_rule.enabled
+          holiday_catalog_revision=excluded.holiday_catalog_revision,use_weekly_schedule=excluded.use_weekly_schedule,reception_holiday_version=1,holiday_repair_at=clock_timestamp() WHERE NOT interview_recurring_rule.enabled
         RETURNING channel_id`,
       [input.channel,actor.tenant_id,store,input.host_id,input.first_day,addDays(input.last_day,1),input.weekdays,input.start,input.end,input.minutes,input.instructions,holidayVersion,!!input.use_weekly_schedule])
       if(!result.rowCount)throw new Fault(409,'INTERVIEW_RECURRENCE_ACTIVE','この公式LINEの自動追加は設定済みです。条件を変更する場合は現在の自動追加を停止してから登録してください。')
@@ -430,27 +432,37 @@ async function repairRecurringHolidays(pool:pg.Pool,cfg:Config,r:Route,google:In
     await scope(db,r.tenant_id,r.store_id)
     const {rows:[rule]}=await db.query<RecurringRule>(`SELECT *,first_day::text,next_day::text FROM interview_recurring_rule
       WHERE channel_id=$1 AND enabled AND holiday_repair_at<=clock_timestamp()
-        AND holiday_catalog_revision<(SELECT revision FROM japan_holiday_catalog WHERE singleton)`,[r.id])
+        AND (reception_holiday_version=0 OR holiday_catalog_revision<(SELECT revision FROM japan_holiday_catalog WHERE singleton))`,[r.id])
     if(!rule)return
     const catalog=await holidayCatalog(db),location=await locationFor(db,r.store_id)
     const {rows:changes}=await db.query<{date:string}>(`SELECT DISTINCT unnest(removed_dates||CASE WHEN $3 THEN added_dates ELSE '{}'::text[] END) AS date
       FROM japan_holiday_change WHERE revision>$1 AND revision<=$2 ORDER BY date`,[rule.holiday_catalog_revision,catalog.revision,location.weekly_schedule?.holiday.mode==='custom'])
     const removed=new Set(location.weekly_schedule?.holiday.mode==='custom'?changes.map(c=>c.date):location.holidays_closed?changes.map(c=>c.date).filter(date=>catalog.status(date)===null):[])
-    // A civil holiday removal also affects the previous reception day's spill
-    // after midnight; only restore slots touching the actual removed dates.
-    const dates=[...new Set([...removed].flatMap(date=>(rule.use_weekly_schedule?location.hours.end:rule.end_minute)>1440?[addDays(date,-1),date]:[date]))]
+    // Official corrections apply to the affected reception day only.
+    // One-time upgrade: revisit the previous business day of a holiday to
+    // restore only slots that the old civil-date policy would have skipped.
+    const upgrade=new Set<string>()
+    if(rule.reception_holiday_version===0&&location.holidays_closed&&
+      (rule.use_weekly_schedule?location.hours.end:rule.end_minute)>1440){
+      for(const date of Object.values(catalog.years).flat()){
+        const before=addDays(date,-1)
+        if(catalog.status(before)===null)upgrade.add(before)
+      }
+    }
+    const dates=[...new Set([...removed,...upgrade])]
       .filter(date=>date>=location.today&&date>=rule.first_day&&date<rule.next_day&&date<=addDays(location.today,horizonDays)).sort()
     const lockCurrent=async()=>{
       await lockDispatch(db,r.tenant_id)
       // A later official update or administrative change is handled by the next sweep.
       const check=await db.query(`SELECT 1 FROM interview_recurring_rule WHERE channel_id=$1 AND revision=$2 AND next_day=$3
-        AND holiday_catalog_revision=$4 AND enabled AND holiday_repair_at<=clock_timestamp() FOR UPDATE`,
-      [r.id,rule.revision,rule.next_day,rule.holiday_catalog_revision])
+        AND holiday_catalog_revision=$4 AND reception_holiday_version=$5 AND enabled AND holiday_repair_at<=clock_timestamp() FOR UPDATE`,
+      [r.id,rule.revision,rule.next_day,rule.holiday_catalog_revision,rule.reception_holiday_version])
       return !!check.rowCount&&(await holidayCatalog(db)).revision===catalog.revision
     }
     const finish=async(delay:number,advance:boolean)=>{
-      await db.query(`UPDATE interview_recurring_rule SET holiday_catalog_revision=$2,holiday_repair_at=clock_timestamp()+$3*interval '1 minute'
-        WHERE channel_id=$1`,[r.id,advance?catalog.revision:rule.holiday_catalog_revision,delay])
+      await db.query(`UPDATE interview_recurring_rule SET holiday_catalog_revision=$2,holiday_repair_at=clock_timestamp()+$3*interval '1 minute',
+        reception_holiday_version=CASE WHEN $4 THEN 1 ELSE reception_holiday_version END
+        WHERE channel_id=$1`,[r.id,advance?catalog.revision:rule.holiday_catalog_revision,delay,advance])
     }
     if(!dates.length){if(await lockCurrent())await finish(0,true);return}
     const input:BatchInput={channel:r.id,host_id:rule.host_id,first_day:dates[0],last_day:dates.at(-1)!,weekdays:rule.weekdays,
@@ -458,7 +470,10 @@ async function repairRecurringHolidays(pool:pg.Pool,cfg:Config,r:Route,google:In
     let settings:Awaited<ReturnType<typeof batchConfiguration>>,slots:SlotInterval[]
     try{
       settings=await batchConfiguration(db,r.store_id,input)
-      slots=dates.flatMap(date=>expandInterviewBatch(settings.location,{...input,first_day:date,last_day:date},true)).filter(slot=>holidayDates(settings.location,slot).some(date=>removed.has(date)))
+      slots=dates.flatMap(date=>expandInterviewBatch(settings.location,{...input,first_day:date,last_day:date},true)).filter(slot=>{
+        const date=receptionDay(settings.location,slot)
+        return removed.has(date)||(upgrade.has(date)&&civilSlotDates(settings.location,slot).some(d=>catalog.status(d)==='holiday'))
+      })
     }catch(error){
       if(!(error instanceof Fault))throw error
       if(await lockCurrent())await finish(60,false)

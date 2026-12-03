@@ -90,7 +90,7 @@ export function createHoursEditor(hours,business={},weekly=null,holidaysClosed=f
   const holidayEditor=rangeEditor('祝日',schedule.holiday.windows.length?schedule.holiday.windows:[defaultRange],v=>schedule.holiday.windows=v)
   function syncHoliday(){schedule.holiday.mode=holiday.value;holidayEditor.group.hidden=holiday.value!=='custom';sync()}
   holiday.onchange=syncHoliday;syncHoliday()
-  holidayBox.append(holidayLabel,holidayEditor.group,el('p','内閣府の公式祝日・振替休日データを毎日照合します。受付不可の場合は深夜でも祝日に重なる枠を除外します。','field-hint'))
+  holidayBox.append(holidayLabel,holidayEditor.group,el('p','内閣府の公式祝日・振替休日データを毎日照合します。祝日は営業日単位で判定します。例：祝日前日18:00〜26:00なら翌2:00まで受付可能。祝日当日の営業枠は深夜分も受付不可です。','field-hint'))
   root.append(holidayBox)
   const breaksBox=el('section',null,'weekly-setting stack'),breakLabel=el('label','休憩時間を設定する','weekly-check'),breakCheck=el('input')
   breakCheck.type='checkbox';breakCheck.className='inline-check';breakCheck.checked=schedule.breaks.length>0

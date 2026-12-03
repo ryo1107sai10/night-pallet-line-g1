@@ -151,17 +151,30 @@ test('終了日なしの深夜枠も登録可能で、曜日は受付開始日�
  assert.equal(rule.start_minute,1560);assert.equal(rule.end_minute,1620);assert.equal(rule.enabled,true)
 })
 
-test('祝日受付不可では日付をまたいで祝日に入る枠も公開しない',async()=>{
- const {japaneseHolidayStatus}=await import('../dist/japan-holidays.js')
+test('祝日受付不可は営業日で判定し、祝日前日の深夜を許可する',async()=>{
+ const {japaneseHolidayStatus,storeHolidayStatus}=await import('../dist/japan-holidays.js')
  let holiday
- for(let i=2;i<=90;i++){const candidate=shiftDay(civilToday(),i);if(await japaneseHolidayStatus(candidate)==='holiday'){holiday=candidate;break}}
- assert.ok(holiday,'90日以内の公式祝日')
+ for(let i=2;i<=90;i++){const candidate=shiftDay(civilToday(),i);if(await japaneseHolidayStatus(candidate)==='holiday'&&await japaneseHolidayStatus(shiftDay(candidate,-1))===null&&await japaneseHolidayStatus(shiftDay(candidate,1))===null){holiday=candidate;break}}
+ assert.ok(holiday,'前後が平日の公式祝日')
  const state=await overview(store)
  expect(await patch(store,{mode:'business',business:{open:1080,close:1560},revision:state.hours.revision,holidays_closed:true}),200)
  const day=shiftDay(holiday,-1)
- const create=(start,end)=>call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(day,start),ends_at:at(day,end),instructions:'祝日またぎ検証',published:true}})
- assert.equal(expect(await create(1410,1470),422).code,'INTERVIEW_HOLIDAY')
- assert.equal(expect(await create(1470,1500),422).code,'INTERVIEW_HOLIDAY')
+ const create=(date,start,end)=>call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(date,start),ends_at:at(date,end),instructions:'祝日営業日検証',published:true}})
+ const overnight=expect(await create(day,1410,1470),201)
+ expect(await create(day,1470,1500),201)
+ // Holiday evening and its spill onto a non-holiday civil date are both closed.
+ assert.equal(expect(await create(holiday,1080,1110),422).code,'INTERVIEW_HOLIDAY')
+ assert.equal(expect(await create(holiday,1470,1500),422).code,'INTERVIEW_HOLIDAY')
+ const guest='/guest-interview/'+connection
+ const session=await call(guest+'/session',{method:'POST',cookie:null,data:{}});expect(session,201)
+ const calendar=expect(await call(guest+'/calendar?start='+day,{cookie:session.cookie}),200)
+ assert.equal(calendar.slots.find(s=>s.id===overnight.id).available,true)
+ expect(await call(guest+'/bookings',{method:'POST',cookie:session.cookie,data:{slot:overnight.id,name:'祝日前日検証',email:'holiday-overnight@example.test'}}),201)
+ await tx(pool,async db=>{
+   await scope(db,tenant,store)
+   assert.equal(await storeHolidayStatus(db,store,new Date(at(day,1470)),new Date(at(day,1500))),null)
+   assert.equal(await storeHolidayStatus(db,store,new Date(at(holiday,1470)),new Date(at(holiday,1500))),'holiday')
+ })
 })
 
 test('曜日別設定・定休日・複数時間帯・休憩・深夜を予約枠に反映し既存予約を保持',async()=>{
@@ -243,4 +256,50 @@ test('祝日の専用時間・休憩・定休日の保存と終了日なしの�
  await maintainInterviewRecurrence(pool,cfg,{id:connection,tenant_id:tenant,store_id:store},google)
  const advanced=(await overview(store)).recurring.find(r=>r.enabled)
  assert.equal(advanced.next_day,shiftDay(first,7))
+})
+
+test('曜日別の祝日休業は営業日単位で判定し、既存の継続公開で取りこぼした枠だけ補充する',async()=>{
+ const {holidayCatalog,storeHolidayStatus}=await import('../dist/japan-holidays.js')
+ const {maintainInterviewRecurrence}=await import('../dist/interviews.js')
+ const catalog=await holidayCatalog(pool)
+ let holiday
+ for(let i=10;i<=14;i++){
+  const candidate=shiftDay(civilToday(),i)
+  if([shiftDay(candidate,-1),candidate,shiftDay(candidate,1)].every(date=>catalog.status(date)===null)){holiday=candidate;break}
+ }
+ assert.ok(holiday)
+ // Fabricated holiday in the local test database only: exercise the old-policy upgrade.
+ const year=holiday.slice(0,4)
+ await owner.query('UPDATE night.japan_holiday_catalog SET years=$1 WHERE singleton',[JSON.stringify({...catalog.years,[year]:[...catalog.years[year],holiday].sort()})])
+ const previous=shiftDay(holiday,-1)
+ const initial=await overview(store)
+ if(initial.recurring.find(r=>r.enabled))expect(await call(root(store)+'/recurring/'+connection+'/stop',{method:'POST',data:{revision:initial.recurring.find(r=>r.enabled).revision}}),200)
+ const schedule={days:Array.from({length:7},()=>[{start:1080,end:1560}]),holiday:{mode:'closed',windows:[]},breaks:[{start:1500,end:1530}]}
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule}),200)
+ const selection={channel:connection,first_day:previous,last_day:holiday,weekdays:[weekday(previous),weekday(holiday)],start:0,end:1440,minutes:30,instructions:'営業日祝日検証',repeat_forever:true,use_weekly_schedule:true}
+ const plan=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:selection}),200)
+ assert.equal(plan.slots.find(s=>s.starts_at===at(previous,1440)).reason,null)
+ assert.equal(plan.slots.find(s=>s.starts_at===at(previous,1530)).reason,null)
+ assert.ok(!plan.slots.some(s=>s.starts_at===at(previous,1500)))
+ assert.equal(plan.slots.find(s=>s.starts_at===at(holiday,1440)).reason,'holiday')
+ // Emulate only the previous rule/cursor and old skipped slots, without deleting anything.
+ await tx(pool,async db=>{
+   await scope(db,tenant,store)
+   await db.query(`UPDATE interview_recurring_rule SET enabled=true,first_day=$2,next_day=$3,weekdays=$4,
+     start_minute=1440,end_minute=1560,minutes=30,use_weekly_schedule=false,instructions='営業日移行確認',
+     reception_holiday_version=0,holiday_repair_at=clock_timestamp(),holiday_catalog_revision=$5,
+     next_attempt=clock_timestamp()+interval '1 day' WHERE channel_id=$1`,[connection,previous,shiftDay(holiday,1),[weekday(previous),weekday(holiday)],catalog.revision])
+   assert.equal(await storeHolidayStatus(db,store,new Date(at(previous,1440)),new Date(at(previous,1470))),null)
+   assert.equal(await storeHolidayStatus(db,store,new Date(at(holiday,1440)),new Date(at(holiday,1470))),'holiday')
+ })
+ const route={id:connection,tenant_id:tenant,store_id:store}
+ await maintainInterviewRecurrence(pool,cfg,route,google)
+ const repaired=await overview(store)
+ assert.ok(repaired.slots.some(s=>s.starts_at===at(previous,1440)&&s.published&&s.holiday_status===null))
+ assert.ok(repaired.slots.some(s=>s.starts_at===at(previous,1530)&&s.published&&s.holiday_status===null))
+ assert.ok(!repaired.slots.some(s=>s.starts_at===at(holiday,1440)&&s.published))
+ await maintainInterviewRecurrence(pool,cfg,route,google)
+ const after=await overview(store)
+ assert.equal(after.slots.filter(s=>s.starts_at===at(previous,1440)).length,1)
+ await owner.query('UPDATE night.japan_holiday_catalog SET years=$1 WHERE singleton',[JSON.stringify(catalog.years)])
 })

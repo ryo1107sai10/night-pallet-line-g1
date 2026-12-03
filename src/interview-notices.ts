@@ -88,15 +88,15 @@ export async function onInterviewReleased(db:DB,cfg:Config,identity:WorkflowSubj
   await interruptService(db,'object_id',booking.id,'面談が変更または取消されました',[...allNotices])
   const features=await storeFeatures(db,identity.store_id)
   if(!features.waitlist_enabled||!features.interviews_enabled)return
-  const {rows:[entry]}=await db.query<{applicant_key:string;starts_at:Date}>(`
-    SELECT w.applicant_key,s.starts_at FROM interview_waitlist w JOIN interview_slot s ON s.channel_id=w.channel_id AND s.id=$2
+  const {rows:[entry]}=await db.query<{applicant_key:string;starts_at:Date;ends_at:Date}>(`
+    SELECT w.applicant_key,s.starts_at,s.ends_at FROM interview_waitlist w JOIN interview_slot s ON s.channel_id=w.channel_id AND s.id=$2
     JOIN workflow_contact c ON c.channel_id=w.channel_id AND c.purpose='recruitment' AND c.subject=w.applicant_key AND c.notices
     WHERE w.channel_id=$1 AND w.applicant_key<>$3 AND w.offered_at IS NULL AND w.until_at>=s.starts_at AND w.method=s.method
       AND s.method='onsite' AND s.published AND s.starts_at>now() AND NOT EXISTS (
         SELECT 1 FROM interview_booking b JOIN interview_slot f ON f.id=b.slot_id
           WHERE b.channel_id=w.channel_id AND b.applicant_key=w.applicant_key AND b.status='confirmed' AND f.starts_at>now())
     ORDER BY w.created_at,w.applicant_key LIMIT 1`,[identity.channel_id,booking.slot_id,identity.subject])
-  if(!entry||await storeHolidayStatus(db,identity.store_id,entry.starts_at))return
+  if(!entry||await storeHolidayStatus(db,identity.store_id,entry.starts_at,entry.ends_at))return
   const id=await queueService(db,cfg,{...identity,subject:entry.applicant_key},{
     kind:'interview_waitlist',object:booking.id,revision:booking.revision,due:new Date(),expiry:entry.starts_at,body:booking.slot_id,
   })

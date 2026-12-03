@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import {newId,tx,type DB} from './core.js'
-import {localTime} from '../public/interview/hours.mjs'
+import {localTime,schedulePosition} from '../public/interview/hours.mjs'
+import {weeklyPosition,type WeeklySchedule} from '../public/interview/weekly-hours.mjs'
 
 // Official Cabinet Office calendar: https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html
 // Initial fallback only. Every successfully checked official year replaces the
@@ -55,10 +56,14 @@ export async function japaneseHolidayStatus(date:string,db?:DB):Promise<HolidayS
   const dates=initialYears[date.slice(0,4)]
   return !dates?'holiday_unavailable':dates.includes(date)?'holiday':null
 }
-export async function storeHolidayStatus(db:DB,store:string,instant:Date){
-  const {rows:[settings]}=await db.query<{interview_holidays_closed:boolean;timezone:string}>(
-    'SELECT interview_holidays_closed,timezone FROM store WHERE id=$1',[store])
-  return settings?.interview_holidays_closed?japaneseHolidayStatus(localTime(instant,settings.timezone).date,db):null
+export async function storeHolidayStatus(db:DB,store:string,start:Date,end:Date){
+  const {rows:[settings]}=await db.query<{interview_holidays_closed:boolean;timezone:string;weekly:WeeklySchedule|null;start:number;end:number}>(
+    `SELECT interview_holidays_closed,timezone,interview_weekly_schedule AS weekly,
+      interview_open_minute AS start,interview_close_minute AS end FROM store WHERE id=$1`,[store])
+  if(!settings?.interview_holidays_closed)return null
+  const pos=settings.weekly?weeklyPosition(start,end,settings.timezone,settings.weekly):
+    schedulePosition(start,settings.timezone,{start:settings.start,end:settings.end})
+  return pos?japaneseHolidayStatus(pos.date,db):'holiday_unavailable'
 }
 
 // The existing production scheduler calls this each sweep. A durable claim
