@@ -10,7 +10,7 @@ const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
 let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false
-let staffSlots=[]
+let staffSlots=[],historyEvents=[]
 let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload,weeklySchedule=null
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
 app.use(express.json())
@@ -31,11 +31,29 @@ app.post(root+'/slots',(req,res)=>{
  const date=shiftDay(mondayOf(shiftDay(today,7)),1),instant=new Date(scheduleDateTime(date,1500)+':00+09:00').toISOString()
  assert.equal(req.body.starts_at,instant)
  const id='f5000000-1234-4000-9000-000000000002'
- staffSlots.push({...req.body,id,reception_date:date,reception_minute:1500,revision:1,channel_label:'テストLINE',method:'onsite',in_hours:true,holiday_status:null,google_status:null})
+ staffSlots.push({...req.body,id,reception_date:date,reception_minute:1500,revision:1,channel_id:store,channel_label:'テストLINE',method:'onsite',in_hours:true,holiday_status:null,google_status:null})
  res.status(201).json({id})
 })
 app.patch(root+'/slots/:id',(req,res)=>{
- const item=staffSlots.find(s=>s.id===req.params.id);assert.ok(item);assert.equal(item.revision,req.body.revision);item.published=req.body.published;item.revision++;res.json({updated:true})
+ const item=staffSlots.find(s=>s.id===req.params.id);assert.ok(item);assert.equal(item.revision,req.body.revision);assert.equal(req.body.reason,'公開停止の検証')
+ const before=snapshot(item,item.published?'published':'unpublished')
+ item.published=req.body.published;item.revision++
+ logEvent('interview.slot.visibility',req.body.reason,before,snapshot(item,item.published?'published':'unpublished'))
+ res.json({updated:true})
+})
+const snapshot=(slot,status)=>({starts_at:slot.starts_at,ends_at:slot.ends_at,status})
+const logEvent=(operation,reason,before,after)=>historyEvents.unshift({operation,reason,before,after,occurred_at:new Date().toISOString(),source:'staff',operator:'mock@example.test',operator_role:'admin'})
+app.get(root+'/history',(_req,res)=>res.json({items:historyEvents,next:null}))
+app.patch(root+'/bookings/:id',(req,res)=>{
+ const item=staffSlots.find(s=>s.booking_id===req.params.id)
+ assert.ok(item);assert.equal(req.body.revision,item.booking_revision);assert.equal(req.body.applicant_notified,true)
+ const cancel=req.body.action==='cancel',target=cancel?item:staffSlots.find(s=>s.id===req.body.slot)
+ assert.ok(target);assert.equal(req.body.reason,cancel?'本人希望の取消':'本人希望の日時変更')
+ const before=snapshot(item,'confirmed'),revision=item.booking_revision+1,applicant=item.applicant_name
+ delete item.booking_id;delete item.booking_revision;delete item.applicant_name
+ if(!cancel){target.booking_id=req.params.id;target.booking_revision=revision;target.applicant_name=applicant}
+ logEvent(cancel?'interview.cancel':'interview.reschedule',req.body.reason,before,snapshot(target,cancel?'cancelled':'confirmed'))
+ res.json({slot_id:target.id,status:cancel?'cancelled':'confirmed',revision})
 })
 app.patch(root+'/hours',(req,res)=>{
  hoursPayload=req.body
@@ -159,18 +177,44 @@ try{
  await page.getByText('面談枠を登録しました。',{exact:true}).waitFor()
  await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).waitFor()
  await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).click()
- await page.locator('#slots').getByRole('button',{name:'公開を停止',exact:true}).click()
+ await page.locator('#slots summary').filter({hasText:'公開を停止'}).click()
+ await page.locator('#slots textarea[name=reason]').fill('公開停止の検証')
+ await page.locator('#slots').getByRole('button',{name:'公開を停止して保存',exact:true}).click()
  const privateCell=calendar.getByRole('button',{name:nextTuesday+' 25:00 非公開',exact:true})
  await privateCell.waitFor()
  assert.equal(await privateCell.innerText(),'×')
  await privateCell.click()
- await page.locator('#slots').getByRole('button',{name:'公開する',exact:true}).waitFor()
+ await page.locator('#slots summary').filter({hasText:'公開する'}).waitFor()
  await page.getByText('公開状態を変更しました。',{exact:true}).waitFor()
  // Simulated confirmed booking: opening the cell retains access to the full detail.
- staffSlots[0].booking_id='f5000000-1234-4000-9000-000000000003';staffSlots[0].applicant_name='架空応募者'
+ staffSlots[0].booking_id='f5000000-1234-4000-9000-000000000003';staffSlots[0].applicant_name='架空応募者';staffSlots[0].booking_revision=1
+ const targetId='f5000000-1234-4000-9000-000000000005'
+ staffSlots.push({id:targetId,channel_id:store,reception_date:nextTuesday,reception_minute:1080,starts_at:new Date(scheduleDateTime(nextTuesday,1080)+':00+09:00').toISOString(),ends_at:new Date(scheduleDateTime(nextTuesday,1110)+':00+09:00').toISOString(),revision:1,channel_label:'テストLINE',method:'onsite',published:true,in_hours:true})
  await page.reload()
  await calendar.getByRole('button',{name:nextTuesday+' 25:00 予約済み',exact:true}).click()
  await page.locator('#slots').getByText(/予約済み 架空応募者/).waitFor()
+ const bookingEdit=page.locator('#slots details').filter({hasText:'予約の日程変更・取消'})
+ await bookingEdit.locator('summary').click()
+ await bookingEdit.locator('select[name=slot] option[value="'+targetId+'"]').waitFor({state:'attached'})
+ await bookingEdit.locator('select[name=slot]').selectOption(targetId)
+ await bookingEdit.locator('textarea[name=reason]').fill('本人希望の日時変更')
+ await bookingEdit.locator('[name=applicant_notified]').check()
+ page.once('dialog',d=>d.accept())
+ await bookingEdit.getByRole('button',{name:'日程変更を確定',exact:true}).click()
+ await page.locator('#interview-history').getByText('理由：本人希望の日時変更',{exact:true}).waitFor()
+ await page.locator('#interview-history').getByText('変更前',{exact:true}).first().waitFor()
+ await page.locator('#interview-history').getByRole('button',{name:'閉じる',exact:true}).click()
+ await calendar.getByRole('button',{name:nextTuesday+' 18:00 予約済み',exact:true}).click()
+ await bookingEdit.locator('summary').click()
+ await bookingEdit.locator('select[name=action]').selectOption('cancel')
+ await bookingEdit.locator('textarea[name=reason]').fill('本人希望の取消')
+ await bookingEdit.locator('[name=applicant_notified]').check()
+ page.once('dialog',d=>d.accept())
+ await bookingEdit.getByRole('button',{name:'予約取消を確定',exact:true}).click()
+ await page.locator('#interview-history').getByText('理由：本人希望の取消',{exact:true}).waitFor()
+ await page.locator('#interview-history').getByText(/担当者：mock@example.test/).first().waitFor()
+ await page.locator('#interview-history').getByRole('button',{name:'閉じる',exact:true}).click()
+ console.log('WebKit: staff booking reschedule/cancel, reason, confirmation and audit history verified (mock).')
  await calendar.getByRole('button',{name:'今週',exact:true}).click()
  await calendar.getByRole('columnheader',{name:mondayOf(today)+' 月曜日',exact:true}).waitFor()
  const pastDate=shiftDay(mondayOf(today),-6)

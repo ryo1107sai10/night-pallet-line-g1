@@ -424,6 +424,12 @@ test('連続変更・取消を管理者へ表示し、制限中でも本人の�
   assert.equal(refused.data.code,'INTERVIEW_BOOKING_RESTRICTED')
   await complete('/interview/bookings/'+b.id,{action:'cancel',revision:b.revision})
   assert.equal((await booking()).status,'cancelled')
+  const history=expect(await request(root+'/history?booking='+b.id,{cookie:admin}),200).items
+  assert.equal(history[0].operation,'interview.cancel')
+  assert.equal(history[0].source,'applicant_line')
+  assert.equal(history[0].after.status,'cancelled')
+  assert.ok(history.some(item=>item.operation==='interview.reschedule'&&item.before?.starts_at!==item.after?.starts_at&&item.source==='applicant_line'))
+
   cookie=await getLink()
   assert.equal((await post('/interview/bookings',cookie,{slot:slotId,name:'予約制限確認'})).data.code,'INTERVIEW_BOOKING_RESTRICTED')
   expect(await post(root+'/restrictions/'+connection,admin,{applicant:b.applicant_key,blocked:false}),200)

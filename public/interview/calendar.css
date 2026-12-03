@@ -158,3 +158,23 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 .interview-app .staff-week-table :is(.staff-cell-private,.staff-cell-blocked,.staff-cell-past) .staff-week-cell,
 .interview-app .staff-week-table .staff-cell-unavailable .calendar-marker{font-size:17px;font-weight:500}
 .interview-app .staff-week-table .staff-cell-unavailable .calendar-marker{color:inherit}
+
+.interview-app .history-toolbar{display:flex;justify-content:flex-start}
+.interview-app .history-panel{padding:13px;border:1px solid #d9cce9;border-radius:14px;background:#f8f5fc;min-width:0}
+.interview-app .history-head,.interview-app .history-item-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.interview-app .history-item{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;gap:8px;overflow-wrap:anywhere}
+.interview-app .history-item time,.interview-app .history-item small{font-size:12px;color:var(--muted)}
+.interview-app .history-changes{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
+.interview-app .history-changes>div{padding:9px;background:#f4f1f8;border-radius:8px;min-width:0}
+.interview-app .history-changes>div:last-child{background:#e9f7f1}
+.interview-app .history-reason{white-space:pre-wrap;overflow-wrap:anywhere}
+.interview-app .history-edit{border:1px solid var(--line);padding:10px;border-radius:10px}
+.interview-app .history-edit summary{cursor:pointer;font-weight:700;color:var(--accent);min-height:28px}
+.interview-app .history-edit[open] summary{margin-bottom:10px}
+.interview-app .history-edit textarea{font:inherit;display:block;width:100%;min-width:0;border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px;resize:vertical}
+.interview-app .history-ack{display:flex;gap:6px;align-items:flex-start;font-size:13px}
+.interview-app .history-ack input{margin-top:3px;flex:none}
+@media(max-width:480px){
+ .interview-app .history-changes{grid-template-columns:minmax(0,1fr)}
+ .interview-app .history-arrow{justify-self:center;transform:rotate(90deg)}
+}

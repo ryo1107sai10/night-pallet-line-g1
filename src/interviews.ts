@@ -16,6 +16,7 @@ import { applyApplicantTagRules } from './applicant-tags.js'
 import { hostsFor, queueGoogleSync, requireHost } from './interview-hosts.js'
 import { fitsHours, interval, localTime, deriveInterviewHours, scheduleDateTime, schedulePosition } from '../public/interview/hours.mjs'
 import { weeklyBounds,weeklyPosition,windowsForDay,type WeeklySchedule } from '../public/interview/weekly-hours.mjs'
+import {interviewSnapshot,recordInterviewHistory} from './interview-history.js'
 import { holidayCatalog, japaneseHolidayStatus,type HolidayStatus } from './japan-holidays.js'
 import { localInstant } from '../public/studio/engine.mjs'
 import { calendarRecord, managedCalendarRecord, googleBusy, localBlocks, overlaps, requireFree, type InterviewGoogle } from './interview-availability.js'
@@ -45,7 +46,7 @@ export const interviewHours=z.union([
   z.strictObject({...hoursCommon,mode:z.literal('manual').optional(),start:openingMinute,end:gridMinute,business:businessInput.optional()})
     .refine(value=>value.start<value.end&&value.end<=value.start+1440,{path:['end'],message:'受付終了は受付開始から24時間以内にしてください。'})
 ])
-export const interviewVisibility=z.strictObject({revision,published:z.boolean()})
+export const interviewVisibility=z.strictObject({revision,published:z.boolean(),reason:text(200)})
 const dateInput=z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 export const interviewBatchInput=z.strictObject({
   channel:uuid,first_day:dateInput,last_day:dateInput,
@@ -67,11 +68,15 @@ export const interviewChange=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('reschedule'),revision,slot:uuid}),
   z.strictObject({action:z.literal('cancel'),revision}),
 ])
+export const staffInterviewChange=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('reschedule'),revision,slot:uuid,reason:text(200),applicant_notified:z.literal(true)}),
+  z.strictObject({action:z.literal('cancel'),revision,reason:text(200),applicant_notified:z.literal(true)}),
+])
 export type Applicant = {tenant_id:string;store_id:string;channel_id:string;applicant_key:string;guest?:true;
   link_token_hash?:string|null}
 export const recruitmentSubject=(a:Applicant):WorkflowSubject=>({...a,purpose:'recruitment',subject:a.applicant_key})
 type Booking = {id:string;slot_id:string;status:'confirmed'|'cancelled'|'completed';revision:number;applicant_name:string;
-  starts_at:Date;ends_at:Date;method:'onsite'|'online';instructions:string}
+  starts_at:Date;ends_at:Date;method:'onsite'|'online';instructions:string;host_id:string|null;host_name:string|null}
 type Hours={start:number;end:number;revision:number}
 type BusinessHours={mode:'manual'|'business';open:number|null;close:number|null;before:number;after:number}
 type Location={name:string;timezone:string;today:string;civil_today:string;hours:Hours;business_hours:BusinessHours;holidays_closed:boolean;weekly_schedule:WeeklySchedule|null;holidayStatus?:(date:string)=>HolidayStatus;holidayRevision?:number}
@@ -268,7 +273,7 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
   const {rows:recurring}=await db.query(`SELECT r.channel_id,c.label AS channel_label,r.host_id,r.first_day::text,r.next_day::text,
     r.weekdays,r.start_minute,r.end_minute,r.minutes,r.use_weekly_schedule,r.enabled,r.revision,r.last_status
     FROM interview_recurring_rule r JOIN channel c ON c.id=r.channel_id WHERE r.store_id=$1 AND c.disconnected_at IS NULL ORDER BY c.label`,[store])
-  const {rows:rawSlots}=await db.query(`SELECT f.*,c.label AS channel_label,c.disconnected_at AS line_disconnected_at,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
+  const {rows:rawSlots}=await db.query(`SELECT f.*,c.label AS channel_label,c.disconnected_at AS line_disconnected_at,b.applicant_name,b.id AS booking_id,b.revision AS booking_revision,b.guest_email_box,h.name AS host_name,
     CASE WHEN b.guest_email_box IS NULL THEN b.applicant_key END AS applicant_key,
     a.blocked_at AS applicant_blocked_at,
     CASE WHEN b.arrival_confirmed_revision=b.revision THEN b.arrival_confirmed_at END AS arrival_confirmed_at,
@@ -625,7 +630,7 @@ export async function publishInterviewSlot(db:DB,cfg:Config,actor:Actor,store:st
     const id=newId()
     await db.query(`INSERT INTO interview_slot(id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published,host_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,actor.tenant_id,store,input.channel,start,end,input.method,input.instructions,input.published,input.host_id??null])
-    await audit(db,actor.tenant_id,store,actor.id,'interview.slot.create',id,null,{published:input.published})
+    await recordInterviewHistory(db,{tenant_id:actor.tenant_id,store_id:store},{operation:'interview.slot.create',object_id:id,source:'staff',actor,reason:'面談枠の新規登録',before:null,after:interviewSnapshot({id,starts_at:start,ends_at:end,host_id:input.host_id??null},input.published?'published':'unpublished'),details:{published:input.published}})
     return {id}
   })
 }
@@ -644,6 +649,7 @@ export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,i
   const {rows:[slot]}=await db.query<Range&{channel_id:string}>('SELECT * FROM interview_slot WHERE id=$1 AND store_id=$2 FOR UPDATE',[id,store])
   if (!slot) throw missing()
   if (slot.revision!==input.revision) throw conflict()
+  if(slot.published===input.published)return {updated:true}
   if (input.published) {
     await recruitmentConnection(db,slot.channel_id)
     if(slot.method!=='onsite')throw new Fault(422,'INTERVIEW_ONSITE_REQUIRED','公開できる枠は対面面談です。')
@@ -656,12 +662,12 @@ export async function changeInterviewVisibility(db:DB,actor:Actor,store:string,i
     await checkOverlap(db,store,slot.starts_at,slot.ends_at,slot.host_id,id)
   }
   await db.query('UPDATE interview_slot SET published=$2,revision=revision+1 WHERE id=$1',[id,input.published])
-  await audit(db,actor.tenant_id,store,actor.id,'interview.slot.visibility',id,null,{published:input.published})
+  await recordInterviewHistory(db,{tenant_id:actor.tenant_id,store_id:store},{operation:'interview.slot.visibility',object_id:id,source:'staff',actor,reason:input.reason,before:interviewSnapshot(slot,slot.published?'published':'unpublished'),after:interviewSnapshot(slot,input.published?'published':'unpublished'),details:{published:input.published}})
   return {updated:true}
 }
 
-const selectBooking=`SELECT b.id,b.slot_id,b.status,b.revision,b.applicant_name,s.starts_at,s.ends_at,s.method,s.instructions
-  FROM interview_booking b JOIN interview_slot s ON s.id=b.slot_id`
+const selectBooking=`SELECT b.id,b.slot_id,b.status,b.revision,b.applicant_name,s.starts_at,s.ends_at,s.method,s.instructions,s.host_id,h.name AS host_name
+  FROM interview_booking b JOIN interview_slot s ON s.id=b.slot_id LEFT JOIN interview_host h ON h.id=s.host_id`
 async function ownBooking(db:DB,a:Applicant,id:string) {
   const {rows:[found]}=await db.query<Booking>(selectBooking+' WHERE b.id=$1 AND b.channel_id=$2 AND b.applicant_key=$3',
     [id,a.channel_id,a.applicant_key])
@@ -731,7 +737,7 @@ export async function interviewCalendar(db:DB,a:Applicant,google:InterviewGoogle
 }
 
 function visibleBooking(booking:Booking) {
-  const {instructions,...fields}=booking
+  const {instructions,host_id,host_name,...fields}=booking
   return {...fields,instructions:booking.status==='confirmed'?instructions:null}
 }
 
@@ -760,7 +766,10 @@ export async function confirmInterview(db:DB,cfg:Config,a:Applicant,input:z.infe
   }
   await availableSlot(db,a,input.slot,google)
   // Past appointments stay in history without blocking a new reservation.
-  if (current) await db.query("UPDATE interview_booking SET status='completed' WHERE id=$1",[current.id])
+  if(current){
+    await db.query("UPDATE interview_booking SET status='completed' WHERE id=$1",[current.id])
+    await recordInterviewHistory(db,a,{operation:'interview.completed',object_id:current.id,source:'system',reason:'次回の予約に伴い過去の面談を完了扱い',before:interviewSnapshot(current,current.status),after:interviewSnapshot(current,'completed'),details:{slot:current.slot_id,previous_slot:current.slot_id}})
+  }
   const id=newId()
   const emailBox=guestEmail?seal(cfg,'guest-interview-email:'+id,guestEmail):null
   await db.query(`INSERT INTO interview_booking (id,tenant_id,store_id,channel_id,applicant_key,slot_id,applicant_name,status,guest_email_box)
@@ -784,11 +793,12 @@ export async function confirmInterview(db:DB,cfg:Config,a:Applicant,input:z.infe
   }
   await applyApplicantTagRules(db,a,'interview_booked')
   await queueGoogleSync(db,a.store_id,id)
-  await audit(db,a.tenant_id,a.store_id,null,'interview.confirm',id,null,{slot:input.slot})
-  return visibleBooking(await ownBooking(db,a,id))
+  const confirmed=await ownBooking(db,a,id)
+  await recordInterviewHistory(db,a,{operation:'interview.confirm',object_id:id,source:a.guest?'applicant_web':'applicant_line',before:null,after:interviewSnapshot(confirmed,'confirmed'),details:{slot:input.slot}})
+  return visibleBooking(confirmed)
 }
 
-export async function updateInterview(db:DB,cfg:Config,a:Applicant,id:string,input:z.infer<typeof interviewChange>,google:InterviewGoogle) {
+export async function updateInterview(db:DB,cfg:Config,a:Applicant,id:string,input:z.infer<typeof interviewChange>,google:InterviewGoogle,staffChange?:{actor:Actor;reason:string}) {
   const existing=await ownBooking(db,a,id)
   if (existing.status==='cancelled' && input.action==='cancel') return visibleBooking(existing)
   if (input.action==='reschedule' && existing.status==='confirmed' && existing.slot_id===input.slot) return visibleBooking(existing)
@@ -796,12 +806,24 @@ export async function updateInterview(db:DB,cfg:Config,a:Applicant,id:string,inp
   if (input.action==='reschedule') await availableSlot(db,a,input.slot,google)
   await db.query(`UPDATE interview_booking SET slot_id=$2,status=$3,revision=revision+1,updated_at=now()
     WHERE id=$1`,[id,input.action==='reschedule'?input.slot:existing.slot_id,input.action==='cancel'?'cancelled':'confirmed'])
-  await audit(db,a.tenant_id,a.store_id,null,'interview.'+input.action,id,null,
-    {previous_slot:existing.slot_id,slot:input.action==='reschedule'?input.slot:existing.slot_id})
+  const changed=await ownBooking(db,a,id)
+  await recordInterviewHistory(db,a,{operation:input.action==='reschedule'?'interview.reschedule':'interview.cancel',object_id:id,
+    source:staffChange?'staff':a.guest?'applicant_web':'applicant_line',actor:staffChange?.actor,reason:staffChange?.reason,
+    before:interviewSnapshot(existing,existing.status),after:interviewSnapshot(changed,changed.status),
+    details:{previous_slot:existing.slot_id,slot:changed.slot_id,...(staffChange?{applicant_notified:true}:{})}})
   const subject=recruitmentSubject(a)
   if(!a.guest)await refreshMenu(db,subject)
   await onInterviewReleased(db,cfg,subject,existing)
-  if(!a.guest&&input.action==='reschedule')await scheduleInterviewNotices(db,cfg,subject,a.link_token_hash?await issueManageInterviewLink(db,cfg,subject,id):undefined)
+  if(!a.guest&&input.action==='reschedule'){
+    let manage=!!a.link_token_hash
+    if(staffChange){
+      const features=await storeFeatures(db,a.store_id)
+      if(features.token_interviews_enabled&&features.reminders_enabled){
+        manage=!!(await db.query(`SELECT 1 FROM workflow_contact WHERE channel_id=$1 AND purpose='recruitment' AND subject=$2 AND notices`,[a.channel_id,a.applicant_key])).rowCount
+      }
+    }
+    await scheduleInterviewNotices(db,cfg,subject,manage?await issueManageInterviewLink(db,cfg,subject,id):undefined)
+  }
   if(!a.guest){
     // 採用シナリオの実配信（026）: 面談の変更・取消を開始イベントとして発行する。
     const nextRevision=existing.revision+1
@@ -813,5 +835,22 @@ export async function updateInterview(db:DB,cfg:Config,a:Applicant,id:string,inp
   }
   await applyApplicantTagRules(db,a,input.action==='cancel'?'interview_cancelled':'interview_booked')
   await queueGoogleSync(db,a.store_id,id)
-  return visibleBooking(await ownBooking(db,a,id))
+  return visibleBooking(changed)
+}
+
+/** Staff operations are explicitly authorized in the selected store. The
+ * original applicant identity is resolved server-side; a public URL never
+ * grants this authority. The reason and applicant-contact attestation are
+ * required, and all existing availability and Google sync checks still apply. */
+export async function updateStaffInterview(db:DB,cfg:Config,actor:Actor,store:string,id:string,input:z.infer<typeof staffInterviewChange>,google:InterviewGoogle){
+  await lockDispatch(db,actor.tenant_id)
+  const {rows:[booking]}=await db.query<Applicant&{guest_booking:boolean;revision:number;status:string}>(`SELECT tenant_id,store_id,channel_id,applicant_key,
+    guest_email_box IS NOT NULL AS guest_booking,revision,status FROM interview_booking WHERE id=$1 AND store_id=$2 FOR UPDATE`,[id,store])
+  if(!booking)throw missing()
+  if(booking.revision!==input.revision||booking.status!=='confirmed')throw conflict()
+  await recruitmentConnection(db,booking.channel_id)
+  const applicant:Applicant={tenant_id:booking.tenant_id,store_id:booking.store_id,channel_id:booking.channel_id,applicant_key:booking.applicant_key,
+    ...(booking.guest_booking?{guest:true}:{})}
+  const change=input.action==='reschedule'?{action:input.action,slot:input.slot,revision:input.revision}:{action:input.action,revision:input.revision}
+  return {booking:await updateInterview(db,cfg,applicant,id,change,google,{actor,reason:input.reason}),channel_id:booking.channel_id}
 }

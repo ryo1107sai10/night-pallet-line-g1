@@ -8,6 +8,7 @@ import {configureHours,hoursPayload} from './hours-form.mjs'
 import {drawAvailability} from './availability.mjs'
 import {configureBatch,slotReasons} from './batch.mjs'
 import {drawStaffWeek,mondayOf} from './staff-week.mjs'
+import {mountHistory,visibilityEditor,bookingEditor} from './change-history.mjs'
 scopeWorkspaceLinks()
 
 const $=value=>document.querySelector(value)
@@ -78,6 +79,7 @@ async function show(){
   $('#slot-batch').hidden=true
   hoursForm.hidden=true
   $('#staff-week').replaceChildren(el('p','面談枠を読み込んでいます…'))
+  $('#interview-history').hidden=true;$('#interview-history').replaceChildren();$('#open-interview-history').disabled=true
   $('#slots').replaceChildren()
   $('#selected-slot-hint').hidden=true
   $('#interview-abuse').replaceChildren();$('#interview-abuse').hidden=true
@@ -97,6 +99,8 @@ async function show(){
     currentWeek=overview.week?.start??mondayOf(today)
     const url=new URL(location.href);url.searchParams.set('week',currentWeek);history.replaceState(null,'',url)
   }
+  const historyView=mountHistory($('#interview-history'),{store,load:query=>api(path(store)+'/history'+(query.size?'?'+query:'')),active:()=>current===requestNumber,report:notice})
+  $('#open-interview-history').disabled=false;$('#open-interview-history').onclick=()=>historyView.open()
   const refresh=async message=>{
     if(selected.id!==store.id)return
     await show()
@@ -281,17 +285,30 @@ async function show(){
     else if(slot.booking_id&&calendarAvailability.google.connected&&calendarAvailability.google_enabled!==false){
       section.append(el('p',calendarAvailability.google_write_enabled&&calendarAvailability.google_write_granted?'Googleカレンダー 未反映 · 予定の反映を再試行できます。':'Googleカレンダー 未反映 · 予約の自動登録を有効にしてください。'))
     }
-    if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
-      const toggle=el('button',slot.published?'公開を停止':'公開する')
-      toggle.type='button';toggle.onclick=async()=>{
-        toggle.disabled=true
-        try{
-          await api(path(store)+'/slots/'+slot.id,'PATCH',{revision:slot.revision,published:!slot.published})
-          if(selected.id===store.id)await show()
-          notice('公開状態を変更しました。')
-        }catch(error){notice(error.message)}finally{toggle.disabled=false}
+    const historyButton=el('button',slot.booking_id?'この予約の変更履歴':'この枠の変更履歴')
+    historyButton.type='button';historyButton.onclick=()=>historyView.open(slot.booking_id?{booking:slot.booking_id}:{slot:slot.id})
+    section.append(historyButton)
+    if(slot.booking_id){
+      const slotHistory=el('button','この枠の公開履歴');slotHistory.type='button';slotHistory.onclick=()=>historyView.open({slot:slot.id});section.append(slotHistory)
+      if(slot.booking_revision&&!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()){
+        section.append(bookingEditor(slot,{store,today,active:()=>current===requestNumber,report:notice,
+          load:day=>api(path(store)+'?'+new URLSearchParams({week:day})),
+          save:async input=>{
+            const changed=await api(path(store)+'/bookings/'+slot.booking_id,'PATCH',input)
+            if(current!==requestNumber)return
+            focusSlot=input.action==='reschedule'?changed.slot_id:slot.id;detailIds=null;activeCell=null
+            $('#interviews-today').checked=false
+            const url=new URL(location.href);url.searchParams.delete('today');history.replaceState(null,'',url)
+            await refresh(input.action==='reschedule'?'予約日時を変更し、変更履歴を保存しました。':'予約を取り消し、変更履歴を保存しました。')
+            if(selected.id===store.id)$('#open-interview-history').click()
+          }}))
       }
-      section.append(toggle)
+    }
+    if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
+      section.append(visibilityEditor(slot,{active:()=>current===requestNumber,report:notice,save:async input=>{
+        await api(path(store)+'/slots/'+slot.id,'PATCH',input)
+        if(current===requestNumber)await refresh('公開状態を変更しました。')
+      }}))
     }
     return section
   }))

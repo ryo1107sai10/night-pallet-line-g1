@@ -242,12 +242,19 @@ try{
        await p.locator('#notice').filter({hasText:'面談枠を登録しました'}).waitFor()
        const cell=p.locator('#staff-week').getByRole('button',{name:day+' 18:00 非公開',exact:true})
        await cell.waitFor();assert.equal(await cell.innerText(),'×');await cell.click()
-       await p.locator('#slots').getByRole('button',{name:'公開する',exact:true}).waitFor()
+       await p.locator('#slots summary').filter({hasText:'公開する'}).waitFor()
        await p.locator('#staff-week').getByRole('button',{name:'次の週 ›',exact:true}).click()
        await cell.waitFor({state:'detached'})
        await p.locator('#staff-week').getByRole('button',{name:'‹ 前の週',exact:true}).click()
-       await cell.waitFor()
-       return '週間カレンダーで非公開の面談枠を登録・詳細確認・前後週切替'
+       await cell.waitFor();await cell.click()
+       await p.locator('#slots summary').filter({hasText:'公開する'}).click()
+       await p.locator('#slots textarea[name=reason]').fill('検証のため公開')
+       await p.locator('#slots').getByRole('button',{name:'公開して保存',exact:true}).click()
+       await p.locator('#notice').filter({hasText:'公開状態を変更しました。'}).waitFor()
+       await p.locator('#open-interview-history').click()
+       await p.locator('#interview-history').getByText('理由：検証のため公開',{exact:true}).waitFor()
+       await p.locator('#interview-history').getByText(/担当者：audit-master@example.test/).first().waitFor()
+       return '週間カレンダー・前後週切替・公開変更理由と操作担当者の監査履歴'
      })
    }
    await agencyCtx.close()

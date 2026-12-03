@@ -329,3 +329,49 @@ test('管理用週間取得は月曜から日曜に限定し、深夜枠を営�
  expect(await call(root(store)+'?week='+shiftDay(civilToday(),200)),422)
  busy=[]
 })
+
+test('担当者の予約変更理由・前後日時・取消を監査履歴に保存し店舗間で分離する',async()=>{
+ const date=shiftDay(civilToday(),61)
+ const make=async(min)=>expect(await call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(date,min),ends_at:at(date,min+30),instructions:'変更履歴検証用',published:true}}),201).id
+ const first=await make(1080),next=await make(1140),own=await make(1200)
+ const guest='/guest-interview/'+connection
+ const session=await call(guest+'/session',{method:'POST',cookie:null,data:{}});expect(session,201)
+ const booking=expect(await call(guest+'/bookings',{method:'POST',cookie:session.cookie,data:{slot:first,name:'変更履歴 検証',email:'history@example.test'}}),201)
+ const change=(id,data,storeId=store,cookie=admin)=>call(root(storeId)+'/bookings/'+id,{method:'PATCH',cookie,data})
+ const history=(query='',id=store,cookie=admin)=>call(root(id)+'/history'+query,{cookie})
+ const input={action:'reschedule',revision:booking.revision,slot:next,reason:'担当者の予定変更により応募者と調整済み',applicant_notified:true}
+ expect(await change(booking.id,{...input,reason:''}),400)
+ expect(await change(booking.id,{...input,applicant_notified:false}),400)
+ expect(await change(booking.id,input,other),404)
+ expect(await change(booking.id,input,store,null),401)
+ busy=[{start:at(date,1140),end:at(date,1170)}]
+ expect(await change(booking.id,input),409)
+ busy=[]
+ const before=expect(await history('?booking='+booking.id),200)
+ assert.equal(before.items.length,1);assert.equal(before.items[0].source,'applicant_web')
+ const changed=expect(await change(booking.id,input),200)
+ assert.equal(changed.starts_at,at(date,1140));assert.equal(changed.revision,2)
+ expect(await change(booking.id,input),409)
+ let entries=expect(await history('?booking='+booking.id),200).items
+ assert.equal(entries.length,2);assert.equal(entries[0].operator,'manager@example.test')
+ assert.equal(entries[0].reason,input.reason);assert.equal(entries[0].operation,'interview.reschedule')
+ assert.equal(entries[0].before.starts_at,at(date,1080));assert.equal(entries[0].after.starts_at,at(date,1140))
+ assert.equal(entries[0].applicant_name,'変更履歴 検証')
+ const cancelled=expect(await change(booking.id,{action:'cancel',revision:2,reason:'本人から取消希望',applicant_notified:true}),200)
+ assert.equal(cancelled.status,'cancelled')
+ entries=expect(await history('?booking='+booking.id),200).items
+ assert.equal(entries.length,3);assert.equal(entries[0].operation,'interview.cancel');assert.equal(entries[0].after.status,'cancelled')
+ assert.ok(expect(await history('?slot='+first),200).items.some(e=>e.operation==='interview.reschedule'))
+ assert.ok(expect(await history('?slot='+next),200).items.some(e=>e.operation==='interview.cancel'))
+ assert.equal(expect(await history('?booking='+booking.id,other),200).items.length,0)
+ expect(await history('',store,null),401)
+ const visibility=(data)=>call(root(store)+'/slots/'+own,{method:'PATCH',data})
+ expect(await visibility({revision:1,published:false}),400)
+ expect(await visibility({revision:1,published:false,reason:'会場の都合'}),200)
+ const vis=expect(await history('?slot='+own),200).items[0]
+ assert.equal(vis.before.status,'published');assert.equal(vis.after.status,'unpublished')
+ assert.equal(vis.operator,'manager@example.test');assert.equal(vis.reason,'会場の都合')
+ // No-op is not a second change and stale revisions cannot overwrite.
+ expect(await visibility({revision:2,published:false,reason:'変化なし'}),200)
+ assert.equal(expect(await history('?slot='+own),200).items.filter(e=>e.operation==='interview.slot.visibility').length,1)
+})

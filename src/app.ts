@@ -41,11 +41,12 @@ import { customerFields, consentVersion, updateProfile, profileInput, authentica
 import { bookingInput, changeBooking, createSlot, listBookings, listSlots, ownBookingChange, ownBookingInput,
   requestBooking, slotInput, bookingChange, staffBooking } from './booking.js'
 import { endScope, locationOf, updateAutomation } from './automation.js'
+import {interviewHistory,interviewHistoryQuery} from './interview-history.js'
 import { changeInterviewVisibility, confirmInterview, interviewAccess, interviewApplicant, interviewCalendar, interviewChange,
   interviewBatchInput, interviewBatchPublish, checkInterviewBatch, publishInterviewBatch, stopInterviewRecurrence, stopInterviewRecurrenceInput,
   interviewCreate, interviewDates, staffInterviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
-  updateInterview, recruitmentSubject } from './interviews.js'
+  updateInterview, updateStaffInterview, staffInterviewChange, recruitmentSubject } from './interviews.js'
 import { addBlock, availabilityOverview, beginEventsCalendarLink, finishEventsCalendarLink, beginCalendarLink, beginPrimaryCalendarLink, finishPrimaryCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
   googleCalendarInput, managedCalendarInput, linkManagedCalendar, enableManagedCalendarWrite, calendarTitleInput, saveCalendarTitle, googleCalendarReturn, googleFromEnvironment, removeBlock, unlinkInterviewCalendar } from './interview-availability.js'
 import { featureInput, recruitmentAcquisitionInput, recruitmentSetupInput, recruitmentSetupView, requireFeature, saveRecruitmentAcquisition, saveRecruitmentSetup, saveStoreFeatures, storeFeatures } from './store-features.js'
@@ -883,6 +884,17 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.get('/stores/:store/interviews',interviewStaff(async(db,actor,req)=>({
     ...await staffInterviewOverview(db,idOf(req,'store'),cfg,google,staffInterviewDates.parse(req.query)),abuse:await interviewAbuseOverview(db,idOf(req,'store')),can_restrict:['admin','manager'].includes(actor.role)
   })))
+  api.get('/stores/:store/interviews/history',interviewStaff((db,_actor,req)=>
+    interviewHistory(db,idOf(req,'store'),interviewHistoryQuery.parse(req.query))))
+  api.patch('/stores/:store/interviews/bookings/:booking',async(req,res)=>{
+    const store=idOf(req,'store'),input=staffInterviewChange.parse(req.body)
+    const result=await staffAction(req,async(db,actor)=>{
+      await interviewAccess(db,actor,store)
+      return updateStaffInterview(db,cfg,actor,store,idOf(req,'booking'),input,google)
+    })
+    await wakeLine(store,result.channel_id,'service')
+    res.json(result.booking)
+  })
   api.post('/stores/:store/interviews/restrictions/:connection',interviewStaff((db,actor,req)=>{
     const input=z.strictObject({applicant:z.string().min(1).max(128),blocked:z.boolean()}).parse(req.body)
     return setInterviewRestriction(db,actor,idOf(req,'store'),idOf(req,'connection'),input.applicant,input.blocked)
