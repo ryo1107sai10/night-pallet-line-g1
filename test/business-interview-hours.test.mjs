@@ -163,3 +163,84 @@ test('祝日受付不可では日付をまたいで祝日に入る枠も公開�
  assert.equal(expect(await create(1410,1470),422).code,'INTERVIEW_HOLIDAY')
  assert.equal(expect(await create(1470,1500),422).code,'INTERVIEW_HOLIDAY')
 })
+
+test('曜日別設定・定休日・複数時間帯・休憩・深夜を予約枠に反映し既存予約を保持',async()=>{
+ const initial=await overview(store),otherBefore=await overview(other)
+ const date=shiftDay(civilToday(),21)
+ const day=weekday(date),next=weekday(shiftDay(date,1)),rest=weekday(shiftDay(date,2))
+ const schedule={days:Array.from({length:7},()=>[]),holiday:{mode:'normal',windows:[]},breaks:[{start:1200,end:1230},{start:1470,end:1500}]}
+ schedule.days[day]=[{start:1140,end:1320},{start:1440,end:1590}]
+ schedule.days[next]=[{start:960,end:1080}]
+ const invalid=structuredClone(schedule);invalid.days[day].push({start:1170,end:1260})
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule:invalid}),400)
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule}),200)
+ const current=await overview(store)
+ assert.deepEqual(current.weekly_schedule,schedule)
+ assert.deepEqual((await overview(other)).hours,otherBefore.hours)
+ assert.equal((await overview(other)).weekly_schedule,null)
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule}),409)
+ const selection={channel:connection,first_day:date,last_day:shiftDay(date,2),weekdays:[day,next,rest],start:0,end:1440,minutes:30,instructions:'曜日別の仮会場',repeat_forever:false,use_weekly_schedule:true}
+ busy=[{start:at(date,1140),end:at(date,1170)}]
+ const plan=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:selection}),200)
+ assert.equal(plan.slots[0].reason,'google_busy')
+ const starts=plan.slots.map(s=>s.starts_at)
+ assert.deepEqual(starts,[1140,1170,1230,1260,1290,1440,1500,1530,1560].map(m=>at(date,m)).concat([960,990,1020,1050].map(m=>at(shiftDay(date,1),m))))
+ expect(await call(root(store)+'/slots/batch',{method:'POST',data:{selection,preview:plan.preview}}),201)
+ const add=(d,start,end)=>call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(d,start),ends_at:at(d,end),instructions:'休憩確認',published:true}})
+ assert.equal(expect(await add(date,1170,1230),422).code,'INTERVIEW_HOURS')
+ assert.equal(expect(await add(date,1470,1500),422).code,'INTERVIEW_HOURS')
+ assert.equal(expect(await add(shiftDay(date,2),1140,1170),422).code,'INTERVIEW_HOURS')
+ const guest='/guest-interview/'+connection
+ const session=await call(guest+'/session',{method:'POST',cookie:null,data:{}});expect(session,201)
+ const calendar=async start=>expect(await call(guest+'/calendar?start='+start,{cookie:session.cookie}),200)
+ const page=await calendar(date)
+ assert.equal(page.weekly_hours,true)
+ const late=page.slots.find(s=>s.starts_at===at(date,1500))
+ assert.equal(late.reception_date,date);assert.equal(late.reception_minute,1500);assert.equal(late.available,true)
+ assert.ok(!(await calendar(shiftDay(date,1))).slots.some(s=>s.id===late.id))
+ const booked=expect(await call(guest+'/bookings',{method:'POST',cookie:session.cookie,data:{slot:late.id,name:'曜日別検証',email:'weekly@example.test'}}),201)
+ // Closing every weekday hides free slots, but already confirmed bookings stay.
+ const closed=structuredClone(schedule);closed.days=Array.from({length:7},()=>[])
+ expect(await patch(store,{mode:'weekly',revision:current.hours.revision,schedule:closed}),200)
+ const after=await calendar(date)
+ assert.equal(after.slots.length,0)
+ assert.ok(after.bookings.some(b=>b.id===booked.id&&b.status==='confirmed'))
+ busy=[]
+})
+
+test('祝日の専用時間・休憩・定休日の保存と終了日なしの曜日別生成',async()=>{
+ const {japaneseHolidayStatus}=await import('../dist/japan-holidays.js')
+ let holiday
+ for(let i=2;i<=90;i++){const candidate=shiftDay(civilToday(),i);if(await japaneseHolidayStatus(candidate)==='holiday'){holiday=candidate;break}}
+ assert.ok(holiday)
+ const initial=await overview(store)
+ const schedule={days:Array.from({length:7},()=>[{start:1080,end:1200}]),holiday:{mode:'custom',windows:[{start:840,end:960}]},breaks:[{start:870,end:900}]}
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule}),200)
+ const selection={channel:connection,first_day:holiday,last_day:holiday,weekdays:[weekday(holiday)],start:0,end:1440,minutes:30,instructions:'祝日確認',repeat_forever:false,use_weekly_schedule:true}
+ const plan=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:selection}),200)
+ assert.deepEqual(plan.slots.map(s=>s.starts_at),[840,900,930].map(m=>at(holiday,m)))
+ const normal=shiftDay(holiday,-1)
+ const regular=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:{...selection,first_day:normal,last_day:normal,weekdays:[weekday(normal)]}}),200)
+ if(await japaneseHolidayStatus(normal)!=='holiday')assert.deepEqual(regular.slots.map(s=>s.starts_at),[1080,1110,1140,1170].map(m=>at(normal,m)))
+ const rule=(await overview(store)).recurring.find(r=>r.enabled)
+ if(rule)expect(await call(root(store)+'/recurring/'+connection+'/stop',{method:'POST',data:{revision:rule.revision}}),200)
+ const first=shiftDay(civilToday(),3)
+ const repeat={...selection,first_day:first,last_day:shiftDay(first,6),weekdays:[0,1,2,3,4,5,6],repeat_forever:true}
+ const preview=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:repeat}),200)
+ expect(await call(root(store)+'/slots/batch',{method:'POST',data:{selection:repeat,preview:preview.preview}}),201)
+ assert.equal((await overview(store)).recurring.find(r=>r.enabled).use_weekly_schedule,true)
+ const now=await overview(store)
+ expect(await patch(store,{mode:'weekly',revision:now.hours.revision,schedule:{...schedule,holiday:{mode:'closed',windows:[]}}}),200)
+ assert.ok((await overview(store)).holidays_closed)
+ const blocked=expect(await call(root(store)+'/slots/batch/preview',{method:'POST',data:selection}),200)
+ assert.ok(blocked.slots.length>0&&blocked.slots.every(s=>s.reason==='holiday'))
+ // Changing weekly settings must also rewind a weekly rule's future generation,
+ // without altering a fixed legacy rule or existing reservations.
+ const saved=await overview(store)
+ const weeklyRule=saved.recurring.find(r=>r.enabled)
+ assert.equal(weeklyRule.next_day,first)
+ const {maintainInterviewRecurrence}=await import('../dist/interviews.js')
+ await maintainInterviewRecurrence(pool,cfg,{id:connection,tenant_id:tenant,store_id:store},google)
+ const advanced=(await overview(store)).recurring.find(r=>r.enabled)
+ assert.equal(advanced.next_day,shiftDay(first,7))
+})

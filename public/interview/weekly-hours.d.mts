@@ -1,0 +1,10 @@
+export type Window={start:number;end:number}
+export type WeeklySchedule={days:Window[][];holiday:{mode:'normal'|'closed'|'custom';windows:Window[]};breaks:Window[]}
+export const weekdays:string[]
+export function weekday(date:string):number
+export function legacyWeekly(hours:Window,closed?:boolean):WeeklySchedule
+export function weeklyBounds(schedule:WeeklySchedule,fallback?:Window):Window
+export function subtractBreaks(windows:Window[],breaks:Window[]):Window[]
+export function windowsForDay(schedule:WeeklySchedule,date:string,isHoliday?:boolean):Window[]
+export function validStartTimes(schedule:WeeklySchedule,date:string,length:number,isHoliday?:boolean):number[]
+export function weeklyPosition(start:Date|string|number,end:Date|string|number,zone:string,schedule:WeeklySchedule,isHoliday?:(date:string)=>boolean):{date:string;minutes:number;seconds:number}|null

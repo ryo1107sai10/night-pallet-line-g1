@@ -94,7 +94,7 @@ const profileDigest = (p: ProfileValues) =>
   digest(JSON.stringify([p.name, p.address, p.business_type, p.responsible, p.timezone, p.cutoff]))
 const featuresDigest = (features: Record<string, unknown>) => digest(JSON.stringify(
   Object.keys(features).filter(key => key !== 'revision' && key !== 'recruitment_tags_enabled').sort().map(key => [key, !!features[key]])))
-const hoursDigest = (start: number, end: number) => digest(JSON.stringify([start, end]))
+const hoursDigest = (start: number, end: number, weekly?:unknown) => digest(weekly?JSON.stringify(weekly):JSON.stringify([start, end]))
 
 async function tenantProgress(db: DB, tenantId: string) {
   await scope(db, tenantId, undefined, true)
@@ -108,9 +108,9 @@ async function tenantProgress(db: DB, tenantId: string) {
     LEFT JOIN staff third ON (m.tenant_id,m.third_staff_id)=(third.tenant_id,third.id)
     LEFT JOIN invite i ON (i.tenant_id,i.staff_id)=(f.tenant_id,f.id) WHERE m.tenant_id=$1`, [tenantId])
   const { rows: stores } = await db.query<{ id: string; name: string; address: string; business_type: string;
-    responsible: string; timezone: string; cutoff: string; hours_start: number; hours_end: number }>(`
+    responsible: string; timezone: string; cutoff: string; hours_start: number; hours_end: number; weekly_schedule:unknown }>(`
     SELECT id,name,address,business_type,responsible,timezone,to_char(cutoff,'HH24:MI') AS cutoff,
-      interview_open_minute AS hours_start,interview_close_minute AS hours_end
+      interview_weekly_schedule AS weekly_schedule,interview_open_minute AS hours_start,interview_close_minute AS hours_end
     FROM store ORDER BY name,id`)
   const { rows: entries } = await db.query<{ store_id: string; mode: string; invitation_received_at: Date | null }>(
     'SELECT store_id,mode,invitation_received_at FROM line_onboarding')
@@ -144,7 +144,7 @@ async function tenantProgress(db: DB, tenantId: string) {
     const confirmed = [
       !!setup?.profile_confirmed_at && setup.profile_digest === profileDigest(store),
       !!setup?.features_confirmed_at && setup.features_digest === featuresDigest(await storeFeatures(db, store.id)),
-      !!setup?.hours_confirmed_at && setup.hours_digest === hoursDigest(store.hours_start, store.hours_end),
+      !!setup?.hours_confirmed_at && setup.hours_digest === hoursDigest(store.hours_start, store.hours_end,store.weekly_schedule),
       lineStage === 'verified',
     ].filter(Boolean).length
     list.push({ id: store.id, name: store.name, line_stage: lineStage,
@@ -218,11 +218,11 @@ type SetupRow = {
 export async function storeSetupState(db: DB, cfg: Config, store: string) {
   const { rows: [info] } = await db.query<{
     name: string; address: string; business_type: string; responsible: string; timezone: string;
-    cutoff: string; revision: number; hours_start: number; hours_end: number; hours_revision: number;
+    cutoff: string; revision: number; hours_start: number; hours_end: number; hours_revision: number; weekly_schedule:unknown; holidays_closed:boolean;
     business_hours:{mode:'manual'|'business';open:number|null;close:number|null;before:number;after:number};
   }>(`SELECT name,address,business_type,responsible,to_char(cutoff,'HH24:MI') AS cutoff,revision,timezone,
-    interview_open_minute AS hours_start,interview_close_minute AS hours_end,
-    interview_hours_revision AS hours_revision,
+    interview_weekly_schedule AS weekly_schedule,interview_open_minute AS hours_start,interview_close_minute AS hours_end,
+    interview_holidays_closed AS holidays_closed,interview_hours_revision AS hours_revision,
     json_build_object('mode',interview_hours_mode,'open',business_open_minute,'close',business_close_minute,'before',interview_before_open,'after',interview_after_close) AS business_hours FROM store WHERE id=$1`, [store])
   if (!info) throw missing()
   const { rows: [setup] } = await db.query<SetupRow>('SELECT * FROM store_setup WHERE store_id=$1', [store])
@@ -244,7 +244,7 @@ export async function storeSetupState(db: DB, cfg: Config, store: string) {
   const confirmed = {
     profile: !!setup?.profile_confirmed_at && setup.profile_digest === profileDigest(info),
     features: !!setup?.features_confirmed_at && setup.features_digest === featuresDigest(features),
-    hours: !!setup?.hours_confirmed_at && setup.hours_digest === hoursDigest(info.hours_start, info.hours_end),
+    hours: !!setup?.hours_confirmed_at && setup.hours_digest === hoursDigest(info.hours_start, info.hours_end,info.weekly_schedule),
     line: connections.some(item => item.status === 'connected'),
   }
   return {
@@ -258,7 +258,7 @@ export async function storeSetupState(db: DB, cfg: Config, store: string) {
     features: { ...features, confirmed_at: confirmed.features ? setup!.features_confirmed_at : null },
     hours: { start: info.hours_start, end: info.hours_end, revision: info.hours_revision,
       confirmed_at: confirmed.hours ? setup!.hours_confirmed_at : null },
-    business_hours:info.business_hours,
+    business_hours:info.business_hours,weekly_schedule:info.weekly_schedule,holidays_closed:info.holidays_closed,
     line: { mode: onboarding?.mode ?? null, connections },
   }
 }
@@ -274,9 +274,9 @@ export async function confirmStoreSetup(db: DB, cfg: Config, actor: Actor, store
   await lockDispatch(db, actor.tenant_id)
   const { rows: [info] } = await db.query<{ name: string; revision: number;
     address: string; business_type: string; responsible: string; timezone: string; cutoff: string;
-    hours_start: number; hours_end: number }>(`
+    hours_start: number; hours_end: number; weekly_schedule:unknown }>(`
     SELECT name,revision,address,business_type,responsible,timezone,to_char(cutoff,'HH24:MI') AS cutoff,
-      interview_open_minute AS hours_start,interview_close_minute AS hours_end
+      interview_weekly_schedule AS weekly_schedule,interview_open_minute AS hours_start,interview_close_minute AS hours_end
     FROM store WHERE id=$1 FOR UPDATE`, [store])
   if (!info) throw missing()
   let confirmedDigest: string
@@ -288,7 +288,7 @@ export async function confirmStoreSetup(db: DB, cfg: Config, actor: Actor, store
   } else if (input.step === 'features') {
     confirmedDigest = featuresDigest(await storeFeatures(db, store))
   } else {
-    confirmedDigest = hoursDigest(info.hours_start, info.hours_end)
+    confirmedDigest = hoursDigest(info.hours_start, info.hours_end,info.weekly_schedule)
   }
   const column = input.step + '_confirmed_at'
   const digestColumn = input.step + '_digest'

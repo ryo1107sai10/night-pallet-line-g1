@@ -101,12 +101,12 @@ export async function mountInterview(root,service) {
     }
     const dates=Array.from({length:range},(_,i)=>shift(start,i))
     const hours=data.hours??defaultHours
-    const times=timeOptions(hours.start,hours.end)
+    const times=data.weekly_hours&&Array.isArray(data.reception_minutes)?data.reception_minutes:timeOptions(hours.start,hours.end)
     const pending=new Map()
     for(const slot of data.slots){
       if(slot.method!=='onsite')continue
-      if(!fitsHours(slot.starts_at,slot.ends_at,data.timezone,hours))continue
-      const {date,minutes}=schedulePosition(slot.starts_at,data.timezone,hours)
+      if(!data.weekly_hours&&!fitsHours(slot.starts_at,slot.ends_at,data.timezone,hours))continue
+      const {date,minutes}=data.weekly_hours?{date:slot.reception_date,minutes:slot.reception_minute}:schedulePosition(slot.starts_at,data.timezone,hours)
       if(!dates.includes(date))continue
       const key=date+'/'+minutes
       const sameTime=pending.get(key)??[]
@@ -118,7 +118,7 @@ export async function mountInterview(root,service) {
     const forward=action('次の週 ›',event=>run(()=>week(7),event.currentTarget))
     prev.disabled=start<=data.today;forward.disabled=start>=shift(data.today,90)
     bar.append(prev,forward)
-    cal.append(el('p','受付時間 '+clockLabel(hours.start)+'〜'+clockLabel(hours.end)+' · '+interval+'分刻み'))
+    cal.append(el('p',(data.weekly_hours?'受付時間は曜日によって異なります。':'受付時間 '+clockLabel(hours.start)+'〜'+clockLabel(hours.end))+' · '+interval+'分刻み'))
     if(hours.end>1440)cal.append(el('p','24:00以降は翌日の時刻です。確定画面には実際の面談日・時間が表示されます。','small'))
     const legend=el('ul',null,'calendar-legend')
     legend.setAttribute('aria-label','空き状況の見方')

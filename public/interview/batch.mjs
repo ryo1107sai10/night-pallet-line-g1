@@ -12,8 +12,8 @@ const make=(tag,text='')=>{
 }
 
 export function configureBatch(form,preview,store,settings,{request,active,report,refresh}){
-  const {today,channels,hosts,hours}=settings
-  const {first_day,last_day,channel,host,start,end,minutes,repeat_forever}=form.elements
+  const {today,channels,hosts,hours,weekly_schedule}=settings
+  const {first_day,last_day,channel,host,start,end,minutes,repeat_forever,use_weekly_schedule}=form.elements
   const recurringSummary=form.querySelector('#recurring-summary')
   preview.replaceChildren()
   const options=(select,values,label)=>select.replaceChildren(...values.map(value=>new Option(label(value),value)))
@@ -22,7 +22,13 @@ export function configureBatch(form,preview,store,settings,{request,active,repor
   host.closest('label').hidden=!settings.interviewers_enabled
   options(start,timeOptions(hours.start,hours.end-interval,true),scheduleLabel)
   options(end,timeOptions(hours.start+interval,hours.end,true),scheduleLabel)
-  end.value=String(hours.end)
+  end.value=String(Math.min(hours.end,hours.start+1440))
+  const useWeekly=form.querySelector('#weekly-batch-mode'),timeFields=form.querySelector('#batch-time-fields')
+  useWeekly.hidden=!weekly_schedule;use_weekly_schedule.checked=!!weekly_schedule
+  if(weekly_schedule)for(const check of form.querySelectorAll('input[name=weekday]'))check.checked=true
+  else for(const check of form.querySelectorAll('input[name=weekday]'))check.checked=Number(check.value)>=1&&Number(check.value)<=5
+  const syncWeekly=()=>{timeFields.hidden=use_weekly_schedule.checked;start.disabled=end.disabled=use_weekly_schedule.checked}
+  syncWeekly()
   options(minutes,timeOptions(interval,Math.min(180,hours.end-hours.start),true),value=>value+'分')
   first_day.min=last_day.min=today
   first_day.max=last_day.max=addDays(today,90)
@@ -41,10 +47,10 @@ export function configureBatch(form,preview,store,settings,{request,active,repor
     const fields=new FormData(form)
     return {channel:fields.get('channel'),host_id:fields.get('host')||null,
       first_day:fields.get('first_day'),last_day:repeat_forever.checked?addDays(fields.get('first_day'),6):fields.get('last_day'),weekdays:fields.getAll('weekday').map(Number),
-      start:Number(fields.get('start')),end:Number(fields.get('end')),minutes:Number(fields.get('minutes')),
+      start:use_weekly_schedule.checked?0:Number(fields.get('start')),end:use_weekly_schedule.checked?1440:Number(fields.get('end')),minutes:Number(fields.get('minutes')),use_weekly_schedule:use_weekly_schedule.checked,
       instructions:fields.get('instructions'),repeat_forever:repeat_forever.checked}
   }
-  form.oninput=()=>{syncEndDate();preview.replaceChildren()}
+  form.oninput=()=>{syncEndDate();syncWeekly();preview.replaceChildren()}
   form.onsubmit=async event=>{
     event.preventDefault()
     const button=form.querySelector('button[type="submit"]')

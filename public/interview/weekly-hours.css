@@ -1,0 +1,17 @@
+.weekly-hours-editor{min-width:0;display:grid;gap:10px}
+.weekly-hours-editor .weekly-hours-row{min-width:0;display:grid;gap:6px;padding:9px 0;border-bottom:1px solid #d9dbe7}
+.weekly-hours-editor .weekly-hours-row-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.weekly-hours-editor .weekly-hours-ranges{display:grid;gap:6px}
+.weekly-hours-editor .weekly-hours-range{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:5px}
+.weekly-hours-editor select{min-width:0;width:100%;font-variant-numeric:tabular-nums;font-size:14px;padding:8px 3px}
+.weekly-hours-editor .weekly-check{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+.weekly-hours-editor .weekly-check input{width:18px;height:18px;min-height:0;padding:0;accent-color:#643fa0;flex:none;margin:0}
+.weekly-hours-editor .weekly-hours-actions{display:flex;justify-content:flex-end}
+.weekly-hours-editor .weekly-add,.weekly-hours-editor .weekly-remove{padding:6px 9px;min-height:36px;width:auto;font-size:12px}
+.weekly-hours-editor .weekly-add{color:#64419a}
+.weekly-hours-editor .weekly-setting,.weekly-hours-editor .weekly-bulk{border:1px solid #ddd9e8;border-radius:12px;padding:10px;min-width:0}
+.weekly-hours-editor .weekly-setting h3{margin:0}
+.weekly-hours-editor .weekly-bulk summary{font-size:13px;cursor:pointer;font-weight:700}
+.weekly-hours-editor .weekly-bulk[open] summary{margin-bottom:10px}
+.weekly-hours-editor [hidden]{display:none!important}
+@media(min-width:900px){.weekly-hours-editor .weekly-hours-row{grid-template-columns:105px 1fr;align-items:start}.weekly-hours-editor .weekly-hours-row-header{padding-top:10px}.weekly-hours-editor .weekly-hours-actions{grid-column:2}}

@@ -3,6 +3,7 @@ import {workspacePath,scopeWorkspaceLinks,rememberReturnWorkspace} from '/static
 import {formatAppointment} from './calendar.mjs'
 import {localInstant,localPart} from '../studio/engine.mjs'
 import {clockLabel, timeOptions, interval,scheduleLabel,scheduleDateTime} from './hours.mjs'
+import {validStartTimes} from './weekly-hours.mjs'
 import {configureHours,hoursPayload} from './hours-form.mjs'
 import {drawAvailability} from './availability.mjs'
 import {configureBatch,slotReasons} from './batch.mjs'
@@ -82,7 +83,7 @@ async function show(){
   $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,business_hours,today,civil_today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const [{channels,slots,hours,business_hours,weekly_schedule,holiday_dates=[],today,civil_today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
   if(current!==requestNumber)return
   const refresh=async message=>{
     if(selected.id!==store.id)return
@@ -167,8 +168,7 @@ async function show(){
       await refresh('受付停止時間を解除しました。')
     },
   })
-  configureHours(hoursForm,hours,business_hours)
-  hoursForm.elements.holidays_closed.checked=!!holidays_closed
+  configureHours(hoursForm,hours,business_hours,weekly_schedule,holidays_closed)
   const holidayStatus=$('#holiday-data-status')
   if(holidayStatus&&holiday_data){
     const fmt=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -178,11 +178,11 @@ async function show(){
   hoursForm.hidden=!interviews_enabled
   hoursForm.onsubmit=async event=>{
     event.preventDefault()
-    const button=hoursForm.querySelector('button')
+    const button=hoursForm.querySelector('button[type=submit]')
     button.disabled=true
     try{
       const fields=Object.fromEntries(new FormData(hoursForm))
-      await api(path(store)+'/hours','PATCH',hoursPayload(fields,hours.revision,hoursForm.elements.holidays_closed.checked))
+      await api(path(store)+'/hours','PATCH',hoursPayload(fields,hours.revision))
       if(selected.id===store.id)await show()
       notice('受付時間を保存しました。')
     }catch(error){notice(error.message)}finally{button.disabled=false}
@@ -194,7 +194,8 @@ async function show(){
   const updateTimes=()=>{
     const last=hours.end-Number(minutes.value)
     const chosen=time.value
-    const options=last<hours.start?[]:timeOptions(hours.start,last,true)
+    const day=date.value||today
+    const options=weekly_schedule?validStartTimes(weekly_schedule,day,Number(minutes.value),holiday_dates.includes(day)):last<hours.start?[]:timeOptions(hours.start,last,true)
     time.replaceChildren(new Option('開始時刻を選択',''),...options.map(value=>new Option(scheduleLabel(value),clockLabel(value))))
     if(options.some(value=>clockLabel(value)===chosen))time.value=chosen
   }
@@ -203,6 +204,7 @@ async function show(){
     .map(value=>new Option(value+'分',String(value))))
   if(Array.from(minutes.options).some(option=>option.value===selectedLength))minutes.value=selectedLength
   minutes.onchange=updateTimes
+  date.onchange=updateTimes
   updateTimes()
   form.elements.channel.replaceChildren(...channels.map(channel=>new Option(channel.label,channel.id)))
   form.hidden=!interviews_enabled||!channels.length
@@ -211,7 +213,7 @@ async function show(){
   for(const rule of recurring.filter(rule=>rule.enabled)){
     const card=el('div','');card.className='interview-recurring-card stack'
     card.append(el('strong','終了日なし・自動追加中 · '+rule.channel_label),
-      el('p',rule.weekdays.map(day=>weekday[day]).join('・')+'曜日 '+clockLabel(rule.start_minute)+'〜'+clockLabel(rule.end_minute)+' · '+rule.minutes+'分'),
+      el('p',rule.weekdays.map(day=>weekday[day]).join('・')+'曜日 '+(rule.use_weekly_schedule?'曜日別の受付時間':clockLabel(rule.start_minute)+'〜'+clockLabel(rule.end_minute))+' · '+rule.minutes+'分'),
       el('p','次の確認対象日：'+rule.next_day+' · '+({ready:'稼働中',google_unavailable:'Googleカレンダー確認待ち',holiday_unavailable:'祝日情報確認待ち',settings_changed:'受付時間・担当者などの設定をご確認ください',error:'確認待ち'}[rule.last_status]??'確認待ち')))
     const stop=el('button','自動追加を停止');stop.type='button'
     stop.onclick=async()=>{
@@ -222,7 +224,7 @@ async function show(){
     }
     card.append(stop);$('#recurring-rules').append(card)
   }
-  if(!form.hidden)configureBatch(batchForm,$('#batch-preview'),store,{today,channels,hosts,hours,interviewers_enabled},{
+  if(!form.hidden)configureBatch(batchForm,$('#batch-preview'),store,{today,channels,hosts,hours,weekly_schedule,interviewers_enabled},{
     request:(endpoint,body,key)=>api(path(store)+endpoint,'POST',body,key),
     active:()=>current===requestNumber,report:notice,refresh,
   })

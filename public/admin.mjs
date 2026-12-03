@@ -864,7 +864,7 @@ function setupPanel(setup, store, base) {
 
   const hoursBox = stepBox('hours','ステップ3 面談の受付時間',setup.hours.confirmed_at)
   hoursBox.append(el('p','面談を受け付ける時間帯です。公開できる面談枠はこの範囲内だけになります。後から変更できます。','muted'))
-  hoursBox.append(formOf([createHoursEditor(setup.hours,setup.business_hours??{})],'保存して確定',async data=>{
+  hoursBox.append(formOf([createHoursEditor(setup.hours,setup.business_hours??{},setup.weekly_schedule,setup.holidays_closed)],'保存して確定',async data=>{
     await api(base+'/interviews/hours','PATCH',hoursPayload(data,setup.hours.revision))
     await confirmStep('hours')
     await refresh()
@@ -900,7 +900,7 @@ function setupPanel(setup, store, base) {
   summaryBox.append(
     el('p','店舗　'+setup.profile.name+' · '+setup.profile.address),
     el('p','使う機能　'+(enabled.length ? enabled.join('、') : 'なし')),
-    el('p','面談の受付時間　'+minuteLabel(setup.hours.start)+'〜'+minuteLabel(setup.hours.end)),
+    el('p','面談の受付時間　'+(setup.weekly_schedule?'曜日別に設定済み':minuteLabel(setup.hours.start)+'〜'+minuteLabel(setup.hours.end))),
     el('p','LINE接続　'+(setup.steps.line ? '接続済' : '未完了')),
   )
   if (setup.completed_at) {

@@ -1,6 +1,6 @@
 import express from 'express'
 import {chromium,webkit,devices} from 'playwright'
-import {deriveInterviewHours} from '../../public/interview/hours.mjs'
+import {weeklyBounds} from '../../public/interview/weekly-hours.mjs'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 const app=express(),consent=express(),publicDir=resolve('public')
@@ -8,7 +8,7 @@ const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
 let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false
-let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload
+let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload,weeklySchedule=null
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
 app.use(express.json())
 app.use('/static',express.static(publicDir));app.use('/studio',express.static(publicDir+'/studio'));app.use('/interview',express.static(publicDir+'/interview'))
@@ -17,13 +17,13 @@ app.get('/calendar-connect/',(_req,res)=>res.sendFile(publicDir+'/interview/cale
 app.get('/start',(req,res)=>{res.set('Set-Cookie','night_session=mock-safari; Path=/; HttpOnly; SameSite=Strict');res.redirect('/interview/staff.html?store='+store)})
 app.get('/api/v1/session',(req,res)=>res.json({actor:{agency:true,platform:false,role:'admin'},stores:[{id:store,name:'Safari検証用',timezone:'Asia/Tokyo'}]}))
 const root='/api/v1/stores/'+store+'/interviews'
-app.get(root,(req,res)=>res.json({channels:[{id:store,label:'テストLINE'}],slots:[],hours,business_hours:businessHours,today,interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true}))
+app.get(root,(req,res)=>res.json({channels:[{id:store,label:'テストLINE'}],slots:[],hours,business_hours:businessHours,weekly_schedule:weeklySchedule,holiday_dates:[],today,interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true}))
 app.patch(root+'/hours',(req,res)=>{
  hoursPayload=req.body
  assert.equal(req.body.revision,hours.revision)
- const derived=req.body.mode==='business'?deriveInterviewHours(req.body.business):{start:req.body.start,end:req.body.end}
- hours={...derived,revision:hours.revision+1}
- businessHours={...businessHours,...req.body.business,mode:req.body.mode}
+ assert.equal(req.body.mode,'weekly')
+ weeklySchedule=req.body.schedule
+ hours={...weeklyBounds(weeklySchedule,hours),revision:hours.revision+1}
  res.json(hours)
 })
 app.get(root+'/availability',(req,res)=>res.json({google:{configured:true,connected,calendar_id:connected?primary:null,shared:true},google_enabled:true,managed_calendar_account:'calendar-test@example.test',calendar_picker_available:true,google_write_enabled:false,managed_calendar_linked:connected,primary_oauth:connected,calendar_request:calendarRequest,events_oauth_available:eventsMode,events_oauth:eventsLinked,google_write_granted:eventsLinked,blocks:[]}))
@@ -87,6 +87,7 @@ try{
  await page.goto(base+'/start')
  const editor=page.locator('#interview-hours')
  const open=editor.locator('select[name=business_open]'),close=editor.locator('select[name=business_close]')
+ await editor.getByText('営業時間から一括設定（任意）',{exact:true}).click()
  await open.waitFor()
  assert.equal(await editor.locator('select[name=before_open]').inputValue(),'60')
  assert.equal(await editor.locator('select[name=after_close]').inputValue(),'60')
@@ -96,14 +97,32 @@ try{
  await editor.locator('select[name=before_open]').selectOption('120')
  await editor.locator('select[name=after_close]').selectOption('120')
  await editor.getByText('面接受付時間（自動）：16:00〜28:00（翌04:00）',{exact:true}).waitFor()
+ await editor.getByRole('button',{name:'受付中の曜日に一括反映'}).click()
+ const monday=editor.locator('.weekly-hours-row').filter({has:page.getByText('月曜日',{exact:true})})
+ await monday.getByRole('checkbox').check()
+ const tuesday=editor.locator('.weekly-hours-row').filter({has:page.getByText('火曜日',{exact:true})})
+ await tuesday.getByRole('button',{name:'＋ 時間帯'}).click()
+ await tuesday.getByLabel('火曜日 開始 2').selectOption('1740')
+ await tuesday.getByLabel('火曜日 終了 2').selectOption('1800')
+ await editor.getByLabel('祝日の扱い').selectOption('custom')
+ await editor.getByLabel('祝日 開始 1').selectOption('900')
+ await editor.getByLabel('祝日 終了 1').selectOption('1020')
+ await editor.getByText('休憩時間を設定する',{exact:true}).click()
+ await editor.getByLabel('休憩 開始 1').selectOption('1200')
+ await editor.getByLabel('休憩 終了 1').selectOption('1230')
  await editor.getByRole('button',{name:'受付時間を保存する'}).click()
  await page.getByText('受付時間を保存しました。',{exact:true}).waitFor()
- assert.deepEqual(hoursPayload.business,{open:1080,close:1560,before:120,after:120})
- assert.equal(hoursPayload.mode,'business')
- assert.ok(await page.locator('#new-slot select[name=time] option[value="25:00"]').count())
- assert.equal(await page.locator('#batch-form select[name=end]').inputValue(),'1680')
+ assert.equal(hoursPayload.mode,'weekly')
+ assert.deepEqual(hoursPayload.schedule.days[1],[])
+ assert.deepEqual(hoursPayload.schedule.days[2],[{start:960,end:1680},{start:1740,end:1800}])
+ assert.deepEqual(hoursPayload.schedule.holiday,{mode:'custom',windows:[{start:900,end:1020}]})
+ assert.deepEqual(hoursPayload.schedule.breaks,[{start:1200,end:1230}])
+ assert.equal(await page.locator('#batch-form input[name=use_weekly_schedule]').isChecked(),true)
+ assert.equal(await page.locator('#batch-time-fields').isVisible(),false)
+ assert.equal(await editor.getByLabel('祝日の扱い').inputValue(),'custom')
+ assert.ok(await editor.getByLabel('火曜日 終了 2').isVisible())
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
- console.log('WebKit / iPhone: business hours, 1h default, 2h adjustment, overnight single/batch slot options and save verified.')
+ console.log('WebKit / iPhone: weekly reception hours, day off, multiple ranges, custom holiday, break, business-hour bulk calculation and save verified.')
  await page.getByRole('button',{name:'Googleからカレンダーを選ぶ'}).click()
  await page.getByRole('link',{name:'許可する'}).click()
  await page.getByRole('heading',{name:'連携するカレンダーを選ぶ'}).waitFor()
