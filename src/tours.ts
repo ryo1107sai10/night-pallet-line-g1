@@ -23,7 +23,7 @@ const catalog={
     open_interviews:['master','#manage-interviews','面談枠の管理を開く','対象の店舗を選んで「面談枠の管理」を押してください。'],
     calendar:['interview','#google-calendar','Googleカレンダーを選ぶ','新OAuth方式が有効なら「Googleカレンダーと連携」で本人が同意し、メインカレンダーを空き時間照合・予定登録に使用します。従来方式の場合は「Googleからカレンダーを選ぶ」を押します。店舗責任者に依頼する場合は「Googleカレンダー連携依頼リンクを発行」でメールを指定しURLを送ります。本人のGoogle認証後、24時間以内に選択します。連携済みの場合は照合先を確認してください。'],
     hours:['interview','#interview-hours','受付時間を設定する','月曜から日曜まで、受付開始・終了を指定します。定休日は「休み」、複数の受付時間帯は「＋ 時間帯」を押します。祝日と休憩時間も選び、「受付時間を保存する」を押してください。'],
-    new_slot:['interview','#new-slot, #slot-help:not(:empty)','対面面談の枠を登録する','面談日、開始時刻、会場案内を入力します。登録フォームの代わりに案内が表示されている場合は、案内の内容を確認してください。'],
+    new_slot:['interview','#staff-calendar-panel','対面面談の枠を登録する','週間カレンダーの「＋」を押すと日時が登録フォームに入ります。所要時間と会場を入力して登録します。「○」「予約」「非」などの登録済み枠を押すと詳細が開きます。'],
   }},
   line_reset:{title:'公式LINEの接続を解除・初期化する',steps:{
     account:['master','#line-account-picker, #line-register','対象の公式LINEを確認する','上部の店舗名と公式LINEのアカウント名・@IDを確認します。登録済みの公式LINEがない場合は解除不要です。'],
@@ -48,7 +48,7 @@ const catalog={
   }},
   booking_link:{title:'面談予約リンク・本人確認・期限切れを確認する',steps:{
     connection:['master','#supervisor-line','対象公式LINEを確認する','予約案内を送る公式LINEと対象店舗が一致しているか確認します。解除済みの旧接続は使用できません。'],
-    booking:['interview','#slot-batch, #new-slot, #interview-hours','予約可能な面談枠を確認する','今後の対面枠が公開され、受付時間・祝日・Googleの予定と重なっていないか確認します。'],
+    booking:['interview','#slot-batch, #new-slot, #interview-hours','予約可能な面談枠を確認する','週間カレンダーで「○ 公開中」「予約 予約済み」「非 非公開」「× 受付不可」を確認します。「＋」で個別登録、まとめて公開では曜日と所要時間を指定します。'],
     history:['delivery','#guide-delivery-filter, #content','予約案内・確定通知を確認する','期限切れのLINE予約リンクは元の応募者が公式LINEトークから「面談予約」と送って再取得します。第三者がリンクだけで確定できない本人確認フローを維持し、送信履歴を確認します。'],
   }},
   basic_step:{title:'面談までの基本の型・ブロック解除時のステップ',steps:{

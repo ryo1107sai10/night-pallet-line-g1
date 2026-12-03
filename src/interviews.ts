@@ -60,6 +60,7 @@ export const interviewBatchPublish=z.strictObject({
 })
 export const stopInterviewRecurrenceInput=z.strictObject({revision})
 export const interviewDates=z.strictObject({start:dateInput.optional()})
+export const staffInterviewDates=z.strictObject({week:z.union([z.literal('current'),dateInput]).optional(),focus_slot:uuid.optional()})
 export const interviewCreate=z.strictObject({slot:uuid,name:text(80)})
 export const guestInterviewCreate=interviewCreate.extend({email:email})
 export const interviewChange=z.discriminatedUnion('action',[
@@ -244,15 +245,30 @@ export async function stopInterviewRecurrence(db:DB,actor:Actor,store:string,cha
   return {stopped:true}
 }
 
-export async function staffInterviewOverview(db:DB,store:string,cfg:Config,google?:InterviewGoogle) {
+const mondayOf=(date:string)=>addDays(date,-((new Date(date+'T00:00:00Z').getUTCDay()+6)%7))
+const staffSlotPosition=(location:Location,slot:SlotInterval)=>slotPosition(location,slot.starts_at,slot.ends_at)??localTime(slot.starts_at,location.timezone)
+export async function staffInterviewOverview(db:DB,store:string,cfg:Config,google?:InterviewGoogle,query:z.infer<typeof staffInterviewDates>={}) {
   const location=await locationFor(db,store)
+  const earliest=mondayOf(addDays(location.today,-90)),latest=mondayOf(addDays(location.today,90))
+  let weekStart:string|null=null
+  if(query.week||query.focus_slot){
+    let requested=query.week&&query.week!=='current'?query.week:location.today
+    if(query.focus_slot){
+      const {rows:[focus]}=await db.query<SlotInterval>('SELECT starts_at,ends_at FROM interview_slot WHERE id=$1 AND store_id=$2',[query.focus_slot,store])
+      if(focus)requested=staffSlotPosition(location,focus).date
+    }
+    const parsed=new Date(requested+'T00:00:00Z')
+    if(!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==requested)throw new Fault(422,'INTERVIEW_DATE','有効な週を指定してください。')
+    weekStart=mondayOf(requested)
+    if(weekStart<earliest||weekStart>latest)throw new Fault(422,'INTERVIEW_DATE','現在から前後90日以内の週を選択してください。')
+  }
   const features=await storeFeatures(db,store)
   const hosts=features.interviewers_enabled?await hostsFor(db,store):[]
   const {rows:channels}=await db.query("SELECT id,label FROM channel WHERE store_id=$1 AND disconnected_at IS NULL AND purpose<>'customer' ORDER BY label",[store])
   const {rows:recurring}=await db.query(`SELECT r.channel_id,c.label AS channel_label,r.host_id,r.first_day::text,r.next_day::text,
     r.weekdays,r.start_minute,r.end_minute,r.minutes,r.use_weekly_schedule,r.enabled,r.revision,r.last_status
     FROM interview_recurring_rule r JOIN channel c ON c.id=r.channel_id WHERE r.store_id=$1 AND c.disconnected_at IS NULL ORDER BY c.label`,[store])
-  const {rows:slots}=await db.query(`SELECT f.*,c.label AS channel_label,c.disconnected_at AS line_disconnected_at,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
+  const {rows:rawSlots}=await db.query(`SELECT f.*,c.label AS channel_label,c.disconnected_at AS line_disconnected_at,b.applicant_name,b.id AS booking_id,b.guest_email_box,h.name AS host_name,
     CASE WHEN b.guest_email_box IS NULL THEN b.applicant_key END AS applicant_key,
     a.blocked_at AS applicant_blocked_at,
     CASE WHEN b.arrival_confirmed_revision=b.revision THEN b.arrival_confirmed_at END AS arrival_confirmed_at,
@@ -261,18 +277,40 @@ export async function staffInterviewOverview(db:DB,store:string,cfg:Config,googl
     LEFT JOIN interview_booking b ON b.slot_id=f.id AND b.status='confirmed'
     LEFT JOIN interview_host h ON h.id=f.host_id LEFT JOIN interview_google_sync g ON g.booking_id=b.id
     LEFT JOIN interview_abuse_control a ON a.channel_id=b.channel_id AND a.applicant_key=b.applicant_key
-    WHERE f.store_id=$1 AND (c.disconnected_at IS NULL OR b.id IS NOT NULL) AND f.ends_at>now()-interval '1 day' AND (f.method='onsite' OR b.id IS NOT NULL)
-    ORDER BY f.starts_at LIMIT 500`,[store])
+    WHERE f.store_id=$1 AND (c.disconnected_at IS NULL OR b.id IS NOT NULL) AND (f.method='onsite' OR b.id IS NOT NULL)
+      AND (($2::date IS NULL AND f.ends_at>now()-interval '1 day') OR
+        ($2::date IS NOT NULL AND f.starts_at>=($2::date::timestamp AT TIME ZONE $3)
+        AND f.starts_at<((($2::date+8)::timestamp) AT TIME ZONE $3)))
+    ORDER BY f.starts_at LIMIT CASE WHEN $2::date IS NULL THEN 500 ELSE NULL END`,[store,weekStart,location.timezone])
+  const slots=weekStart?rawSlots.filter(slot=>{
+    const pos=staffSlotPosition(location,slot)
+    return pos.date>=weekStart!&&pos.date<addDays(weekStart!,7)
+  }):rawSlots
   const holiday=await holidayStatuses(db,location,slots)
   const candidates=slots.filter(slot=>!slot.booking_id&&slot.published&&+slot.ends_at>Date.now()&&!holiday(slot))
-  const calendar=google&&features.google_calendar_enabled?await busyForSchedule(db,google,store,candidates.map(slot=>({
+  const requestedRanges=candidates.map(slot=>({
     starts_at:slot.starts_at,ends_at:slot.ends_at,host_calendar:hosts.find(host=>host.id===slot.host_id)?.calendar_id,
-  }))):new Map<string|null,SlotInterval[]|null>()
+  }))
+  // One store-wide free/busy query per displayed week; no event names or other
+  // calendar contents are returned. Existing per-interviewer checks are retained.
+  let weekRange:SlotInterval|null=null
+  if(weekStart){
+    const start=localInstant(weekStart+'T00:00',location.timezone)
+    const end=localInstant(addDays(weekStart,8)+'T00:00',location.timezone)
+    if(start!==null&&end!==null){weekRange={starts_at:new Date(start),ends_at:new Date(end)};if(end>Date.now())requestedRanges.unshift({...weekRange,host_calendar:undefined})}
+  }
+  const calendar=google&&features.google_calendar_enabled?await busyForSchedule(db,google,store,requestedRanges):new Map<string|null,SlotInterval[]|null>()
+
+  const weekBlocks=weekRange?await localBlocks(db,store,weekRange):[]
   const catalog=await holidayCatalog(db)
   const holiday_data={last_success_at:catalog.last_success_at,last_attempt_at:catalog.last_attempt_at,next_attempt_at:catalog.next_attempt_at,last_change_at:catalog.last_change_at,through_year:catalog.through_year,last_error:catalog.last_error}
-  return {channels,hosts,recurring,holiday_data,holidays_closed:location.holidays_closed,interviewers_enabled:features.interviewers_enabled,hours:location.hours,business_hours:location.business_hours,weekly_schedule:location.weekly_schedule,holiday_dates:Object.values(catalog.years).flat().filter(date=>date>=addDays(location.civil_today,-1)&&date<=addDays(location.civil_today,92)),today:location.today,civil_today:location.civil_today,
+  return {channels,hosts,recurring,holiday_data,holidays_closed:location.holidays_closed,interviewers_enabled:features.interviewers_enabled,hours:location.hours,business_hours:location.business_hours,weekly_schedule:location.weekly_schedule,holiday_dates:Object.values(catalog.years).flat().filter(date=>date>=(weekStart?earliest:addDays(location.civil_today,-1))&&date<=(weekStart?addDays(latest,8):addDays(location.civil_today,92))),today:location.today,civil_today:location.civil_today,
     timezone:location.timezone,interviews_enabled:features.interviews_enabled,
+    ...(weekStart?{week:{start:weekStart,end:addDays(weekStart,6),earliest,latest,
+      google_status:!features.google_calendar_enabled||!requestedRanges.length?'not_required':calendar.get(null)?'verified':'unavailable',
+      google_busy:calendar.get(null)??[],local_blocks:weekBlocks}}:{}),
     slots:slots.map(({guest_email_box,...slot})=>({...slot,
+      ...(weekStart?{reception_date:staffSlotPosition(location,slot).date,reception_minute:staffSlotPosition(location,slot).minutes}:{}),
       ...(guest_email_box?{guest_email:unseal(cfg,'guest-interview-email:'+slot.booking_id,guest_email_box)}:{}),
       in_hours:!!slotPosition(location,slot.starts_at,slot.ends_at),
       holiday_status:holiday(slot),

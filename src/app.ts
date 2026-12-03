@@ -43,7 +43,7 @@ import { bookingInput, changeBooking, createSlot, listBookings, listSlots, ownBo
 import { endScope, locationOf, updateAutomation } from './automation.js'
 import { changeInterviewVisibility, confirmInterview, interviewAccess, interviewApplicant, interviewCalendar, interviewChange,
   interviewBatchInput, interviewBatchPublish, checkInterviewBatch, publishInterviewBatch, stopInterviewRecurrence, stopInterviewRecurrenceInput,
-  interviewCreate, interviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
+  interviewCreate, interviewDates, staffInterviewDates, interviewSlotInput, interviewVisibility, publishInterviewSlot, staffInterviewOverview,
   guestInterviewCreate, interviewHours, saveInterviewHours, startGuestInterviewSession,
   updateInterview, recruitmentSubject } from './interviews.js'
 import { addBlock, availabilityOverview, beginEventsCalendarLink, finishEventsCalendarLink, beginCalendarLink, beginPrimaryCalendarLink, finishPrimaryCalendarLink, blockInput, claimCalendarLink, finishCalendarLink, finishCalendarDiscovery, calendarDiscoveryMarker,
@@ -881,7 +881,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     approveCampaign(db,cfg,actor,idOf(req,'store'),idOf(req,'campaign'),approvalInput.parse(req.body))))
   api.post(campaigns+'/:campaign/stop',inStore((db,actor,req)=>stopCampaign(db,actor,idOf(req,'store'),idOf(req,'campaign'))))
   api.get('/stores/:store/interviews',interviewStaff(async(db,actor,req)=>({
-    ...await staffInterviewOverview(db,idOf(req,'store'),cfg,google),abuse:await interviewAbuseOverview(db,idOf(req,'store')),can_restrict:['admin','manager'].includes(actor.role)
+    ...await staffInterviewOverview(db,idOf(req,'store'),cfg,google,staffInterviewDates.parse(req.query)),abuse:await interviewAbuseOverview(db,idOf(req,'store')),can_restrict:['admin','manager'].includes(actor.role)
   })))
   api.post('/stores/:store/interviews/restrictions/:connection',interviewStaff((db,actor,req)=>{
     const input=z.strictObject({applicant:z.string().min(1).max(128),blocked:z.boolean()}).parse(req.body)

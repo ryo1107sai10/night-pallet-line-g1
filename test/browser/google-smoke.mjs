@@ -1,6 +1,8 @@
 import express from 'express'
 import {chromium,webkit,devices} from 'playwright'
 import {weeklyBounds} from '../../public/interview/weekly-hours.mjs'
+import {mondayOf} from '../../public/interview/staff-week.mjs'
+import {shiftDay,scheduleDateTime} from '../../public/interview/hours.mjs'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 const app=express(),consent=express(),publicDir=resolve('public')
@@ -8,6 +10,7 @@ const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
 let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false
+let staffSlots=[]
 let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload,weeklySchedule=null
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
 app.use(express.json())
@@ -17,7 +20,23 @@ app.get('/calendar-connect/',(_req,res)=>res.sendFile(publicDir+'/interview/cale
 app.get('/start',(req,res)=>{res.set('Set-Cookie','night_session=mock-safari; Path=/; HttpOnly; SameSite=Strict');res.redirect('/interview/staff.html?store='+store)})
 app.get('/api/v1/session',(req,res)=>res.json({actor:{agency:true,platform:false,role:'admin'},stores:[{id:store,name:'Safari検証用',timezone:'Asia/Tokyo'}]}))
 const root='/api/v1/stores/'+store+'/interviews'
-app.get(root,(req,res)=>res.json({channels:[{id:store,label:'テストLINE'}],slots:[],hours,business_hours:businessHours,weekly_schedule:weeklySchedule,holiday_dates:[],today,interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true}))
+app.get(root,(req,res)=>{
+ const targeted=staffSlots.find(s=>s.id===req.query.focus_slot)
+ const start=mondayOf(targeted?.reception_date??(req.query.week&&req.query.week!=='current'?req.query.week:today))
+ const slots=staffSlots.filter(s=>!req.query.week||s.reception_date>=start&&s.reception_date<shiftDay(start,7))
+ res.json({channels:[{id:store,label:'テストLINE'}],slots,hours,business_hours:businessHours,weekly_schedule:weeklySchedule,holiday_dates:[],today,timezone:'Asia/Tokyo',interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true,
+  ...(req.query.week?{week:{start,end:shiftDay(start,6),earliest:mondayOf(shiftDay(today,-90)),latest:mondayOf(shiftDay(today,90)),google_status:'verified',google_busy:[],local_blocks:[]}}:{})})
+})
+app.post(root+'/slots',(req,res)=>{
+ const date=shiftDay(mondayOf(shiftDay(today,7)),1),instant=new Date(scheduleDateTime(date,1500)+':00+09:00').toISOString()
+ assert.equal(req.body.starts_at,instant)
+ const id='f5000000-1234-4000-9000-000000000002'
+ staffSlots.push({...req.body,id,reception_date:date,reception_minute:1500,revision:1,channel_label:'テストLINE',method:'onsite',in_hours:true,holiday_status:null,google_status:null})
+ res.status(201).json({id})
+})
+app.patch(root+'/slots/:id',(req,res)=>{
+ const item=staffSlots.find(s=>s.id===req.params.id);assert.ok(item);assert.equal(item.revision,req.body.revision);item.published=req.body.published;item.revision++;res.json({updated:true})
+})
 app.patch(root+'/hours',(req,res)=>{
  hoursPayload=req.body
  assert.equal(req.body.revision,hours.revision)
@@ -123,6 +142,35 @@ try{
  assert.ok(await editor.getByLabel('火曜日 終了 2').isVisible())
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
  console.log('WebKit / iPhone: weekly reception hours, day off, multiple ranges, custom holiday, break, business-hour bulk calculation and save verified.')
+ const calendar=page.locator('#staff-week')
+ const nextMonday=mondayOf(shiftDay(today,7)),nextTuesday=shiftDay(nextMonday,1)
+ await calendar.getByRole('button',{name:'次の週 ›',exact:true}).click()
+ await calendar.getByRole('columnheader',{name:nextMonday+' 月曜日',exact:true}).waitFor()
+ await calendar.getByRole('button',{name:'この週の枠をまとめて設定',exact:true}).click()
+ assert.equal(await page.locator('#batch-form [name=first_day]').inputValue(),nextMonday)
+ assert.equal(await page.locator('#batch-form [name=last_day]').inputValue(),shiftDay(nextMonday,6))
+ const late=calendar.getByRole('button',{name:nextTuesday+' 25:00 登録できる時間帯',exact:true})
+ await late.click()
+ const single=page.locator('#new-slot')
+ assert.equal(await single.locator('[name=date]').inputValue(),nextTuesday)
+ assert.equal(await single.locator('[name=time]').inputValue(),'25:00')
+ await single.locator('[name=instructions]').fill('架空の対面会場')
+ await single.getByRole('button',{name:'面談枠を登録する',exact:true}).click()
+ await page.getByText('面談枠を登録しました。',{exact:true}).waitFor()
+ await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).waitFor()
+ await calendar.getByRole('button',{name:nextTuesday+' 25:00 公開中',exact:true}).click()
+ await page.locator('#slots').getByRole('button',{name:'公開を停止',exact:true}).click()
+ await calendar.getByRole('button',{name:nextTuesday+' 25:00 非公開',exact:true}).waitFor()
+ await page.getByText('公開状態を変更しました。',{exact:true}).waitFor()
+ // Simulated confirmed booking: opening the cell retains access to the full detail.
+ staffSlots[0].booking_id='f5000000-1234-4000-9000-000000000003';staffSlots[0].applicant_name='架空応募者'
+ await page.reload()
+ await calendar.getByRole('button',{name:nextTuesday+' 25:00 予約済み',exact:true}).click()
+ await page.locator('#slots').getByText(/予約済み 架空応募者/).waitFor()
+ await calendar.getByRole('button',{name:'今週',exact:true}).click()
+ await calendar.getByRole('columnheader',{name:mondayOf(today)+' 月曜日',exact:true}).waitFor()
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ console.log('WebKit / iPhone: week navigation, overnight cell selection, registration, visibility toggle, booking details and current-week return verified.')
  await page.getByRole('button',{name:'Googleからカレンダーを選ぶ'}).click()
  await page.getByRole('link',{name:'許可する'}).click()
  await page.getByRole('heading',{name:'連携するカレンダーを選ぶ'}).waitFor()

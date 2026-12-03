@@ -122,3 +122,37 @@ body.has-interviews main.auth{max-width:min(1120px,calc(100% - 30px))}
 /* The weekly editor needs more width than the former single-range settings. */
 @media(min-width:761px){.interview-app.staff-schedule .columns{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}}
 .interview-app #batch-time-fields[hidden]{display:none!important}
+
+/* Staff weekly calendar: same time-grid vocabulary as the applicant calendar,
+   with distinct action states and a full-width administration layout. */
+.interview-app .staff-calendar-panel{margin-bottom:16px;min-width:0}
+.interview-app .staff-calendar-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,1fr) auto;align-items:end;gap:12px}
+.interview-app .staff-today-check{display:flex;gap:7px;align-items:center;font-size:13px;padding-bottom:11px}
+.interview-app .staff-week-middle{display:flex;align-items:center;gap:8px;justify-content:center}
+.interview-app .staff-week-middle button{min-height:36px;padding:5px 9px}
+.interview-app .staff-week-period{font-size:clamp(12px,3.5vw,17px);white-space:nowrap}
+.interview-app .staff-week-legend li{font-weight:700}
+.interview-app .staff-legend-new,.interview-app .staff-week-table td.staff-cell-new{color:#17664e;background:#effaf5}
+.interview-app .staff-legend-open,.interview-app .staff-week-table td.staff-cell-open{color:#6036a4;background:#f2eaff}
+.interview-app .staff-legend-booked,.interview-app .staff-week-table td.staff-cell-booked{color:#134c8a;background:#e2efff}
+.interview-app .staff-legend-private,.interview-app .staff-week-table td.staff-cell-private{color:#9a611a;background:#fff3dc}
+.interview-app .staff-legend-blocked,.interview-app .staff-week-table td.staff-cell-blocked{color:#8b3d4b;background:#fcebed}
+.interview-app .staff-legend-past,.interview-app .staff-week-table td.staff-cell-past,.interview-app .staff-week-table td.staff-cell-unavailable{color:#82798c;background:#f6f4f8}
+.interview-app .staff-week-table td{height:44px}
+.interview-app .staff-week-table .staff-week-cell{display:block;width:100%;height:100%;min-width:0;min-height:44px;line-height:1.1;padding:0 1px;color:inherit;background:transparent;border:0;border-radius:0;font-size:clamp(12px,3.1vw,17px);overflow-wrap:anywhere;font-weight:750}
+.interview-app .staff-week-table .staff-cell-new .staff-week-cell,.interview-app .staff-week-table .staff-cell-open .staff-week-cell{font-size:20px}
+.interview-app .staff-week-table .staff-week-cell[aria-pressed=true]{color:white;background:var(--accent)}
+.interview-app .staff-week-table .staff-week-cell:focus-visible{outline-offset:-3px}
+.interview-app .staff-week-table .staff-week-today{box-shadow:inset 0 -3px var(--accent)}
+.interview-app .staff-records summary{cursor:pointer;font-weight:700;padding:9px 0;color:var(--accent)}
+.interview-app .staff-records summary+div{margin-top:8px}
+.interview-app #selected-slot-hint{margin-bottom:3px}
+@media(max-width:760px){
+ .interview-app .staff-calendar-controls{grid-template-columns:minmax(0,1fr)}
+ .interview-app .staff-today-check{padding-bottom:0}
+ .interview-app .staff-week-middle{flex-direction:column;gap:2px}
+ .interview-app .staff-weekbar button{padding:5px 8px;font-size:12px}
+ .interview-app .staff-week-table .staff-week-cell{min-height:44px}
+}
+.interview-app .staff-week-legend li{padding:3px 7px;border-radius:7px}
+.interview-app .staff-week-batch{justify-self:start}

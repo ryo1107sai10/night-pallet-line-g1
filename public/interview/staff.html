@@ -3,25 +3,23 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>面談枠の管理 | Night PRO LINE</title>
-<link rel="stylesheet" href="./calendar.css?v=weekly-20261203">
-<script type="module" src="./staff.mjs?v=weekly-20261203"></script>
+<link rel="stylesheet" href="./calendar.css?v=staff-week-20261203">
+<script type="module" src="./staff.mjs?v=staff-week-20261203"></script>
 </head>
 <body class="interview-page">
 <header class="interview-header"><a href="/staff/" id="back-to-admin">Night PRO LINE</a><a href="/operations/" id="back-to-operations">店舗運用</a><a href="/workflows/?use=recruitment" id="recruitment-operations">応募・選考</a></header>
 <main id="interview" class="interview-app staff-schedule">
 <header class="hero"><h1>面談枠の管理</h1><p>公開した枠は応募者がLINEから選べます。</p></header>
 <div id="notice" class="notice" role="status" hidden></div>
-<div class="columns">
-<section class="box stack"><h2>面談スケジュール</h2><label class="field">店舗<select id="stores"></select></label><label><input type="checkbox" id="interviews-today" class="inline-check"> 今日の予約だけ表示</label><div id="interview-abuse" class="stack" hidden></div><div id="slots"></div></section>
+<section class="box stack staff-calendar-panel" id="staff-calendar-panel">
+<div class="staff-calendar-controls"><h2>面談枠カレンダー</h2><label class="field">店舗<select id="stores"></select></label><label class="staff-today-check"><input type="checkbox" id="interviews-today" class="inline-check"> 今日の予約だけ表示</label></div>
+<div id="staff-week" class="stack" aria-live="polite"></div>
+<div id="interview-abuse" class="stack" hidden></div>
+<details id="week-records" class="staff-records"><summary id="week-records-summary">登録済みの面談枠・予約一覧</summary><div class="stack"><button id="week-records-reset" type="button" class="secondary" hidden>この週の一覧を表示</button><div id="slots"></div></div></details>
+</section>
+<div class="columns staff-settings-columns">
 <div class="stack">
-<section class="box stack"><h2>曜日別の予約受付時間</h2>
-<form id="interview-hours" class="stack" hidden>
-<div class="hours-editor-host"></div>
-<p id="holiday-data-status" class="field-hint" role="status"></p>
-<p>30分刻みで設定できます。定休日・受付時間外・休憩時間は予約できません。確定済みの面談は保持します。新しい枠は下の「面談枠をまとめて公開」で設定した曜日・時間帯に沿って公開してください。</p>
-<button type="submit" class="primary">受付時間を保存する</button>
-</form></section>
-<section class="box stack"><h2>面談枠を登録</h2>
+<section class="box stack" id="single-slot-panel"><h2>面談枠を登録</h2><p id="selected-slot-hint" class="interview-hours-preview" hidden></p>
 <form id="new-slot" class="stack" hidden>
 <label class="field">採用用公式アカウント<select name="channel" required></select></label>
 <label class="field" id="host-field" hidden>面談担当者<select name="host"></select></label>
@@ -67,6 +65,13 @@
 </form>
 <div id="batch-preview" class="stack" aria-live="polite"></div>
 </section>
+</div><div class="stack"><section class="box stack"><h2>曜日別の予約受付時間</h2>
+<form id="interview-hours" class="stack" hidden>
+<div class="hours-editor-host"></div>
+<p id="holiday-data-status" class="field-hint" role="status"></p>
+<p>30分刻みで設定できます。定休日・受付時間外・休憩時間は予約できません。確定済みの面談は保持します。新しい枠は下の「面談枠をまとめて公開」で設定した曜日・時間帯に沿って公開してください。</p>
+<button type="submit" class="primary">受付時間を保存する</button>
+</form></section>
 <div id="interview-hosts" class="stack"></div><div id="availability" class="stack"></div></div></div>
 </main>
 </body>

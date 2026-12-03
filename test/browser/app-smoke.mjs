@@ -240,7 +240,14 @@ try{
        const saved=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/interviews/slots'))
        await f.locator('button[type=submit]').click();assert.equal((await saved).ok(),true)
        await p.locator('#notice').filter({hasText:'面談枠を登録しました'}).waitFor()
-       return '非公開の検証枠を登録'
+       const cell=p.locator('#staff-week').getByRole('button',{name:day+' 18:00 非公開',exact:true})
+       await cell.waitFor();await cell.click()
+       await p.locator('#slots').getByRole('button',{name:'公開する',exact:true}).waitFor()
+       await p.locator('#staff-week').getByRole('button',{name:'次の週 ›',exact:true}).click()
+       await cell.waitFor({state:'detached'})
+       await p.locator('#staff-week').getByRole('button',{name:'‹ 前の週',exact:true}).click()
+       await cell.waitFor()
+       return '週間カレンダーで非公開の面談枠を登録・詳細確認・前後週切替'
      })
    }
    await agencyCtx.close()

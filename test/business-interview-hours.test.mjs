@@ -303,3 +303,29 @@ test('曜日別の祝日休業は営業日単位で判定し、既存の継続�
  assert.equal(after.slots.filter(s=>s.starts_at===at(previous,1440)).length,1)
  await owner.query('UPDATE night.japan_holiday_catalog SET years=$1 WHERE singleton',[JSON.stringify(catalog.years)])
 })
+
+test('管理用週間取得は月曜から日曜に限定し、深夜枠を営業日へ紐づけて空き状況も返す',async()=>{
+ const {mondayOf}=await import('../public/interview/staff-week.mjs')
+ const initial=await overview(store)
+ const schedule={days:Array.from({length:7},()=>[{start:1080,end:1560}]),holiday:{mode:'normal',windows:[]},breaks:[]}
+ expect(await patch(store,{mode:'weekly',revision:initial.hours.revision,schedule}),200)
+ const start=mondayOf(shiftDay(civilToday(),42)),sunday=shiftDay(start,6),next=shiftDay(start,7)
+ const add=async (d,min)=>expect(await call(root(store)+'/slots',{method:'POST',data:{channel:connection,starts_at:at(d,min),ends_at:at(d,min+30),instructions:'週間表示検証',published:true}}),201)
+ const late=await add(sunday,1500),outside=await add(next,1080)
+ busy=[{start:at(sunday,1530),end:at(sunday,1560)}]
+ const week=expect(await call(root(store)+'?week='+start),200)
+ assert.equal(week.week.start,start);assert.equal(week.week.end,sunday)
+ assert.equal(week.week.google_status,'verified')
+ assert.ok(week.week.google_busy.some(r=>r.starts_at===at(sunday,1530)))
+ const selected=week.slots.find(s=>s.id===late.id)
+ assert.equal(selected.reception_date,sunday);assert.equal(selected.reception_minute,1500)
+ assert.ok(!week.slots.some(s=>s.id===outside.id))
+ const following=expect(await call(root(store)+'?week='+next),200)
+ assert.ok(following.slots.some(s=>s.id===outside.id))
+ assert.ok(!following.slots.some(s=>s.id===late.id))
+ const focus=expect(await call(root(store)+'?week=current&focus_slot='+late.id),200)
+ assert.equal(focus.week.start,start);assert.ok(focus.slots.some(s=>s.id===late.id))
+ assert.ok(!(expect(await call(root(other)+'?week='+start),200)).slots.some(s=>s.id===late.id))
+ expect(await call(root(store)+'?week='+shiftDay(civilToday(),200)),422)
+ busy=[]
+})

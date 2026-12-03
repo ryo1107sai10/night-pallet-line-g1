@@ -2,11 +2,12 @@ import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks,rememberReturnWorkspace} from '/static/workspace-path.mjs'
 import {formatAppointment} from './calendar.mjs'
 import {localInstant,localPart} from '../studio/engine.mjs'
-import {clockLabel, timeOptions, interval,scheduleLabel,scheduleDateTime} from './hours.mjs'
+import {clockLabel, timeOptions, interval,scheduleLabel,scheduleDateTime,shiftDay} from './hours.mjs'
 import {validStartTimes} from './weekly-hours.mjs'
 import {configureHours,hoursPayload} from './hours-form.mjs'
 import {drawAvailability} from './availability.mjs'
 import {configureBatch,slotReasons} from './batch.mjs'
+import {drawStaffWeek,mondayOf} from './staff-week.mjs'
 scopeWorkspaceLinks()
 
 const $=value=>document.querySelector(value)
@@ -16,6 +17,7 @@ const hoursForm=$('#interview-hours')
 const batchForm=$('#batch-form')
 const initialQuery=new URLSearchParams(location.search)
 let focusSlot=initialQuery.get('slot')
+let currentWeek=initialQuery.get('week')??'current',activeCell=null,detailIds=null
 $('#interviews-today').checked=initialQuery.get('today')==='1'
 function notice(text){$('#notice').textContent=text;$('#notice').hidden=!text}
 function el(tag,text){const node=document.createElement(tag);node.textContent=text;return node}
@@ -75,7 +77,9 @@ async function show(){
   form.hidden=true
   $('#slot-batch').hidden=true
   hoursForm.hidden=true
+  $('#staff-week').replaceChildren(el('p','面談枠を読み込んでいます…'))
   $('#slots').replaceChildren()
+  $('#selected-slot-hint').hidden=true
   $('#interview-abuse').replaceChildren();$('#interview-abuse').hidden=true
   $('#slot-help').textContent=''
   $('#availability').replaceChildren()
@@ -83,8 +87,16 @@ async function show(){
   $('#recurring-rules').replaceChildren()
   const store=selected
   const availabilityPath=path(store)+'/availability'
-  const [{channels,slots,hours,business_hours,weekly_schedule,holiday_dates=[],today,civil_today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false},availability]=await Promise.all([api(path(store)),api(availabilityPath)])
+  const todayOnly=$('#interviews-today').checked
+  const weekQuery=new URLSearchParams()
+  if(!todayOnly){weekQuery.set('week',currentWeek);if(focusSlot)weekQuery.set('focus_slot',focusSlot)}
+  const [overview,availability]=await Promise.all([api(path(store)+(weekQuery.size?'?'+weekQuery:'')),api(availabilityPath)])
   if(current!==requestNumber)return
+  const {channels,slots,hours,business_hours,weekly_schedule,holiday_dates=[],today,civil_today,interviews_enabled,hosts,interviewers_enabled,holidays_closed,holiday_data,recurring=[],abuse=[],can_restrict=false}=overview
+  if(!todayOnly){
+    currentWeek=overview.week?.start??mondayOf(today)
+    const url=new URL(location.href);url.searchParams.set('week',currentWeek);history.replaceState(null,'',url)
+  }
   const refresh=async message=>{
     if(selected.id!==store.id)return
     await show()
@@ -188,14 +200,14 @@ async function show(){
     }catch(error){notice(error.message)}finally{button.disabled=false}
   }
   const {date,minutes,time}=form.elements
-  date.min=today
+  date.min=today;date.max=shiftDay(today,90)
   $('#slot-day-hint').hidden=hours.end<=1440
   $('#batch-day-hint').hidden=hours.end<=1440
   const updateTimes=()=>{
     const last=hours.end-Number(minutes.value)
     const chosen=time.value
     const day=date.value||today
-    const options=weekly_schedule?validStartTimes(weekly_schedule,day,Number(minutes.value),holiday_dates.includes(day)):last<hours.start?[]:timeOptions(hours.start,last,true)
+    const options=weekly_schedule?validStartTimes(weekly_schedule,day,Number(minutes.value),holiday_dates.includes(day)):holidays_closed&&holiday_dates.includes(day)||last<hours.start?[]:timeOptions(hours.start,last,true)
     time.replaceChildren(new Option('開始時刻を選択',''),...options.map(value=>new Option(scheduleLabel(value),clockLabel(value))))
     if(options.some(value=>clockLabel(value)===chosen))time.value=chosen
   }
@@ -203,8 +215,10 @@ async function show(){
   minutes.replaceChildren(...timeOptions(interval,Math.min(180,hours.end-hours.start),true)
     .map(value=>new Option(value+'分',String(value))))
   if(Array.from(minutes.options).some(option=>option.value===selectedLength))minutes.value=selectedLength
-  minutes.onchange=updateTimes
-  date.onchange=updateTimes
+  const syncSelection=()=>{updateTimes();$('#selected-slot-hint').hidden=true}
+  minutes.onchange=syncSelection
+  date.onchange=syncSelection
+  time.onchange=()=>{$('#selected-slot-hint').hidden=true}
   updateTimes()
   form.elements.channel.replaceChildren(...channels.map(channel=>new Option(channel.label,channel.id)))
   form.hidden=!interviews_enabled||!channels.length
@@ -230,13 +244,18 @@ async function show(){
   })
   $('#slot-help').textContent=!interviews_enabled?'この店舗では面談予約の新規受付を停止しています。':
     channels.length?'':'先に採用用または兼用の公式アカウントを登録してください。'
-  const todayOnly=$('#interviews-today').checked
-  const visible=todayOnly?slots.filter(slot=>slot.booking_id&&localPart(Date.parse(slot.starts_at),store.timezone).date===(civil_today??today)):slots
-  $('#slots').replaceChildren(...visible.map(slot=>{
+  let calendarOverview=overview, calendarAvailability=availability
+  let visible=todayOnly?slots.filter(slot=>slot.booking_id&&localPart(Date.parse(slot.starts_at),store.timezone).date===(civil_today??today)):slots
+  const records=$('#week-records'),reset=$('#week-records-reset'),recordsSummary=$('#week-records-summary')
+  const showRecords=(items,selectedDetail=false)=>{
+    recordsSummary.textContent=selectedDetail?'選択した面談枠（'+items.length+'件）':(todayOnly?'今日の予約':'この週の登録枠・予約一覧')+'（'+items.length+'件）'
+    reset.hidden=!selectedDetail
+    if(selectedDetail||todayOnly)records.open=true
+    $('#slots').replaceChildren(...items.map(slot=>{
     const section=el('article','');section.className='record stack'
     section.id='slot-'+slot.id
     section.tabIndex=-1
-    const stopped=availability.blocks.some(block=>Date.parse(slot.starts_at)<Date.parse(block.ends_at)&&
+    const stopped=(calendarOverview.week?.local_blocks??calendarAvailability.blocks).some(block=>Date.parse(slot.starts_at)<Date.parse(block.ends_at)&&
       Date.parse(slot.ends_at)>Date.parse(block.starts_at))
     section.append(el('strong',formatAppointment(slot,store.timezone)),
       el('p',(slot.method==='online'?'オンライン':'対面')+' · '+slot.channel_label+' · '+
@@ -259,8 +278,8 @@ async function show(){
     }
     if(slot.calendar_status)section.append(el('p','Googleカレンダー '+({queued:'反映待ち',synced:'反映済み',failed:'反映できませんでした'}[slot.calendar_status])+
       (slot.calendar_error?' · '+slot.calendar_error:'')))
-    else if(slot.booking_id&&availability.google.connected&&availability.google_enabled!==false){
-      section.append(el('p',availability.google_write_enabled&&availability.google_write_granted?'Googleカレンダー 未反映 · 予定の反映を再試行できます。':'Googleカレンダー 未反映 · 予約の自動登録を有効にしてください。'))
+    else if(slot.booking_id&&calendarAvailability.google.connected&&calendarAvailability.google_enabled!==false){
+      section.append(el('p',calendarAvailability.google_write_enabled&&calendarAvailability.google_write_granted?'Googleカレンダー 未反映 · 予定の反映を再試行できます。':'Googleカレンダー 未反映 · 予約の自動登録を有効にしてください。'))
     }
     if(!slot.line_disconnected_at&&Date.parse(slot.starts_at)>Date.now()&&(slot.published||(slot.method==='onsite'&&slot.in_hours&&!slot.holiday_status&&interviews_enabled))){
       const toggle=el('button',slot.published?'公開を停止':'公開する')
@@ -276,9 +295,72 @@ async function show(){
     }
     return section
   }))
-  if(!visible.length)$('#slots').append(el('p',todayOnly?'今日の予約はありません。':'面談枠はまだありません。'))
-  if(focusSlot)document.getElementById('slot-'+focusSlot)?.focus()
+    if(!items.length)$('#slots').append(el('p',todayOnly?'今日の予約はありません。':'この週に登録済みの面談枠はありません。'))
+  }
+  const revealRecords=(items)=>{
+    detailIds=items.map(s=>s.id);showRecords(items,true)
+    const first=document.getElementById('slot-'+items[0].id);first?.focus({preventScroll:true});records.scrollIntoView({block:'start',behavior:'smooth'})
+  }
+  reset.onclick=()=>{detailIds=null;activeCell=null;showRecords(visible);for(const b of $('#staff-week').querySelectorAll('[aria-pressed=true]'))b.setAttribute('aria-pressed','false')}
+  $('#staff-week').hidden=todayOnly
+  let navGeneration=0
+  const renderWeek=()=>drawStaffWeek($('#staff-week'),calendarOverview,calendarAvailability,{
+      selected:activeCell,
+      navigate:async week=>{
+        if(current!==requestNumber)return
+        const navigation=++navGeneration
+        activeCell=null;detailIds=null;focusSlot=null;records.open=false
+        for(const control of $('#staff-week').querySelectorAll('.staff-weekbar button'))control.disabled=true
+        $('#staff-week').setAttribute('aria-busy','true')
+        try{
+          const [next,latestAvailability]=await Promise.all([api(path(store)+'?'+new URLSearchParams({week})),api(availabilityPath)])
+          if(current!==requestNumber||navigation!==navGeneration)return
+          // A weekly lookup is read-only; preserve in-progress editor fields.
+          // Reload all settings only if another operator changed the saved hours.
+          currentWeek=next.week?.start??(week==='current'?mondayOf(next.today):week)
+          if(next.hours.revision!==hours.revision||next.interviews_enabled!==interviews_enabled||JSON.stringify(next.channels)!==JSON.stringify(channels)||JSON.stringify(next.hosts)!==JSON.stringify(hosts)){await show();notice('受付時間が更新されたため、最新の設定を表示しました。');return}
+          calendarOverview=next.week?next:{...next,week:{start:currentWeek,earliest:mondayOf(shiftDay(next.today,-90)),latest:mondayOf(shiftDay(next.today,90)),google_status:'not_required',google_busy:[]}}
+          calendarAvailability=latestAvailability;visible=next.slots
+          renderWeek();showRecords(visible)
+          const url=new URL(location.href);url.searchParams.set('week',currentWeek);history.replaceState(null,'',url)
+        }catch(e){if(current===requestNumber){notice(e.message);renderWeek()}}
+        finally{if(current===requestNumber)$('#staff-week').removeAttribute('aria-busy')}
+      },
+      create:(day,minute)=>{
+        activeCell={date:day,minute};detailIds=null;records.open=false;showRecords(visible)
+        if(form.hidden)return
+        date.value=day
+        if(Array.from(minutes.options).some(o=>o.value==='30'))minutes.value='30'
+        updateTimes();time.value=clockLabel(minute)
+        if(!time.value){notice('受付時間が変更されました。日時を選び直してください。');return}
+        const hint=$('#selected-slot-hint')
+        hint.textContent='選択中：'+day+' '+scheduleLabel(minute)+'（所要時間・会場を設定して登録）';hint.hidden=false
+        $('#single-slot-panel').scrollIntoView({block:'start',behavior:'smooth'});form.elements.instructions.focus({preventScroll:true})
+      },
+      batch:(first,last)=>{
+        if(batchForm.hidden||$('#slot-batch').hidden)return
+        const firstDay=first<today?today:first,lastDay=last>shiftDay(today,90)?shiftDay(today,90):last
+        batchForm.elements.repeat_forever.checked=false
+        batchForm.elements.first_day.value=firstDay;batchForm.elements.last_day.value=lastDay
+        batchForm.dispatchEvent(new Event('input',{bubbles:true}))
+        $('#slot-batch').scrollIntoView({block:'start',behavior:'smooth'})
+        batchForm.elements.channel.focus({preventScroll:true})
+      },
+      select:(items,info)=>{activeCell={date:info.date,minute:info.minute};revealRecords(items)},
+    })
+  if(!todayOnly)renderWeek()
+  else{records.open=true;detailIds=null;activeCell=null}
+  if(focusSlot){
+    const target=visible.find(s=>s.id===focusSlot)
+    if(target)revealRecords([target])
+    else{showRecords(visible);notice('指定された面談枠はこの店舗に表示できません。')}
+  }else if(detailIds?.length){
+    const items=visible.filter(s=>detailIds.includes(s.id))
+    if(items.length)showRecords(items,true)
+    else{detailIds=null;showRecords(visible)}
+  }else showRecords(visible)
   focusSlot=null
+  const clean=new URL(location.href);clean.searchParams.delete('slot');history.replaceState(null,'',clean)
 }
 let pendingKey,pendingInput
 form.onsubmit=async event=>{
@@ -294,9 +376,12 @@ form.onsubmit=async event=>{
       instructions:data.get('instructions'),published:data.get('published')==='on',host_id:data.get('host')||null}
     const fingerprint=JSON.stringify([store.id,settings])
     if(fingerprint!==pendingInput){pendingInput=fingerprint;pendingKey=crypto.randomUUID()}
-    await api(path(store)+'/slots','POST',settings,pendingKey)
+    const created=await api(path(store)+'/slots','POST',settings,pendingKey)
     if(selected.id===store.id){
       pendingInput=null
+      currentWeek=mondayOf(String(data.get('date')));focusSlot=created.id;detailIds=null;activeCell=null
+      $('#interviews-today').checked=false
+      const url=new URL(location.href);url.searchParams.delete('today');history.replaceState(null,'',url)
       form.reset()
       await show()
       if(selected.id===store.id)notice('面談枠を登録しました。')
@@ -326,13 +411,13 @@ try{
     history.replaceState(null,'',url)
   }
   storeNavigation()
-  $('#interviews-today').onchange=()=>show().catch(error=>notice(error.message))
+  $('#interviews-today').onchange=()=>{currentWeek='current';activeCell=null;detailIds=null;focusSlot=null;const url=new URL(location.href);if($('#interviews-today').checked)url.searchParams.set('today','1');else url.searchParams.delete('today');history.replaceState(null,'',url);show().catch(error=>notice(error.message))}
   $('#stores').onchange=async()=>{
     storeNavigation()
     const store=$('#stores').value
     form.reset()
     batchForm.reset()
-    pendingInput=null
+    pendingInput=null;currentWeek='current';activeCell=null;detailIds=null;focusSlot=null;$('#week-records').open=false
     notice('')
     try{await show()}catch(error){if($('#stores').value===store)notice(error.message)}
   }
