@@ -1,4 +1,6 @@
 import {richErrors} from './message-format.mjs'
+import {parseReportedAge} from '../interview/age-field.mjs'
+export {parseReportedAge}
 export const triggers = {
   follow:'友だち追加', form:'フォーム送信', consent:'明示同意', booking_created:'予約作成',
   booking_changed:'予約変更', booking_cancelled:'予約取消', visit:'来店登録',
@@ -13,14 +15,6 @@ export const liveTriggers = Object.freeze({
 export const kinds = { message:'メッセージ',wait:'待機',branch:'条件分岐',tag:'タグ更新',task:'担当タスク',end:'終了' }
 export const conditions = { booked:'予約がある',consent:'目的別の同意がある',adult:'20歳以上の確認済み',
   responded:'返信がある',tag:'タグを持つ',assigned:'担当がいる',age_min:'指定年齢以上（採用）',age_max:'指定年齢以下（採用）' }
-// Use an explicitly supplied whole-number age (never infer one from unrelated text).
-export function parseReportedAge(raw){
-  if(typeof raw!=='string'&&typeof raw!=='number')return null
-  const value=String(raw).normalize('NFKC').trim()
-  if(!/^\d{1,3}(?:\s*歳)?$/.test(value))return null
-  const age=Number(value.replace(/\s*歳$/,''))
-  return Number.isInteger(age)&&age>=1&&age<=120?age:null
-}
 export const validAgeThreshold=age=>Number.isInteger(age)&&age>=1&&age<=120
 export const isAgeCondition=condition=>['age_min','age_max'].includes(condition)
 export function ageConditionLabel(node,key){if(node?.condition==='age_min')return key==='yes'?`${node.minAge??'指定'}歳以上`:`${node.minAge??'指定'}歳未満・未回答`;if(node?.condition==='age_max')return key==='yes'?`${node.maxAge??'指定'}歳以下`:`${node.maxAge??'指定'}歳超・未回答`;return key==='yes'?'はい':'いいえ'}

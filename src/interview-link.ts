@@ -12,6 +12,8 @@ import type { WorkflowSubject } from './forms.js'
 import { rememberContact } from './rich-menus.js'
 import { queueService } from './service-delivery.js'
 import { recordSource } from './sources.js'
+import {readApplicantAge} from './recruitment-age.js'
+import {matchesIntakeAgeGate,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 
 // D2: トークン有効期限は24時間。D3: 引換後のセッション有効期限は2時間。
 export const LINK_TOKEN_TTL_SECONDS = 24 * 3600
@@ -63,7 +65,7 @@ async function createLinkToken(db: DB, cfg: Config, c: Channel, identity: {
 // action=interview_link、シナリオではシナリオ自体の purpose='recruitment' が担う）。
 // 2026-11-19 の実LINE検収で、兼用OAのシナリオ経路だけが発行できず送信が取り消される
 // 問題が判明したため、顧客リンク側のシナリオ経路（allowShared=true）と揃えた。
-export async function interviewLinkEligible(db: DB, c: Channel, generation: number, userKeyValue: string,
+export async function interviewLinkEligible(db: DB, cfg: Config, c: Channel, generation: number, userKeyValue: string,
   allowShared = false) {
   const purposeOk = c.purpose === 'recruitment' || (allowShared && c.purpose === 'shared')
   if (!purposeOk || c.stopped || generation !== c.generation) return false
@@ -78,6 +80,24 @@ export async function interviewLinkEligible(db: DB, c: Channel, generation: numb
   if (latest?.kind === 'unfollow') return false
   const location = await locationOf(db, c.store_id)
   if (location.stopped || location.tenant_stopped) return false
+  // A published chat intake requires an actual, unambiguous age response.
+  // Menu/keyword and automatic reissue paths must not bypass its age check.
+  // Existing confirmed appointments can always use their management links.
+  if(c.purpose==='recruitment'){
+    const {rows:[intake]}=await db.query<{form_id:string;age_gate:IntakeSettings['ageGate']|null}>(`SELECT form_id,live->'ageGate' AS age_gate
+      FROM recruitment_intake WHERE channel_id=$1 AND live IS NOT NULL`,[c.id])
+    if(intake){
+      const {rows:[contact]}=await db.query<{subject:string;booked:boolean}>(`SELECT w.subject,
+        EXISTS(SELECT 1 FROM interview_booking b JOIN interview_slot s ON s.id=b.slot_id WHERE b.channel_id=w.channel_id
+          AND b.applicant_key=w.subject AND b.status='confirmed' AND s.starts_at>now()) AS booked
+        FROM workflow_contact w WHERE w.channel_id=$1 AND w.user_key=$2 AND w.purpose='recruitment'`,[c.id,userKeyValue])
+      if(!contact)return false
+      if(!contact.booked){
+        const age=await readApplicantAge(db,cfg,{tenant_id:c.tenant_id,store_id:c.store_id,channel_id:c.id,applicant_key:contact.subject},intake.form_id)
+        if(age===null||intake.age_gate&&!matchesIntakeAgeGate(intake.age_gate,age))return false
+      }
+    }
+  }
   return true
 }
 

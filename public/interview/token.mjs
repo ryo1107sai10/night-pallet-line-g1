@@ -1,6 +1,6 @@
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import { mountInterview } from './calendar.mjs'
-import { isAgeSelectField, populateAgeSelect } from './age-field.mjs'
+import { isAgeInputField, parseReportedAge } from './age-field.mjs?v=age-text-20261203'
 
 // 面談予約ページ（固有トークン方式）: URLの t を引換APIでセッションに交換してから
 // カレンダー・フォーム・通知UIを開く。
@@ -115,8 +115,13 @@ async function showWorkflowForm() {
   for (const field of page.fields) {
     const label = item('label', field.label + (field.required ? '（必須）' : ''))
     let control
-    if (isAgeSelectField(field)) {
-      control = populateAgeSelect(item('select'))
+    if (isAgeInputField(field)) {
+      control = item('input')
+      control.type = 'text'
+      control.maxLength = 200
+      control.placeholder = '例：25歳、２５さい'
+      control.autocomplete = 'off'
+      control.addEventListener('input',()=>control.setCustomValidity(''))
     } else if (field.kind === 'choice') {
       const select = item('select')
       select.add(new Option('選択してください', ''))
@@ -146,6 +151,18 @@ async function showWorkflowForm() {
   application.onsubmit = guarded(async () => {
     const answers = Object.fromEntries(new FormData(application))
     try {
+      for(const field of published.fields){
+        if(!isAgeInputField(field)||!answers[field.key]&&!field.required)continue
+        const age=parseReportedAge(answers[field.key])
+        if(age===null){
+          const control=application.elements.namedItem(field.key)
+          control.setCustomValidity('現在のご年齢を入力してください（例：25歳）。')
+          control.reportValidity()
+          result.textContent='現在のご年齢を入力してください（例：25歳）。'
+          return
+        }
+        answers[field.key]=String(age)
+      }
       await request('/form', 'POST', { form: published.id, revision: published.revision, answers })
       const success = item('p', '回答を送信しました。')
       success.setAttribute('role', 'status')

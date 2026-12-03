@@ -1,6 +1,7 @@
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {localInstant} from '../studio/engine.mjs'
+import {isAgeInputField} from '../interview/age-field.mjs?v=age-text-20261203'
 
 scopeWorkspaceLinks()
 
@@ -90,7 +91,7 @@ let tagFilters={include:[],exclude:[],match:'all',page:1,store:null}
 
 function formEditor(root,data,path,refresh,use){
   root.append(el('h2',use==='recruitment'?'応募フォーム':'回答フォーム'))
-  if(use==='recruitment')root.append(el('p','質問名が「年齢」または「ご年齢」の入力欄は、応募者側で年齢のプルダウンになります。','muted'))
+  if(use==='recruitment')root.append(el('p','質問名が「年齢」または「ご年齢」の欄は自由入力になります。数字・25歳・２５さいなどを自動で数値に変換します。','muted'))
   if(!data.channels.length){root.append(el('p','先にこの用途の公式LINEを登録してください。'));return}
   const picker=field('公式LINE','channel','',data.channels.find(c=>c.id===initialQuery.get('channel'))?.id??data.channels[0].id,channelOptions(data.channels))
   const choice=picker.querySelector('select');choice.id='guide-form-channel'
@@ -111,27 +112,33 @@ function formEditor(root,data,path,refresh,use){
         const identity=field('選考台帳に応募者名として表示','identity','checkbox',entry.applicant_name)
         const identityInput=identity.querySelector('input')
         const options=field('選択肢を1行ずつ入力','options','textarea',entry.options.join('\n'))
+        const ageHint=el('p','年齢は自由入力（数字・歳・才・さい等に対応）','muted')
+        const appearance=()=>{
+          const age=use==='recruitment'&&isAgeInputField(entry)
+          kind.hidden=age
+          ageHint.hidden=!age
+          options.hidden=age||entry.kind!=='choice'
+          identity.hidden=age||entry.kind!=='text'||use!=='recruitment'
+        }
         label.querySelector('input').required=true
         label.querySelector('input').maxLength=100
-        label.querySelector('input').oninput=e=>entry.label=e.target.value
+        label.querySelector('input').oninput=e=>{entry.label=e.target.value;appearance()}
         required.querySelector('input').onchange=e=>entry.required=e.target.checked
         kind.querySelector('select').onchange=e=>{
           entry.kind=e.target.value
-          options.hidden=entry.kind!=='choice'
-          identity.hidden=entry.kind!=='text'||use!=='recruitment'
+          appearance()
           if(identity.hidden){entry.applicant_name=false;identityInput.checked=false}
         }
-        identity.hidden=entry.kind!=='text'||use!=='recruitment'
+        appearance()
         identityInput.onchange=e=>{
           if(e.target.checked)for(const item of draft)item.applicant_name=false
           entry.applicant_name=e.target.checked
           drawFields()
         }
         options.querySelector('textarea').oninput=e=>entry.options=e.target.value.split('\n')
-        options.hidden=entry.kind!=='choice'
         const remove=button('質問を削除',()=>{draft.splice(index,1);drawFields()})
         remove.disabled=draft.length===1
-        section.append(label,kind,required,identity,options,remove)
+        section.append(label,kind,ageHint,required,identity,options,remove)
         return section
       }))
       const add=button('質問を追加',()=>{draft.push(blankField());drawFields()})
@@ -145,7 +152,7 @@ function formEditor(root,data,path,refresh,use){
       field('LINE内で公開する','published','checkbox',existing?.published)],'フォームを保存',async (values,key)=>{
       await api(path+'/forms','PUT',{id:existing?.id,channel:choice.value,revision:existing?.revision??0,title:values.title,
         description:values.description,published:values.published==='on',
-        fields:draft.map(entry=>({...entry,options:entry.kind==='choice'?entry.options.map(option=>option.trim()).filter(Boolean):[]}))},key)
+        fields:draft.map(entry=>use==='recruitment'&&isAgeInputField(entry)?{...entry,kind:'text',options:[],applicant_name:false}:({...entry,options:entry.kind==='choice'?entry.options.map(option=>option.trim()).filter(Boolean):[]}))},key)
       await refresh('フォームを保存しました。')
     })
     editor.replaceChildren(node)
@@ -178,8 +185,22 @@ function answersPanel(root,answers,store){
   if(!answers.length)root.append(el('p','回答はまだありません。'))
 }
 
-function recruitment(root,records,store,path,refresh){
+function recruitment(root,records,store,path,refresh,reviews=[]){
   root.append(el('h2','応募・選考管理'))
+  const review=el('section',null,'record')
+  review.append(el('h3','年齢の担当者確認（'+reviews.length+'件）'),el('p','年齢を2回確認できなかった応募者です。自動で予約URLは送りません。LINEのトークを確認してから、必要な場合は再入力を依頼してください。','muted'))
+  for(const entry of reviews){
+    const row=el('article',null,'tag-subject')
+    row.append(el('h4',entry.name),el('p',entry.channel_label+' · '+dateLabel(entry.received_at,store.timezone)),el('p','再入力依頼期限：'+dateLabel(entry.expires_at,store.timezone),'muted'))
+    row.append(button('年齢の再入力を依頼',async()=>{
+      if(!confirm('この応募者に年齢の再入力を依頼するLINEを1通送信しますか？'))return
+      await api('/stores/'+store.id+'/recruitment-intake/age-reviews/'+entry.id+'/resume','POST',{revision:entry.revision})
+      await refresh('年齢の再入力を依頼しました。')
+    }))
+    review.append(row)
+  }
+  if(!reviews.length)review.append(el('p','現在、確認が必要な応募者はいません。','muted'))
+  root.append(review)
   for(const entry of records){
     const row=el('article',null,'record')
     row.append(el('h3',entry.applicant_name??('応募者 '+entry.id.slice(0,8))),
@@ -808,7 +829,11 @@ async function render(){
   if(key==='forms')formEditor(panel,data,path,refresh,use)
   if(key==='responses')answersPanel(panel,data,store)
   if(key==='tags')tagManager(panel,data,store,path+'/tags',refresh)
-  if(key==='recruitment')recruitment(panel,data,store,base+'/recruitment',refresh)
+  if(key==='recruitment'){
+    const reviews=await api(base+'/recruitment-intake/age-reviews')
+    if(marker!==view)return
+    recruitment(panel,data,store,base+'/recruitment',refresh,reviews)
+  }
   if(key==='sources')sources(panel,data,path,refresh,use)
   if(key==='campaigns')campaigns(panel,data,store,base+'/campaigns',refresh)
   if(key==='rich-menus')richMenus(panel,data,path,refresh,use)

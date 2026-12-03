@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,intakeAgeMenu,isIntakeAgeSelection,selectedIntakeAge,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,isIntakeAgeSelection,intakeAgeRetry,intakeAgeReview,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
 import {audit,automationForScopedStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {channel,channelReady,type Channel} from './line.js'
@@ -132,16 +132,50 @@ export async function intakeDispatchReady(db:DB,c:Channel,cfg:Config,userKey:str
 }
 // Keep the entry source with temporary, encrypted run progress. Legacy run
 // boxes contained only answers, so continue reading that shape as well.
-type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>;ageGroup?:string}
+type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>;ageFailures?:number}
 function runProgress(cfg:Config,run:Run|undefined):RunProgress{
   if(!run?.answers_box)return {entry:'basic',answers:{}}
   const value=JSON.parse(unseal(cfg,'intake-run:'+run.id,run.answers_box))
-  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers,ageGroup:intakeAgeMenu(value.ageGroup).group}
+  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers,ageFailures:value.ageFailures===1||value.ageFailures===2?value.ageFailures:0}
   return {entry:'basic',answers:value}
 }
 const sealProgress=(cfg:Config,id:string,progress:RunProgress)=>seal(cfg,'intake-run:'+id,JSON.stringify(progress))
-// Only current, applicant-specific run progress determines which buttons to send.
-export const intakeAgePromptMenu=(cfg:Config,run:Run)=>intakeAgeMenu(runProgress(cfg,run).ageGroup)
+// Explicit review queue, separate from completed applications. No fake form
+// submission or age value is created when a reply is ambiguous.
+export async function listIntakeAgeReviews(db:DB,cfg:Config,actor:Actor,store:string){
+  actorCheck(actor)
+  const {rows}=await db.query<Run&{label:string}>(`SELECT r.*,c.label FROM recruitment_intake_run r
+    JOIN channel c ON (c.tenant_id,c.store_id,c.id)=(r.tenant_id,r.store_id,r.channel_id)
+    JOIN recruitment_intake i ON i.channel_id=r.channel_id AND i.live_revision=r.config_revision
+    WHERE r.store_id=$1 AND r.stage='age_review' AND r.expires_at>now() AND c.disconnected_at IS NULL
+      AND r.generation=c.generation AND i.live IS NOT NULL ORDER BY r.last_at DESC LIMIT 100`,[store])
+  return rows.map(run=>({id:run.id,revision:run.step,channel_label:run.label,name:runProgress(cfg,run).answers.name??'応募者',
+    received_at:run.last_at,expires_at:run.expires_at}))
+}
+export const intakeAgeResumeInput=z.strictObject({revision:z.int().min(1)})
+export async function resumeIntakeAgeReview(db:DB,cfg:Config,actor:Actor,store:string,id:string,input:z.infer<typeof intakeAgeResumeInput>){
+  actorCheck(actor);await lockDispatch(db,actor.tenant_id)
+  const {rows:[run]}=await db.query<Run&{user_key:string}>(`SELECT r.*,w.user_key FROM recruitment_intake_run r
+    JOIN workflow_contact w ON w.channel_id=r.channel_id AND w.subject=r.applicant_key AND w.purpose='recruitment'
+    WHERE r.id=$1 AND r.store_id=$2 AND r.stage='age_review' AND r.expires_at>now() FOR UPDATE OF r`,[id,store])
+  if(!run)throw missing()
+  if(run.step!==input.revision)throw conflict()
+  const c=await forStore(db,store,run.channel_id),row=await activeIntake(db,c)
+  if(!row||run.generation!==c.generation||run.config_revision!==row.live_revision||!await intakeDispatchReady(db,c,cfg,run.user_key))
+    throw new Fault(409,'INTAKE_REVIEW_UNAVAILABLE','自動配信・担当者対応・LINEの状態を確認してください。')
+  const {rows:[relationship]}=await db.query<{following:boolean;stopped:boolean}>(`SELECT
+    coalesce((SELECT following FROM channel_relationship WHERE channel_id=$1 AND user_key=$2),false) AS following,
+    EXISTS(SELECT 1 FROM webhook_event e WHERE e.channel_id=$1 AND e.user_key=$2 AND e.stop_signal='all'
+      AND e.occurred_at>=coalesce((SELECT notices_changed_at FROM workflow_contact WHERE channel_id=$1 AND purpose='recruitment' AND subject=$3),'-infinity')) AS stopped`,
+  [c.id,run.user_key,run.applicant_key])
+  if(!relationship.following||relationship.stopped)throw new Fault(409,'INTAKE_REVIEW_UNAVAILABLE','LINEの友だち状態・全配信停止をご確認ください。')
+  const progress=runProgress(cfg,run);progress.ageFailures=0
+  const {rows:[updated]}=await db.query<Run>(`UPDATE recruitment_intake_run SET stage='age',step=step+1,answers_box=$2,last_at=now()
+    WHERE id=$1 RETURNING *`,[run.id,sealProgress(cfg,run.id,progress)])
+  await prompt(db,cfg,{tenant_id:c.tenant_id,store_id:c.store_id,channel_id:c.id,purpose:'recruitment',subject:run.applicant_key},updated,intakeAgeRetry)
+  await audit(db,actor.tenant_id,store,actor.id,'intake.age_review_resumed',run.id)
+  return {channel:c.id}
+}
 export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
   if(c.purpose!=='recruitment'||!event.user_key||c.generation!==event.generation)return
   // Stop/delete pending answers regardless of whether the template is still active.
@@ -200,7 +234,7 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
     await prompt(db,cfg,identity,run,stage==='invited'?intakeVariable(entry==='refollow'?unblock.greeting:row.live.greeting,{store:(await locationOf(db,c.store_id)).name}):consentPrompt)
     return
   }
-  if(!run||run.generation!==c.generation||run.config_revision!==row.live_revision||+run.expires_at<=Date.now()||['complete','cancelled','invited'].includes(run.stage))return
+  if(!run||run.generation!==c.generation||run.config_revision!==row.live_revision||+run.expires_at<=Date.now()||['complete','cancelled','invited','age_review'].includes(run.stage))return
   const {rowCount}=await db.query(`SELECT 1 FROM service_delivery WHERE channel_id=$1 AND subject=$2 AND kind='intake_prompt'
     AND object_id=$3 AND object_revision=$4 AND status='accepted' AND first_attempt_at<=$5`,[c.id,subject,run.id,run.step,event.occurred_at])
   if(!rowCount)return
@@ -212,21 +246,25 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
     await db.query('UPDATE workflow_contact SET notices=$3,notices_changed_at=clock_timestamp() WHERE channel_id=$1 AND purpose=\'recruitment\' AND subject=$2',
       [c.id,subject,phrase==='通知ありで応募'])
     if(submitted){
-      const age=row.live.ageGate?await readApplicantAge(db,cfg,{...identity,applicant_key:subject},row.form_id):null
+      const age=await readApplicantAge(db,cfg,{...identity,applicant_key:subject},row.form_id)
       stage='complete'
-      if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
+      if(age===null)body=intakeAgeReview
+      else if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
       else{const link=await issueInterviewLinkToken(db,cfg,c,user);body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url}
     }else{stage='name';body=messages.name}
   }else{
     if((phrase&&keywords.includes(phrase))||(stage!=='age'&&isIntakeAgeSelection(phrase)))return
-    const selection=stage==='age'?selectedIntakeAge(phrase,progress.ageGroup):null
-    const answer=selection?.age??normalizeAnswer(stage,phrase)
-    if(selection?.group){
-      // Selecting a range only changes the menu; never records an age or
-      // issues a reservation link until an exact age is received.
-      progress.ageGroup=selection.group
-      body='ご年齢を選択してください。'
-    }else if(!answer){body=stage==='age'?'表示された年齢のボタンを選ぶか、数字のみで入力してください。例：25':'80文字以内で回答してください。'}
+    const answer=normalizeAnswer(stage,stage==='age'&&isIntakeAgeSelection(phrase)?phrase!.slice('年齢選択：'.length):phrase)
+    if(!answer){
+      if(stage==='age'){
+        // A legacy range/back button is not valid, but switching from the old
+        // UI isn't a failed attempt. Request free entry without a penalty.
+        if(!isIntakeAgeSelection(phrase))progress.ageFailures=(progress.ageFailures??0)+1
+        if((progress.ageFailures??0)>=2){stage='age_review';body=intakeAgeReview
+          await audit(db,c.tenant_id,c.store_id,null,'intake.age_review',run.id)
+        }else body=intakeAgeRetry
+      }else body='80文字以内で回答してください。'
+    }
     else{
       answers[stage]=answer
       if(stage==='name'){stage='station';body=messages.station}

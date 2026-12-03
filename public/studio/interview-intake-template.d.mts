@@ -10,9 +10,8 @@ export function normalizeAnswer(stage:string,raw:unknown):string|null
 export function validIntakeAgeGate(gate:unknown):boolean
 export function matchesIntakeAgeGate(gate:unknown,age:unknown):boolean
 export function intakeAgeLabel(gate:{minAge?:number;maxAge?:number}):string
-export type IntakeAgeChoice={label:string;text:string;group?:string;age?:string}
-export type IntakeAgeMenu={group:string;hint:string;options:IntakeAgeChoice[]}
-export function intakeAgeMenu(group?:string):IntakeAgeMenu
 export function isIntakeAgeSelection(phrase:unknown):boolean
-export function selectedIntakeAge(phrase:unknown,group?:string):IntakeAgeChoice|null
-export function intakeAgePath(age:unknown):{menu:IntakeAgeMenu;choice:IntakeAgeChoice}[]
+export const intakeFreeAgeHint:string
+export function intakeAgeQuestion(body:string):string
+export const intakeAgeRetry:string
+export const intakeAgeReview:string

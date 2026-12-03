@@ -145,7 +145,7 @@ async function tryIssueInterviewLink(db: DB,cfg:Config,c:Awaited<ReturnType<type
   event_id:string;generation:number;user_key:string|null;recipient_box:string|null;source_id:string|null
 }) {
   if (!event.user_key) return
-  if (!await interviewLinkEligible(db,c,event.generation,event.user_key,true)) return
+  if (!await interviewLinkEligible(db,cfg,c,event.generation,event.user_key,true)) return
   const user=unseal(cfg,'webhook:'+c.id+':'+event.event_id,event.recipient_box!)
   await issueInterviewLink(db,cfg,c,user,event.source_id ?? undefined)
 }
@@ -170,7 +170,7 @@ async function resolveScenarioInterviewLink(db: DB,cfg:Config,c:Awaited<ReturnTy
   if (!job.scenario_id) return null
   const {rows:[sc]}=await db.query<{graph:{purpose?:string}}>('SELECT graph FROM scenario WHERE id=$1',[job.scenario_id])
   if (sc?.graph?.purpose!=='recruitment') return null
-  if (!await interviewLinkEligible(db,c,job.generation,userKey(cfg,c,user),true)) return null
+  if (!await interviewLinkEligible(db,cfg,c,job.generation,userKey(cfg,c,user),true)) return null
   const link=await issueInterviewLinkToken(db,cfg,c,user)
   await audit(db,c.tenant_id,c.store_id,null,'interview_link.issue',link.id,null,
     {channel_id:c.id,source:'scenario_test',scenario_id:job.scenario_id})
@@ -199,7 +199,7 @@ async function sourceTestMessage(db:DB,cfg:Config,c:Awaited<ReturnType<typeof ch
   const key=userKey(cfg,c,user)
   const {rowCount}=await db.query(`SELECT 1 FROM tester t JOIN workflow_source w ON w.id=$3 AND w.channel_id=t.channel_id AND w.store_id=t.store_id AND w.purpose='recruitment'
     JOIN store s ON s.id=w.store_id WHERE ${sourceTestProof} AND t.id=$4 AND t.user_key=$5 AND w.active AND s.sources_enabled`,[c.id,c.generation,job.source_id,job.tester_id,key])
-  if(!rowCount||!await automaticRelationshipReady(db,c,key)||!await interviewLinkEligible(db,c,job.generation,key))return null
+  if(!rowCount||!await automaticRelationshipReady(db,c,key)||!await interviewLinkEligible(db,cfg,c,job.generation,key))return null
   if(job.test_body)return unseal(cfg,'test-body:'+job.id,job.test_body)
   const link=await issueInterviewLinkToken(db,cfg,c,user,job.source_id)
   const body='【Night PRO LINE 流入経路テスト】\nこれは検証専用です。リンクを開くと流入分析に記録されます（来店不要）。\n'+link.url

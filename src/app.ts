@@ -8,7 +8,7 @@ import {piyomaruInfo,configurePiyomaru,askPiyomaru,createPiyomaruJob,readPiyomar
 import {createPiyomaruMediaSource} from './piyomaru-library.js'
 import {createMaterialStorage,createMaterialDraft,materialAsset,materialHistory,materialDraftInput,materialPublishInput,publishMaterial,uploadMaterialChunk} from './piyomaru-materials.js'
 import {acceptanceInput,masterHealth,platformHealth,probeStore,recordStoreAcceptance} from './store-health.js'
-import {intakeList,intakeView,saveIntake,changeIntake,intakeSaveInput,intakeActionInput} from './recruitment-intake.js'
+import {intakeList,intakeView,saveIntake,changeIntake,intakeSaveInput,intakeActionInput,listIntakeAgeReviews,resumeIntakeAgeReview,intakeAgeResumeInput} from './recruitment-intake.js'
 import { agencyMasterDetails, inviteAgencyPair, extendAgencyPair, approveAgencyPairCandidate, confirmAgencyPair, cancelAgencyPair, authenticatePlatformWorkspace, enterPlatformTenant, inviteAgencyMaster, platformPrincipal, platformSession, platformTenants, platformWorkspace, promoteAgencyMaster, removeAgencyMaster, requireSupervisor } from './platform.js'
 import { publishTour, readTours, tourId, tourInput } from './tours.js'
 import { completeSupervisorHandoff, handoffCompletion, handoffSetup, readSupervisorHandoff, supervisorHandoffPath } from './supervisor-handoff.js'
@@ -759,6 +759,17 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     await interviewAccess(db,actor,store)
     return intakeList(db,actor,store)
   }))
+  api.get('/stores/:store/recruitment-intake/age-reviews',interviewStaff((db,actor,req)=>
+    listIntakeAgeReviews(db,cfg,actor,idOf(req,'store'))))
+  api.post('/stores/:store/recruitment-intake/age-reviews/:run/resume',async(req,res)=>{
+    const store=idOf(req,'store')
+    const {channel}=await staffAction(req,async(db,actor)=>{
+      await interviewAccess(db,actor,store)
+      return resumeIntakeAgeReview(db,cfg,actor,store,idOf(req,'run'),intakeAgeResumeInput.parse(req.body))
+    })
+    await wakeLine(store,channel,'applicant')
+    res.json({saved:true})
+  })
   api.get('/stores/:store/recruitment-intake/:channel',staff(async(db,actor,req)=>{
     const store=idOf(req,'store')
     await interviewAccess(db,actor,store)

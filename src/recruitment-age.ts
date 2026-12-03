@@ -1,5 +1,4 @@
-import {parseReportedAge} from '../public/studio/engine.mjs'
-import {isAgeLabel} from '../public/interview/age-field.mjs'
+import {parseReportedAge,isAgeLabel} from '../public/interview/age-field.mjs'
 import {unseal,type Config,type DB} from './core.js'
 
 // Inspect only this applicant's own encrypted recruitment form responses for this

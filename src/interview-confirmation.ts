@@ -17,10 +17,10 @@ async function restriction(db:DB,a:Applicant){
   const {rows:[r]}=await db.query<{blocked_at:Date|null}>('SELECT blocked_at FROM interview_abuse_control WHERE channel_id=$1 AND applicant_key=$2',[a.channel_id,a.applicant_key])
   return !!r?.blocked_at
 }
-async function validLink(db:DB,a:Applicant, c:Channel){
+async function validLink(db:DB,cfg:Config,a:Applicant, c:Channel){
   const {rows:[link]}=await db.query<{user_key:string;booking_id:string|null}>(`SELECT user_key,booking_id FROM interview_link_token
     WHERE token_hash=$1 AND channel_id=$2 AND applicant_key=$3 AND generation=$4 AND revoked_at IS NULL AND used_at IS NULL AND expires_at>now()`,[a.link_token_hash,c.id,a.applicant_key,c.generation])
-  if(!link||!await interviewLinkEligible(db,c,c.generation,link.user_key,true))throw unavailable()
+  if(!link||!await interviewLinkEligible(db,cfg,c,c.generation,link.user_key,true))throw unavailable()
   return link
 }
 async function timeLabel(db:DB,a:Applicant,p:Payload){
@@ -37,7 +37,7 @@ async function timeLabel(db:DB,a:Applicant,p:Payload){
 }
 export async function requestInterviewAction(db:DB,cfg:Config,a:Applicant,p:Payload){
   const c=await channel(db,a.channel_id)
-  const link=await validLink(db,a,c)
+  const link=await validLink(db,cfg,a,c)
   if(p.action!=='cancel'&&await restriction(db,a))throw blocked()
   const when=await timeLabel(db,a,p)
   const ref=link.booking_id
@@ -92,7 +92,7 @@ export async function handleInterviewAction(db:DB,cfg:Config,c:Channel,event:{ge
   else{
     await db.query('SAVEPOINT interview_action')
     try{
-      const link=await validLink(db,r,c)
+      const link=await validLink(db,cfg,r,c)
       if(link.user_key!==event.user_key)throw unavailable()
       const p=JSON.parse(unseal(cfg,'interview-request:'+r.id,r.payload_box)) as Payload
       if(p.action!=='cancel'&&await restriction(db,r))throw blocked()

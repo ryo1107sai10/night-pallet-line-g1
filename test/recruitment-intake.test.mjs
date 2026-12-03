@@ -14,7 +14,7 @@ import {keyed,poolFor,scope,tx,seal,unseal} from '../dist/core.js'
 import {bootstrap,migrate} from '../dist/setup.js'
 import {LineAPI} from '../dist/line.js'
 import {workOnce} from '../dist/jobs.js'
-import {intakeTemplate,normalizeAnswer,unblockSettings,intakeAgeMenu,intakeAgePath,selectedIntakeAge} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,normalizeAnswer,unblockSettings,intakeAgeRetry,intakeAgeReview} from '../public/studio/interview-intake-template.mjs'
 
 const origin='https://example.test',cfg={origin,master:randomBytes(32),external:true,automation:true}
 const bot='U'+'1'.repeat(32),user='U'+'2'.repeat(32),other='U'+'3'.repeat(32)
@@ -48,15 +48,6 @@ async function inbound(who,type,text,eventId=randomUUID(),follow){
   const response=await fetch(base+'/api/v1/webhooks/line/'+connection,{method:'POST',headers:{'Content-Type':'application/json','X-Line-Signature':createHmac('sha256',lineSecret).update(raw).digest('base64')},body:raw})
   assert.equal(response.status,200)
   await worker()
-}
-const ageChoices=who=>latest(who).quickReply.items.map(item=>item.action)
-async function chooseAge(who,label,eventId=randomUUID()){
-  const actions=ageChoices(who)
-  assert.ok(actions.length<=13,'LINE quick-reply limit')
-  const selected=actions.find(a=>a.label===label)
-  assert.ok(selected,'Displayed choice: '+label)
-  assert.equal(selected.type,'message')
-  await inbound(who,'message',selected.text,eventId)
 }
 before(async()=>{
   const probe=createServer().listen(0,'127.0.0.1')
@@ -118,7 +109,7 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   await inbound(user,'message','架空駅')
   assert.match(latest(user).text,/ご年齢/)
   assert.ok(!latest(user).text.includes(origin+'/age/'+connection))
-  assert.deepEqual(ageChoices(user).map(a=>a.label),['17歳以下','18〜24歳','25〜29歳','30〜39歳','40歳以上'])
+  assert.equal(latest(user).quickReply,undefined,'年齢質問は選択ボタンなし')
   // Previously issued URLs and legacy in-flight encrypted answers remain valid.
   const picker=await fetch(base+'/age/'+connection)
   assert.equal(picker.status,200)
@@ -128,20 +119,11 @@ test('匿名テンプレートの下書き・公開、LINEで一問ずつ回答�
   const run=(await read('SELECT id,stage FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2',[connection,keyed(cfg,'interview:'+connection+':'+user)])).rows[0]
   assert.equal(run.stage,'age','選択ページを開くだけでは回答を記録しない')
   await read('UPDATE recruitment_intake_run SET answers_box=$2 WHERE id=$1',[run.id,seal(cfg,'intake-run:'+run.id,JSON.stringify({name:'架空応募者',station:'架空駅'}))])
-  await inbound(user,'message','二十五歳')
-  assert.match(latest(user).text,/数字のみ/)
-  const rangeEvent=randomUUID()
-  await chooseAge(user,'25〜29歳',rangeEvent)
-  assert.deepEqual(ageChoices(user).map(a=>a.label),['25歳','26歳','27歳','28歳','29歳','年齢層に戻る'])
-  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,0,'Selecting a group must not submit the application')
-  const afterRange=sent(user).length
-  await inbound(user,'message','年齢選択：25〜29歳',rangeEvent)
-  assert.equal(sent(user).length,afterRange,'Group redelivery must not send twice')
-  await inbound(user,'message','年齢選択：18歳')
-  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,0,'A button from a different age group is not accepted')
-  await chooseAge(user,'年齢層に戻る')
-  await chooseAge(user,'25〜29歳')
-  await chooseAge(user,'25歳')
+  // Old range buttons do not submit an age or consume the retry budget.
+  await inbound(user,'message','年齢選択：25〜29歳')
+  assert.ok(latest(user).text.startsWith(intakeAgeRetry))
+  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,0)
+  await inbound(user,'message','２５さいです！')
   assert.match(latest(user).text,/架空応募者さま/)
   const token=latest(user).text.match(/\?t=([A-Za-z0-9_-]{43})/)?.[1]
   assert.ok(token)
@@ -212,8 +194,8 @@ test('ブロック解除は共通の型で再開し、専用文面・OFF・明�
   await inbound(customUser,'unfollow');await release(customUser,randomUUID(),false);assert.match(latest(customUser).text,/再開のご案内/,'フラグが不正確でも直前のブロック履歴で解除を識別する')
   await inbound(customUser,'message','応募する');await inbound(customUser,'message','通知なしで応募');assert.equal(latest(customUser).text,customized.unblock.name)
   await inbound(customUser,'message','架空応募者復帰');assert.equal(latest(customUser).text,customized.unblock.station)
-  await inbound(customUser,'message','架空駅');assert.ok(latest(customUser).text.startsWith(customized.unblock.age));assert.equal(ageChoices(customUser)[2].label,'25〜29歳')
-  await chooseAge(customUser,'25〜29歳');await chooseAge(customUser,'25歳');assert.match(latest(customUser).text,/再開用の予約/);assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,count+1)
+  await inbound(customUser,'message','架空駅');assert.ok(latest(customUser).text.startsWith(customized.unblock.age));assert.equal(latest(customUser).quickReply,undefined)
+  await inbound(customUser,'message','二十五才です！');assert.match(latest(customUser).text,/再開用の予約/);assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response')).rows[0].n,count+1)
   await inbound(stoppedUser,'follow');await inbound(stoppedUser,'message','全配信停止');const stoppedCount=sent(stoppedUser).length
   await inbound(stoppedUser,'unfollow');await release(stoppedUser);assert.equal(sent(stoppedUser).length,stoppedCount,'明示的な全配信停止を解除だけで変更しない')
   await saveAndPublish({...customized,unblock:{...customized.unblock,mode:'off'}})
@@ -221,27 +203,12 @@ test('ブロック解除は共通の型で再開し、専用文面・OFF・明�
   await inbound(offUser,'message','応募する');assert.match(latest(offUser).text,/応募に必要な情報/,'OFFでも本人からの応募は妨げない')
 })
 
-test('年齢は数値形式だけ検証し、回答者の氏名・最寄駅は原文のまま扱う',()=>{
+test('年齢は表記揺れを認識し、回答者の氏名・最寄駅は原文のまま扱う',()=>{
   assert.equal(normalizeAnswer('age','２５'),'25')
-  assert.equal(normalizeAnswer('age','25歳'),null)
+  assert.equal(normalizeAnswer('age','25歳'),'25')
   assert.equal(normalizeAnswer('age','121'),null)
   assert.equal(normalizeAnswer('name','髙橋'),'髙橋')
   assert.equal(normalizeAnswer('station',''),null)
-})
-
-test('年齢選択メニューは全120年齢をカバーし、各メッセージはLINEの13ボタン制限内',()=>{
-  for(let age=1;age<=120;age++){
-    const path=intakeAgePath(age)
-    assert.ok(path.length>=2&&path.length<=3)
-    for(const {menu,choice} of path){
-      assert.ok(menu.options.length<=13)
-      assert.ok(menu.options.every(a=>a.label.length<=20&&a.text.length<=300))
-      assert.equal(selectedIntakeAge(choice.text,menu.group)?.label,choice.label)
-    }
-    assert.equal(path.at(-1).choice.age,String(age))
-  }
-  assert.equal(intakeAgeMenu('unknown').group,'root')
-  assert.equal(selectedIntakeAge('年齢選択：25歳','18-24'),null)
 })
 
 test('面談までの基本型は年齢条件を満たす場合だけ予約URLを案内し、再応募でも条件未満を担当確認にする',async()=>{
@@ -252,8 +219,7 @@ test('面談までの基本型は年齢条件を満たす場合だけ予約URL�
   const under='U'+'8'.repeat(32),boundary='U'+'9'.repeat(32)
   for(const [who,age] of [[under,'19'],[boundary,'２０']]){
     await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅')
-    if(who===under){await chooseAge(who,'18〜24歳');await chooseAge(who,'19歳')}
-    else await inbound(who,'message',age) // legacy numeric input is still supported
+    await inbound(who,'message',who===under?'十九才です':age)
   }
   assert.equal(latest(under).text,settings.ageGate.holdMessage);assert.doesNotMatch(latest(under).text,/\/reserve\//)
   assert.match(latest(boundary).text,/\/reserve\//)
@@ -269,9 +235,51 @@ test('LINEトーク型の上限年齢と範囲指定を検証し、ブロック�
   const boundary='U'+randomUUID().replaceAll('-',''),over='U'+randomUUID().replaceAll('-','')
   for(const [who,age] of [[boundary,'30'],[over,'31']]){
     await inbound(who,'follow');await inbound(who,'message','応募する');await inbound(who,'message','通知ありで応募');await inbound(who,'message','架空応募者');await inbound(who,'message','架空駅')
-    await chooseAge(who,'30〜39歳');await chooseAge(who,age+'歳')
+    await inbound(who,'message',age+'サイです！')
   }
   assert.match(latest(boundary).text,/\/reserve\//)
   assert.equal(latest(over).text,settings.ageGate.holdMessage)
+  const holdCount=sent(over).length;await inbound(over,'message','面談予約');assert.equal(sent(over).length,holdCount)
   await inbound(over,'unfollow');await inbound(over,'follow',undefined,randomUUID(),{isUnblocked:true});await inbound(over,'message','応募する');await inbound(over,'message','通知ありで応募');assert.equal(latest(over).text,settings.ageGate.holdMessage)
+})
+
+
+test('二度の曖昧な入力を担当者確認に保留し、予約を発行せず管理者が再入力を依頼できる',async()=>{
+  const who='U'+randomUUID().replaceAll('-','')
+  const root=url+'/age-reviews'
+  const subject=keyed(cfg,'interview:'+connection+':'+who)
+  const bookingLinks=async()=>Number((await read('SELECT count(*)::int AS n FROM interview_link_token WHERE channel_id=$1 AND applicant_key=$2',[connection,subject])).rows[0].n)
+  for(const [type,value] of [['follow',undefined],['message','応募する'],['message','通知ありで応募'],['message','架空確認者'],['message','架空駅']])await inbound(who,type,value)
+  assert.equal(latest(who).quickReply,undefined)
+  await inbound(who,'message','今年25歳')
+  assert.ok(latest(who).text.startsWith(intakeAgeRetry))
+  const firstRetry=sent(who).length
+  const invalid=randomUUID()
+  await inbound(who,'message','25〜29歳',invalid)
+  assert.equal(latest(who).text,intakeAgeReview)
+  await inbound(who,'message','25〜29歳',invalid)
+  assert.equal(sent(who).length,firstRetry+1,'重複配送で二重通知しない')
+  assert.equal(await bookingLinks(),0)
+  assert.equal((await read('SELECT count(*)::int AS n FROM workflow_response WHERE channel_id=$1 AND subject=$2',[connection,subject])).rows[0].n,0)
+  await inbound(who,'message','25歳')
+  await inbound(who,'message','面談予約')
+  assert.equal(sent(who).length,firstRetry+1,'保留中は自動受付・直接予約リンクを発行しない')
+  assert.equal(await bookingLinks(),0)
+  expect(await call(root,{cookie:null}),401)
+  const reviews=expect(await call(root),200)
+  assert.equal(reviews.length,1);assert.equal(reviews[0].name,'架空確認者')
+  const another=expect(await call('/stores',{method:'POST',data:{name:'別店舗',address:'東京都',business_type:'検証',responsible:'担当者',timezone:'Asia/Tokyo',cutoff:'06:00'}}),201).id
+  assert.deepEqual(expect(await call('/stores/'+another+'/recruitment-intake/age-reviews'),200),[])
+  expect(await call('/stores/'+another+'/recruitment-intake/age-reviews/'+reviews[0].id+'/resume',{method:'POST',data:{revision:reviews[0].revision}}),404)
+  expect(await call(root+'/'+reviews[0].id+'/resume',{method:'POST',data:{revision:reviews[0].revision+1}}),409)
+  expect(await call(root+'/'+reviews[0].id+'/resume',{method:'POST',data:{revision:reviews[0].revision}}),200)
+  await worker()
+  assert.ok(latest(who).text.startsWith(intakeAgeRetry));assert.equal(latest(who).quickReply,undefined)
+  assert.deepEqual(expect(await call(root),200),[])
+  await inbound(who,'message','25才です。')
+  assert.match(latest(who).text,/\/reserve\//)
+  assert.equal(await bookingLinks(),1)
+  const response=(await read('SELECT id,answers_box FROM workflow_response WHERE channel_id=$1 AND subject=$2',[connection,subject])).rows[0]
+  const answers=JSON.parse(unseal(cfg,'form-response:'+response.id,response.answers_box)).answers
+  assert.deepEqual(answers.map(x=>x.value),['架空確認者','架空駅','25'])
 })

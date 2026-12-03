@@ -1,5 +1,5 @@
-import {activeIntake,intakePromptLive,intakeAck,intakeAgePromptMenu} from './recruitment-intake.js'
-import {intakeVariable} from '../public/studio/interview-intake-template.mjs'
+import {activeIntake,intakePromptLive,intakeAck} from './recruitment-intake.js'
+import {intakeVariable,intakeFreeAgeHint,intakeAgeQuestion} from '../public/studio/interview-intake-template.mjs'
 import type {RichFormat} from '../public/studio/message-format.mjs'
 import {issueManageInterviewLink} from './interview-link.js'
 import type pg from 'pg'
@@ -89,16 +89,12 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
   if(job.kind==='intake_prompt'){
     const run=await intakePromptLive(db,cfg,connection,contact.user_key,job)
     if(!run||!job.body_box)return
-    let quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
+    const quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
       run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:undefined
     let body=unseal(cfg,'service:'+job.id,job.body_box)
-    // Native choices stay inside LINE. The old read-only page remains usable
-    // for already-delivered links, and direct numeric replies still work.
-    if(run.stage==='age'){
-      const menu=intakeAgePromptMenu(cfg,run)
-      quickReplies=menu.options.map(({label,text})=>({label,text}))
-      body+='\n\n'+menu.hint+'\n数字のみの直接送信もできます。'
-    }
+    // The age question accepts several explicit textual forms in LINE.
+    // Retain the old link endpoint, but do not send opening links or menus.
+    if(run.stage==='age')body=intakeAgeQuestion(body)+'\n\n'+intakeFreeAgeHint
     return {userKey:contact.user_key,to,body,quickReplies}
   }
   if(job.kind==='interview_request'||job.kind==='interview_request_result'){

@@ -2,8 +2,7 @@ import { z } from 'zod'
 import { audit, conflict, Fault, missing, newId, once, purpose, revision, seal, text, unseal, uuid,
   type Actor, type Config, type DB } from './core.js'
 import { channel } from './line.js'
-import {isAgeSelectField} from '../public/interview/age-field.mjs'
-import {parseReportedAge} from '../public/studio/engine.mjs'
+import {isAgeInputField,parseReportedAge} from '../public/interview/age-field.mjs'
 import { lockDispatch } from './dispatch-lock.js'
 import { requireFeature, storeFeatures } from './store-features.js'
 import { emitApplicantEvent } from './applicant-events.js'
@@ -91,15 +90,16 @@ export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:
   if(Object.keys(data.answers).some(key=>!form.fields.some(field=>field.key===key)))throw invalid()
   const answers=form.fields.map(field=>{
     const value=Object.hasOwn(data.answers,field.key)?data.answers[field.key]:''
-    if(field.required&&!value||field.kind==='text'&&value.length>200||
-      field.kind==='choice'&&value&&!field.options.includes(value)||field.kind==='checkbox'&&value&&value!=='yes')throw invalid()
-    // Existing text-style recruitment age fields now appear as a dropdown.
-    // Accept numeric legacy replies as well, but always store a valid age.
-    if(identity.purpose==='recruitment'&&isAgeSelectField(field)&&value){
+    // Age-labelled recruitment fields use one canonical parser, including old
+    // age-choice forms. Other configured choice fields retain their options.
+    if(identity.purpose==='recruitment'&&isAgeInputField(field)){
+      if(!value&&!field.required)return {label:field.label,value:''}
       const age=parseReportedAge(value)
-      if(age===null)throw invalid()
+      if(age===null)throw new Fault(422,'FORM_AGE','現在のご年齢を入力してください（例：25歳）。')
       return {label:field.label,value:String(age)}
     }
+    if(field.required&&!value||field.kind==='text'&&value.length>200||
+      field.kind==='choice'&&value&&!field.options.includes(value)||field.kind==='checkbox'&&value&&value!=='yes')throw invalid()
     return {label:field.label,value:field.kind==='checkbox'&&value?'はい':value}
   })
   const id=newId()

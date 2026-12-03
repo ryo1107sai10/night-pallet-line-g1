@@ -601,10 +601,10 @@ test('採用フォームの実回答年齢で条件達成・未満・未回答�
     {id:'yes',type:'message',name:'条件達成',category:'service',body:'年齢分岐：条件達成',next:'end'},
     {id:'no',type:'message',name:'確認',category:'service',body:'年齢分岐：担当確認',next:'end'},
     {id:'end',type:'end',name:'終了'}]})
-  for(const [value,expected] of [['２０','条件達成'],['19','担当確認'],['','担当確認']]){
+  for(const [value,expected] of [['２０さいです！','条件達成'],['十九才','担当確認'],['','担当確認']]){
     const who='U'+randomBytes(16).toString('hex'),cookie=await optInApplicant(who,'age-'+randomUUID())
-    if(value==='２０'){
-      for(const invalid of ['0','121','abc'])expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:invalid}}),422)
+    if(value==='２０さいです！'){
+      for(const invalid of ['0','121','abc','今年20歳','20〜25歳','20歳か21歳'])expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:invalid}}),422)
     }
     expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:value}}),201)
     await flush(5);const result=pushesTo(who).filter(p=>p.text.includes('年齢分岐：'));assert.equal(result.length,1);assert.ok(result[0].text.includes(expected))
@@ -612,13 +612,13 @@ test('採用フォームの実回答年齢で条件達成・未満・未回答�
 })
 
 test('上限年齢で採用ステップを分岐：同年齢は条件内、超過と未回答は担当確認',async()=>{
-  const form=expect(await request('/stores/'+storeId+'/workflows/recruitment/forms',{method:'PUT',cookie:admin,headers:idempotency(),data:{channel:recruitCh,revision:0,title:'上限年齢検証',description:'',published:true,fields:[{key:'age',label:'ご年齢',kind:'text',required:false,options:[]}]}}),200)
+  const form=expect(await request('/stores/'+storeId+'/workflows/recruitment/forms',{method:'PUT',cookie:admin,headers:idempotency(),data:{channel:recruitCh,revision:0,title:'上限年齢検証',description:'',published:true,fields:[{key:'age',label:'ご年齢',kind:'choice',required:false,options:['20歳','30歳']}]}}),200)
   await publishScenario({...followLinkGraph,name:'上限年齢検証',trigger:'form',entry:'age',nodes:[
     {id:'age',type:'branch',name:'指定年齢以下',condition:'age_max',maxAge:30,yes:'yes',no:'no'},
     {id:'yes',type:'message',name:'条件内',category:'service',body:'上限分岐：条件内',next:'end'},
     {id:'no',type:'message',name:'担当確認',category:'service',body:'上限分岐：担当確認',next:'end'},
     {id:'end',type:'end',name:'終了'}]})
-  for(const [value,expected] of [['３０','条件内'],['31','担当確認'],['','担当確認']]){
+  for(const [value,expected] of [['３０サイ','条件内'],['三十一歳です','担当確認'],['','担当確認']]){
     const who='U'+randomBytes(16).toString('hex'),cookie=await optInApplicant(who,'age-max-'+randomUUID());expect(await post('/interview/form',cookie,{form:form.id,revision:form.revision,answers:{age:value}}),201)
     await flush(5);const result=pushesTo(who).filter(p=>p.text.includes('上限分岐：'));assert.equal(result.length,1);assert.ok(result[0].text.includes(expected))
   }

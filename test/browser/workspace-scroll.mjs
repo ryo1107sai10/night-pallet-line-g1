@@ -15,7 +15,8 @@ const responses=new Map([
   ['/api/v1/session',session],
   [base+'/workflows/recruitment/settings',{recruitment_enabled:true,recruitment_tags_enabled:true,forms_enabled:true}],
   [base+'/workflows/recruitment/tags',{enabled:true,revision:1,definitions,events:{follow:'友だち追加'},categories:['応募'],total:subjects.length,page:1,subjects,scenarios:[],campaigns:[]}],
-  [base+'/features',{tags_enabled:false}], [base+'/customers',customers], [base+'/staff-options',[]]
+  [base+'/features',{tags_enabled:false}], [base+'/customers',customers], [base+'/staff-options',[]],
+  [base+'/recruitment',[]]
 ])
 async function routePage(route){
   const url=new URL(route.request().url())
@@ -75,6 +76,26 @@ for(const [engine,name] of [[chromium,'Chromium'],[webkit,'WebKit']]){
       const lastCustomer=page.getByText('検証顧客 18',{exact:true}).locator('..')
       await lastCustomer.waitFor({state:'attached'})
       await expectScrollable(page,lastCustomer.getByText('手動登録のシナリオを開始',{exact:true}))
+      // The operator sees a separate unresolved age task, and can resume only
+      // via the explicit confirmation. The browser test never sends real LINE.
+      let resumed=false
+      const review={id:'review-fixture',revision:5,name:'架空確認者',channel_label:'検証LINE',received_at:new Date().toISOString(),expires_at:new Date(Date.now()+3600000).toISOString()}
+      await page.route('**/recruitment-intake/age-reviews**',route=>{
+        if(route.request().method()==='POST'){
+          assert.equal(new URL(route.request().url()).pathname,base+'/recruitment-intake/age-reviews/'+review.id+'/resume')
+          assert.deepEqual(route.request().postDataJSON(),{revision:5})
+          resumed=true
+          return route.fulfill({json:{saved:true}})
+        }
+        return route.fulfill({json:resumed?[]:[review]})
+      })
+      await page.goto(origin+'/workflows/?store='+store.id+'&use=recruitment&tab=recruitment')
+      await page.getByRole('heading',{name:'年齢の担当者確認（1件）'}).waitFor()
+      await page.getByText('架空確認者',{exact:true}).waitFor()
+      page.once('dialog',dialog=>dialog.accept())
+      await page.getByRole('button',{name:'年齢の再入力を依頼',exact:true}).click()
+      await page.getByRole('heading',{name:'年齢の担当者確認（0件）'}).waitFor()
+      assert.equal(resumed,true)
       assert.deepEqual(errors,[])
       console.log(name+' '+width+'px: tag page and customer ledger can scroll to the last control')
       await page.close()
