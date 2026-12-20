@@ -23,4 +23,26 @@
 .line-budget [hidden]{display:none!important}
 .line-budget input,.line-budget select{display:block;width:100%;box-sizing:border-box;min-width:0;min-height:44px;font-size:16px;background:white;color:#182944;border:1px solid #b5c6d5;border-radius:8px;padding:7px}
 .line-budget form button{justify-self:start}
+.line-budget .lb-reserve-field{display:grid;min-width:0;gap:4px;margin-bottom:12px}
+.line-budget .lb-reserve-title{display:flex;align-items:center}
+.line-budget .lb-reserve-title label{margin:0}
+.line-budget .lb-reserve-title .lb-help{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;min-height:44px;margin:-14px 0 -7px -4px;padding:0;border:0;background:none;color:#14578a}
+.line-budget .lb-help span{display:grid;place-items:center;width:24px;height:24px;background:#eaf3fc;border:1px solid #7ea9ce;border-radius:50%;font-size:.94rem;line-height:1;font-weight:750}
+.line-budget .lb-help:is(:hover,:focus-visible) span{color:white;background:#14578a}
+.lb-help-dialog{width:min(31rem,calc(100% - 24px));max-width:none;max-height:90vh;max-height:90dvh;padding:0;border:0;border-radius:16px;overflow:hidden;color:#182944;background:white;box-shadow:0 12px 50px #101b3540}
+.lb-help-dialog[open]{display:flex;flex-direction:column}
+.lb-help-dialog::backdrop{background:rgb(16 27 53 / 52%)}
+.lb-help-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-bottom:1px solid #dce5ec}
+.lb-help-head button.secondary{flex:none;width:auto;padding:6px 12px;font-size:.9rem}
+.lb-help-body{display:grid;gap:14px;padding:16px;overflow-y:auto;overscroll-behavior:contain;font-size:.94rem}
+.lb-help-body:focus-visible{outline-offset:-4px}
+.lb-help-body h3,.lb-help-body ul{margin:0;font-size:inherit}
+.lb-help-body ul{padding:0 0 0 1.25em;margin-top:5px}
+.lb-help-body li+li{margin-top:4px}
+.lb-help-example{background:#eef5fc;padding:11px 14px;border-radius:10px}
+.lb-help-example strong{display:block;margin-bottom:4px;color:#154e83}
+.lb-help-included h3,.lb-help-included li::marker{color:#086753}
+.lb-help-ordinary{border-top:1px solid #dce5ec;padding-top:12px}
+.lb-help-ordinary li::marker{color:#647891}
+@media(max-width:400px){.lb-help-head{padding:8px 12px}.lb-help-head h2{font-size:1rem}.lb-help-body{padding:12px;gap:12px;font-size:.9rem}}
 @media(max-width:480px){.line-budget .lb-values{font-size:.87rem}.line-budget .lb-account{padding:10px}.line-budget .lb-row{gap:6px}.line-budget h2{font-size:1rem}}

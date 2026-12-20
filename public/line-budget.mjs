@@ -53,6 +53,60 @@ export function budgetWarning(state,limit,pct){
     reasons.push('配信可能数が増え、追加料金が発生する場合があります。')
   return reasons.join('')
 }
+let reserveFieldId=0
+function reserveField(fields,control){
+  const field=node('div',null,'lb-reserve-field'),row=node('div',null,'lb-reserve-title')
+  const label=node('label','面接通知用に確保（％）')
+  control.id='lb-reserve-'+(++reserveFieldId)
+  label.htmlFor=control.id
+  const help=node('button',null,'lb-help')
+  help.type='button'
+  help.setAttribute('aria-label','面接通知の対象と対象外を見る')
+  help.setAttribute('aria-haspopup','dialog')
+  help.append(node('span','？'))
+  row.append(label,help)
+  field.append(row,control)
+  fields.append(field)
+
+  const dialog=node('dialog',null,'lb-help-dialog')
+  const head=node('div',null,'lb-help-head'),title=node('h2','面接通知の対象と対象外')
+  title.id=control.id+'-title'
+  dialog.setAttribute('aria-labelledby',title.id)
+  const close=node('button','閉じる','secondary')
+  close.type='button'
+  head.append(title,close)
+  const body=node('div',null,'lb-help-body')
+  body.tabIndex=0
+  const group=(heading,items,cls)=>{
+    const section=node('section',null,cls),list=node('ul')
+    for(const item of items)list.append(node('li',item))
+    section.append(node('h3',heading),list)
+    return section
+  }
+  const example=node('div',null,'lb-help-example')
+  example.append(node('strong','例　月200通のうち10％を確保'),
+    node('p','残り20通になると、下の「対象」の通知だけが送れます。200通を使い切ると面接通知も止まります。'))
+  body.append(example,
+    group('対象　確保した枠で送れる通知',[
+      '予約・日程変更・キャンセルの本人確認',
+      '面接予約の確定通知',
+      '面接前日のリマインド（原則18時）',
+      '面接3時間前のリマインド（設定時）',
+      '日程変更・キャンセルなどの操作結果',
+    ],'lb-help-included'),
+    group('対象外　通常の送信枠を使うもの',[
+      '友だち追加の挨拶、名前・最寄駅・年齢の質問',
+      '応募のお礼、予約URLの案内、キャンセル待ちの空き通知',
+      '未予約者への再案内、ステップ配信、一斉配信',
+    ],'lb-help-ordinary'),
+    node('p','送信に使う機能で判定します。「面接」と書いたステップ配信も対象外です。枠を確保するだけで通知がオンになることはありません。','lb-note'))
+  dialog.append(head,body)
+  help.onclick=()=>{dialog.showModal();body.scrollTop=0}
+  close.onclick=()=>dialog.close()
+  dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
+  dialog.onclose=()=>help.focus({preventScroll:true})
+  return dialog
+}
 function editor(state,save){
   const details=node('details'),summary=node('summary','送信上限を設定')
   const form=node('form'),fields=node('div',null,'lb-fields')
@@ -73,7 +127,7 @@ function editor(state,save){
   label('上限の設定方法',mode)
   const cap=number(1,1000000,state.monthly_limit),capLabel=label('店舗全体の月間上限（通）',cap)
   const reserve=number(0,100,state.notification_reserve_percent)
-  label('面接通知用に確保（％）',reserve)
+  const reserveHelp=reserveField(fields,reserve)
   const reason=node('input')
   reason.maxLength=200;reason.placeholder='例　面接の確定通知を優先するため'
   label('変更理由（任意）',reason)
@@ -111,7 +165,7 @@ function editor(state,save){
     catch(error){status.textContent=error.message+' 入力を控えて残数を更新し、設定を確認してください。'}
     finally{submit.disabled=false}
   }
-  details.append(summary,form)
+  details.append(summary,form,reserveHelp)
   return details
 }
 
