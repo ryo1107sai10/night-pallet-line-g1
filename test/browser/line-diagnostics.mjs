@@ -29,7 +29,7 @@ const cfg={origin,master:randomBytes(32),external:true,automation:false}
 const password='Initial local account password!'
 let server,pool,owner
 async function start(){
-  server=createApp(pool,cfg,line).listen(webPort,'127.0.0.1')
+  server=createApp(pool,cfg,line,undefined,{wake:async task=>{if(task.source==='connection')tasks.push(task)}}).listen(webPort,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve))
 }
 async function post(path,data,cookie,status=200){
@@ -41,18 +41,22 @@ async function post(path,data,cookie,status=200){
 }
 
 import {LineAPI} from '../../dist/line.js'
+import {dispatchLineWork} from '../../dist/line-dispatch.js'
+import {runProbes} from './line-probe.mjs'
 import {workOnce} from '../../dist/jobs.js'
 import {createHmac} from 'node:crypto'
 let pushes=0,endpoint='',enabled=true,identity=true,verifyCount=0
-const line=new LineAPI(async url=>{
+const tasks=[],outbox=[]
+const bot={id:'1234567890',user:'U'+'1'.repeat(32),basic:'@fixture',usage:1}
+const line=new LineAPI(async (url,init)=>{
   switch(new URL(url).pathname){
-    case '/v2/oauth/verify':verifyCount++;return Response.json({client_id:identity?'1234567890':'1234500000'})
+    case '/v2/oauth/verify':verifyCount++;return Response.json({client_id:identity?bot.id:'1234500000'})
     case '/v2/bot/channel/webhook/endpoint':return Response.json({endpoint,active:enabled})
     case '/v2/bot/channel/webhook/test':return Response.json({success:true})
-    case '/v2/bot/info':return Response.json({userId:'U'+'1'.repeat(32),basicId:'@fixture'})
+    case '/v2/bot/info':return Response.json({userId:bot.user,basicId:bot.basic})
     case '/v2/bot/message/quota':return Response.json({type:'limited',value:200})
-    case '/v2/bot/message/quota/consumption':return Response.json({totalUsage:1})
-    case '/v2/bot/message/push':pushes++;return Response.json({},{headers:{'x-line-request-id':'local-test'}})
+    case '/v2/bot/message/quota/consumption':return Response.json({totalUsage:bot.usage})
+    case '/v2/bot/message/push':pushes++;outbox.push(JSON.parse(init.body));return Response.json({},{headers:{'x-line-request-id':'local-test'}})
   }
   throw new Error('Unexpected LINE call')
 })
@@ -181,7 +185,8 @@ try{
         assert.equal(await root.locator('[aria-expanded=true]').count(),1)
         enabled=true
         await click('Webhookだけ再診断')
-        await stage('test')
+        await root.locator('[data-stage=test]').waitFor({state:'attached'})
+        assert(await root.getByRole('button',{name:'接続テストを開始',exact:true}).isEnabled())
         assert.equal(await root.locator('[aria-expanded=true]').count(),0)
         assert.equal(await root.locator('button[data-key=webhook_verified]').count(),0)
         assert.equal(verifyCount,count)
@@ -196,6 +201,7 @@ try{
         assert.deepEqual(hist.history.map(h=>h.issue),[null,'webhook_off','webhook_url',null])
         assert.doesNotMatch(JSON.stringify(hist),/test-channel-token|http|aaaaaa|@fixture/)
         assert.equal((await fetch(origin+'/api/v1/stores/'+other+'/connections/'+channel+'/diagnostics',{headers:{Cookie:admin}})).status,404)
+        await root.locator('.ld-advanced summary').first().click()
         await click('テストコードを発行')
         await stage('verify')
         const first=await root.locator('pre').textContent()
@@ -266,6 +272,11 @@ try{
       throw error
     }finally{await browser.close()}
   }
+  const oldState=await dbCall(async db=>(await db.query('SELECT * FROM channel WHERE id=$1',[channel])).rows[0])
+  await runProbes({shop,api,post,admin,bot,origin,setEndpoint:v=>endpoint=v,tasks,outbox,run:task=>dispatchLineWork(pool,cfg,line,task),
+    legacyEndpoint:endpoint,capture,dbFor:(store,task)=>tx(owner,async db=>{await scope(db,tenant.id,store);return task(db)})})
+  assert.deepEqual(await snapshot(),before)
+  assert.deepEqual(await dbCall(async db=>(await db.query('SELECT * FROM channel WHERE id=$1',[channel])).rows[0]),oldState)
 }finally{
   if(server)await new Promise(resolve=>server.close(resolve))
   await Promise.allSettled([pool?.end(),owner?.end()])

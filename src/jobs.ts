@@ -1,3 +1,4 @@
+import {finishProbe,probeReceipt} from './line-probe.js'
 import {expireCalendarRequests} from './calendar-link-request.js'
 import {handleInterviewAction} from './interview-confirmation.js'
 import {processIntake} from './recruitment-intake.js'
@@ -40,6 +41,8 @@ export async function setStop(db: DB, actor: Actor, level: keyof typeof targets,
   let cancelled = 0
   if (stopped) {
     const args = level === 'tenant' ? [] : [id]
+    await db.query(`UPDATE line_probe SET failure='stopped' WHERE completed_at IS NULL AND failure IS NULL
+      AND expires_at>now() AND ${target.constraint}`,args)
     await db.query(`UPDATE recruitment_intake_run SET stage='cancelled',answers_box=NULL WHERE stage NOT IN ('complete','cancelled') AND ${target.constraint}`,args)
     const automatic = await endScope(db,target.constraint,args,'緊急停止')
     const applicant = await endApplicantScope(db,target.constraint,args,'緊急停止')
@@ -209,8 +212,8 @@ async function sourceTestMessage(db:DB,cfg:Config,c:Awaited<ReturnType<typeof ch
   return body
 }
 
-async function sendCandidate(db: DB, r: Route, id?: string) {
-  const { rows: [job] } = await db.query(`SELECT j.*, t.recipient,t.code_hash,t.user_key,t.expires_at,t.verified_at,
+async function sendCandidate(db: DB, r: Route, id?: string, probeOnly=false) {
+  const { rows: [job] } = await db.query(`SELECT j.*, p.revision AS probe_revision,p.failure AS probe_failure,t.recipient,t.code_hash,t.user_key,t.expires_at,t.verified_at,
     s.stopped AS store_stopped,s.monthly_limit,s.notification_reserve_percent,f.disabled_at,
     (f.role='admin' OR (f.role='manager' AND f.agency_staff AND EXISTS(SELECT 1 FROM store_grant g
       WHERE g.store_id=j.store_id AND g.staff_id=j.actor_id))) AS may_send,
@@ -223,29 +226,31 @@ async function sendCandidate(db: DB, r: Route, id?: string) {
       WHERE e.channel_id=$1 AND e.user_key=t.user_key AND e.kind IN ('follow','refollow','unfollow')
       ORDER BY e.occurred_at DESC, (e.kind='unfollow') DESC LIMIT 1),false) AS pending_block
     FROM test_send j JOIN tester t ON t.id=j.tester_id JOIN store s ON s.id=j.store_id
+    LEFT JOIN line_probe p ON p.id=j.id
     JOIN staff f ON f.id=j.actor_id JOIN tenant n ON n.id=j.tenant_id
     LEFT JOIN scenario q ON q.id=j.scenario_id
-    WHERE j.channel_id=$1 AND ($2::uuid IS NULL OR j.id=$2) AND j.status IN ('queued','unknown','submitting')
+    WHERE j.channel_id=$1 AND (NOT $3::boolean OR p.id IS NOT NULL) AND ($2::uuid IS NULL OR j.id=$2) AND j.status IN ('queued','unknown','submitting')
       AND ($2 IS NOT NULL OR j.next_at<=now() OR (j.status='submitting' AND j.attempted_at<now()-interval '45 seconds'))
-    ORDER BY j.next_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`,[r.id,id ?? null])
+    ORDER BY j.next_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED`,[r.id,id ?? null,probeOnly])
   return job
 }
 
 function mustHold(c: Awaited<ReturnType<typeof channel>>, job: NonNullable<Awaited<ReturnType<typeof sendCandidate>>>) {
   const expired = new Date(job.expires_at).getTime() <= Date.now()
   const interrupted = job.next_at === Infinity
-  return expired || interrupted || c.stopped || job.store_stopped || job.tenant_stopped || job.blocked || job.pending_block || job.disabled_at
+  return (job.probe_revision!=null&&(job.probe_failure||job.probe_revision!==c.revision)) || expired || interrupted || c.stopped || job.store_stopped || job.tenant_stopped || job.blocked || job.pending_block || job.disabled_at
     || job.scenario_unavailable || !job.may_send || !channelTestReady(c)
     || c.generation !== job.generation
 }
 
-async function claim(db: DB, r: Route) {
+async function claim(db: DB, r: Route,probeOnly:boolean) {
   await lockDispatch(db,r.tenant_id)
   const c = await channel(db,r.id)
-  const job = await sendCandidate(db,r)
+  const job = await sendCandidate(db,r,undefined,probeOnly)
   if (!job) return
   const wasAttempted = job.attempt > 0
   if (mustHold(c,job) || job.attempt >= 3) {
+    if(job.probe_revision!=null&&(job.blocked||job.pending_block))await db.query("UPDATE line_probe SET failure='blocked' WHERE id=$1",[job.id])
     await db.query(`UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1`,
       [job.id,wasAttempted ? 'unknown' : 'cancelled'])
     return
@@ -274,9 +279,21 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
     // delaying LINE inbox replies and booking notices or spinning when idle.
     const finishRecruitmentBefore=Date.now()+12000
     if(recruitmentProgress)for(let i=0;i<4&&Date.now()<finishRecruitmentBefore;i++){if(!await runRecruitmentAutomation(pool,storeCfg,api,r))break}
-    if (!cfg.external) continue
-    const pending = await tx(pool, async db => { await scope(db,r.tenant_id,r.store_id); return claim(db,r) })
-    if (!pending) continue
+    await sendOneTest(pool,cfg,api,r,false)
+  }
+  // Slot maintenance follows LINE processing so a calendar API delay cannot
+  // delay messages for the remaining channels in this sweep.
+  if(cfg.holidayRefresh){
+    try{await refreshJapanHolidays(pool)}catch(error){console.warn(JSON.stringify({severity:'WARNING',event:'japan_holiday_catalog_failed',reason:'database_unavailable'}))}
+  }
+  for(const r of rows)if(!r.disconnected_at)await maintainInterviewRecurrence(pool,cfg,r,google)
+}
+
+
+export async function sendOneTest(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route,probeOnly:boolean){
+    if (!cfg.external) return
+    const pending = await tx(pool, async db => { await scope(db,r.tenant_id,r.store_id); return claim(db,r,probeOnly) })
+    if (!pending) return
     const { c, job, attempt } = pending
     if (r.module_channel_id) {
       const credentials=channelCredentials(cfg,c)
@@ -296,6 +313,8 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
       const current = await sendCandidate(db,r,job.id)
       if (!current || current.status !== 'submitting' || current.attempt !== attempt) return
       if (mustHold(fresh,current)) {
+        if(current.probe_revision!=null)await db.query("UPDATE line_probe SET failure=coalesce(failure,$2) WHERE id=$1",
+          [job.id,current.blocked||current.pending_block?'blocked':'cancelled'])
         await db.query(`UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1`,
           [job.id,attempt===1 ? 'cancelled' : 'unknown'])
         return
@@ -304,6 +323,7 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
         const reason=await messageBudget(db,await locationOf(db,r.store_id),null,undefined,job.id,{channel:r.id,quota:testQuota})
         if(reason){
           await db.query("UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1",[job.id,attempt===1?'cancelled':'unknown'])
+          if(current.probe_revision!=null)await db.query("UPDATE line_probe SET failure=$2 WHERE id=$1",[job.id,reason])
           await audit(db,r.tenant_id,r.store_id,null,'test.budget_held',job.id,reason)
           return
         }
@@ -351,31 +371,29 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
         await audit(db,r.tenant_id,r.store_id,null,'scenario.rich_test_held',job.id,null,{channel_id:r.id})
         return
       }
-      return { promise: api.push(channelCredentials(cfg,fresh),to,job.id,message,richFormat)
+      return { promise: api.push(channelCredentials(cfg,fresh),to,job.id,message,richFormat,undefined,undefined,current.probe_revision!=null?probeReceipt(cfg,job.id):undefined)
         .catch(()=>({ status:'unknown',requestId:null,authError:false })) }
     })
-    if (!submission) continue
+    if (!submission) return
     const result = await submission.promise
     await tx(pool,async db => {
       await scope(db,r.tenant_id,r.store_id)
-      if (result.authError) await lockDispatch(db,r.tenant_id)
+      if (result.authError||job.probe_revision!=null) await lockDispatch(db,r.tenant_id)
       const updated = await db.query(`UPDATE test_send SET status=$3,line_request_id=$4,
         next_at=CASE WHEN next_at='infinity' OR $3<>'unknown' OR attempt>=3 THEN 'infinity'
           ELSE now()+interval '1 minute' END WHERE id=$1 AND attempt=$2 AND status='submitting' RETURNING id`,
         [job.id,attempt,result.status,result.requestId])
       if (!updated.rowCount) return
-      if (result.authError) {
+      if(job.probe_revision!=null){
+        if(result.status==='accepted')await finishProbe(db,await channel(db,r.id),job.id)
+        else if(result.status==='failed')await db.query("UPDATE line_probe SET failure=$2 WHERE id=$1",
+          [job.id,result.authError?'token_rejected':('statusCode' in result&&result.statusCode===429?'busy':'failed')])
+      }
+      if (result.authError&&job.probe_revision==null) {
         await db.query(`UPDATE channel SET checks=checks-$3::text[],
           revision=revision+1 WHERE id=$1 AND generation=$2`,
         [c.id,c.generation,c.module_channel_id?['token_verified','webhook_verified','delivery_confirmed']:['token_verified','webhook_verified']])
       }
       await audit(db,r.tenant_id,r.store_id,null,'line.test_' + result.status,job.id)
     })
-  }
-  // Slot maintenance follows LINE processing so a calendar API delay cannot
-  // delay messages for the remaining channels in this sweep.
-  if(cfg.holidayRefresh){
-    try{await refreshJapanHolidays(pool)}catch(error){console.warn(JSON.stringify({severity:'WARNING',event:'japan_holiday_catalog_failed',reason:'database_unavailable'}))}
-  }
-  for(const r of rows)if(!r.disconnected_at)await maintainInterviewRecurrence(pool,cfg,r,google)
 }

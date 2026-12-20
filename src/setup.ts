@@ -61,7 +61,7 @@ export async function migrate(pool: pg.Pool, role: string) {
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.interview_google_session,night.interview_google_calendar,night.interview_shared_calendar TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.calendar_link_request,night.calendar_link_request_route TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.line_module_session TO ${role}`)
-    await db.query(`GRANT SELECT,INSERT,UPDATE ON night.line_onboarding TO ${role}`)
+    await db.query(`GRANT SELECT,INSERT,UPDATE ON night.line_onboarding,night.line_probe TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,DELETE ON night.line_onboarding_route TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,DELETE ON night.interview_block TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.interview_slot,night.interview_booking,night.interview_recurring_rule TO ${role}`)

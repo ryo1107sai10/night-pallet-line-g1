@@ -1,3 +1,4 @@
+import {issueProbe,probeProgress} from './line-probe.js'
 import {studioMap} from './studio-review.js'
 import {oauthEventsMarker} from './google-events-oauth.js'
 import {calendarRequestPath,calendarRequestInput,calendarRequestToken,calendarRequestReturn,calendarRequestChoice,calendarRequestStatus,issueCalendarRequest,revokeCalendarRequest,readCalendarRequest,startCalendarRequest,claimCalendarRequest,finishCalendarRequestDiscovery,readCalendarPicker,completeCalendarRequest,calendarRequestCookie} from './calendar-link-request.js'
@@ -28,7 +29,7 @@ import {
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
   requireAdmin, sessionCookie, storeAccess, storeList } from './auth.js'
 import {
-  channel, channelCredentials, connectionTestEvent, connectionSchema, consoleSchema, createChannel, evidence, issueTester, LineAPI, type LineIssue,
+  channel, channelCredentials, channelTestReady, connectionTestEvent, connectionSchema, consoleSchema, createChannel, evidence, issueTester, LineAPI, type LineIssue,
   queueTest, receiveModuleWebhook, receiveWebhook, replaceCredentials, replaceCredentialsSchema, summary,
 } from './line.js'
 import {beginModuleLink, finishModuleLink, moduleConfigured, moduleReturn, moduleReturnPath,
@@ -307,7 +308,11 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     async (req,res)=>{
       const received = await receiveWebhook(pool,cfg,idOf(req,'connection'),
         Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),req.get('X-Line-Signature') ?? '')
-      if (received) await wakeLine(received.store_id,received.id,'webhook')
+      if (received?.probe&&dispatch) {
+        try{await dispatch.wake({channel:received.id,source:'connection'})}
+        catch{console.warn('Connection test queued for the scheduled worker')}
+      }
+      if (received?.ordinary) await wakeLine(received.store_id,received.id,'webhook')
       res.status(200).json({ received:true })
     })
   api.post('/webhooks/line-module',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
@@ -1476,7 +1481,8 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
        AND source_id IS NULL AND scenario_id IS NULL AND status IN ('accepted','cancelled','failed','unknown')
        ORDER BY 1 DESC LIMIT 30)
     ) h ORDER BY at DESC LIMIT 30`,[actor.tenant_id,c.store_id,c.id,String(c.generation)])
-    return {history:rows,revision:c.revision,proof:await evidence(db,c)}
+    const probe=await probeProgress(db,c)
+    return {history:rows,revision:c.revision,proof:await evidence(db,c),...(probe?{probe}:{})}
   }))
   for (const item of ['token','webhook'] as const) {
     api.post(connection+'/check-'+item,async(req,res)=>{
@@ -1562,9 +1568,19 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       j.status AS send_status,j.line_request_id,
       EXISTS(SELECT 1 FROM webhook_event e WHERE ${connectionTestEvent}) AS received
       FROM tester t LEFT JOIN test_send j ON j.tester_id=t.id AND j.scenario_id IS NULL AND j.source_id IS NULL
-      WHERE t.channel_id=$1 AND t.generation=$2 ORDER BY t.expires_at DESC LIMIT 50`,[c.id,c.generation])
+      WHERE t.channel_id=$1 AND t.generation=$2 AND NOT EXISTS(SELECT 1 FROM line_probe p WHERE p.id=t.id)
+      ORDER BY t.expires_at DESC LIMIT 50`,[c.id,c.generation])
     return rows
   }))
+  api.post(connection+'/connection-probe',withChannel(async(db,actor,req,c)=>{
+    const data=z.strictObject({purpose,device:z.enum(['phone','desktop']),revision}).parse(req.body)
+    await lockDispatch(db,actor.tenant_id)
+    const current=await channel(db,c.id)
+    if(current.revision!==data.revision||current.generation!==c.generation||c.store_id!==idOf(req,'store'))throw conflict()
+    if(!channelTestReady(current))throw new Fault(409,'PROBE_NOT_READY','上の設定を保存し、トークンとWebhookの診断を完了してください。')
+    return once(db,cfg,actor,'line.probe',keyOf(req),{id:c.id,generation:c.generation,...data},
+      ()=>issueProbe(db,cfg,current,actor,data.device,data.purpose))
+  },201))
   api.post(connection+'/tests',withChannel(async(db,actor,req,c)=>{
     const usage = z.strictObject({purpose}).parse(req.body).purpose
     return once(db,cfg,actor,'line.tester_invite',keyOf(req),{connection:c.id,generation:c.generation,usage},

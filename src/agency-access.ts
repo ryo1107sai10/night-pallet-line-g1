@@ -27,7 +27,7 @@ export function checkAgencyAccess(actor:Actor,req:Request) {
     if(req.method==='POST'&&route===connections)return
     if(req.method==='PATCH'&&[connection+'/console',connection+'/provider'].includes(route))return
     if(reads&&[connection+'/tests',connection+'/diagnostics'].includes(route))return
-    if(req.method==='POST'&&['/check-token','/check-webhook','/tests','/tests/:tester/send'].some(suffix=>route===connection+suffix))return
+    if(req.method==='POST'&&['/check-token','/check-webhook','/connection-probe','/tests','/tests/:tester/send'].some(suffix=>route===connection+suffix))return
   }
   // マスター交代の3ルートは到達だけ許可する。実施権限（監督者か自法人の現マスターか）は
   // platform.ts の requireAgencyMasterAccess が判定し、マスターでない代理店スタッフは403になる。

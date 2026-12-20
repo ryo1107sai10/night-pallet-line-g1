@@ -4,7 +4,7 @@ import { GoogleAuth, OAuth2Client } from 'google-auth-library'
 import type pg from 'pg'
 import { z } from 'zod'
 import { automationForRoute, type Config, type Route } from './core.js'
-import { processChannelEvents } from './jobs.js'
+import { processChannelEvents,sendOneTest } from './jobs.js'
 import type { LineAPI } from './line.js'
 import { deliverService } from './service-delivery.js'
 import { runRecruitmentAutomation } from './recruitment-automation.js'
@@ -12,7 +12,7 @@ import { runRecruitmentAutomation } from './recruitment-automation.js'
 export const lineDispatchPath = '/internal/line-dispatch'
 export const lineDispatchInput = z.strictObject({
   channel: z.uuid(),
-  source: z.enum(['webhook','service','applicant']),
+  source: z.enum(['webhook','service','applicant','connection']),
 })
 type DispatchInput = z.infer<typeof lineDispatchInput>
 
@@ -73,6 +73,11 @@ export function lineDispatchFromEnvironment(cfg: Config): LineDispatch | undefin
 export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput,google=googleFromEnvironment(cfg)) {
   const {rows: [r]} = await pool.query<Route>(
     'SELECT * FROM channel_route WHERE id=$1 AND disconnected_at IS NULL', [input.channel])
+  if(input.source==='connection'){
+    // Dedicated test only: no ordinary sends, contacts, appointments or calendar work.
+    if(r&&!r.module_channel_id&&cfg.external)await sendOneTest(pool,cfg,line,r,true)
+    return
+  }
   if (!r || !await automationForRoute(pool,cfg,r.store_id,r.tenant_id) ||
       r.module_channel_id && r.module_channel_id !== cfg.lineModule?.id) return
   if (input.source === 'webhook') await processChannelEvents(pool,cfg,r,google)

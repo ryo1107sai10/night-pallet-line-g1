@@ -125,7 +125,8 @@ export async function createMenuTemplate(db:DB,cfg:Config,api:LineAPI,actor:Acto
     return {menu}
   })
 }
-const verifiedTester=`t.channel_id=$1 AND t.generation=$2 AND t.purpose='recruitment' AND t.verified_at IS NOT NULL AND t.expires_at>now()
+const verifiedTester=`NOT EXISTS(SELECT 1 FROM line_probe p WHERE p.id=t.id)
+  AND t.channel_id=$1 AND t.generation=$2 AND t.purpose='recruitment' AND t.verified_at IS NOT NULL AND t.expires_at>now()
   AND EXISTS (SELECT 1 FROM webhook_event e WHERE e.channel_id=t.channel_id AND e.user_key=t.user_key AND e.generation=t.generation
     AND e.kind IN ('message','follow') AND e.received_at BETWEEN t.verified_at AND t.expires_at AND e.occurred_at BETWEEN t.verified_at AND t.expires_at)`
 async function menuTestChannel(db:DB,cfg:Config,actor:Actor,store:string,id:string){

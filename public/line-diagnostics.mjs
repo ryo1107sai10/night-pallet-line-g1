@@ -25,7 +25,7 @@ const guides={
   accepted:['LINEがテスト送信を受け付けました','一般LINEのトークで「Night PRO LINEの接続テストです。」の到着を確認してから、最後の受信項目にチェックして保存してください。'],
   complete:['端末への到着を記録済みです','この接続の実機確認は完了です。一般向け自動配信の開始は別の設定です。'],
   settings:['まず設定を確認します','上から3項目を確認し、保存ボタンを押してください。トークンとWebhookを順に照合します。'],
-  test:['実機の接続テストに進めます','一般LINEを用意して「テストコードを発行」を押します。発行しただけではメッセージは送られません。']
+  test:['実機の接続テストに進めます','下の接続テストで一般LINEから1通送り、届いたボタンを押します。']
 }
 export const lineGuide=key=>Object.hasOwn(guides,key)?guides[key]:guides.unavailable
 const kinds={token:'トークン',webhook:'Webhook',send:'テスト送信'}
@@ -52,9 +52,9 @@ const diagnosisItems=[
   ['token_verified','トークン','token','登録した公式LINEとトークンの発行元が一致すると確認済みになります。'],
   ['webhook_verified','Webhook','webhook','専用URLが一致し、Webhookがオンで、LINEからの疎通テストに成功すると確認済みになります。'],
   ['tester_verified','本人確認',null,'発行したコードと一般LINEから届いた1通目が一致すると確認済みになります。'],
-  ['receive_verified','2通目受信',null,'本人確認に使った一般LINEから2通目が届くと、確認済みになります。'],
+  ['receive_verified','テスト受信',null,'一般LINEからのテスト文を受信できると、確認済みになります。'],
   ['send_accepted','LINE受付','send','LINEがテスト送信を受け付けると確認済みになります。スマホへの到着は別に確認します。'],
-  ['delivery_confirmed','端末で受信',null,'担当者が一般LINEで返信を確かめ、受信のチェックを入れて保存すると確認済みになります。']
+  ['delivery_confirmed','端末で受信',null,'同じ一般LINEで返信のボタンを押すと確認済みになります。']
 ]
 function savedSettings(c){
   return c.ownership_verified&&c.provider_verified&&c.redelivery_enabled&&c.auto_reply_checked
@@ -132,6 +132,11 @@ export function explainLineCheck(key,checks,issues={},tester=null,hasCode=false)
     webhook:'LINEからこの店舗へ通知が届くか、まだ確認できていません。'
   }
   if(!beforeSend&&!afterSend)return result(reasons[target]||'診断結果を確認してください。',steps,target)
+  if(!tester){
+    steps.push('「接続テストを開始」を押し、管理・開発権限のない一般LINEからテスト文を1通送ります。')
+    steps.push('5分以内に受け取った「メッセージが届きました」を押すと記録されます。')
+    return result(reasons[target]||'一般LINEでの確認が必要です。',steps,target??'tests')
+  }
   const why=reasons[target]||(stage==='expired'?'コードの有効期限が切れています。':
     !tester?'この接続で有効なテストコードを確認できていません。':
     !tester.verified_at?'発行したコードと一致する1通目をまだ確認できていません。':
@@ -171,7 +176,7 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
   const tests=node(agency?'section':'details'),controls=node('div',null,'actions'),invitation=node('div'),progress=node('div')
   const sync=node('small'),historyStatus=node('small')
   tests.id='line-tester'
-  if(!agency)tests.open=location.hash==='#line-tester'
+  if(!agency)tests.open=true
   let busy=false,issued=null,timer,version=0,history=[],stale=false,expired=false
   function show(text,failed=false){
     message.textContent=text
@@ -251,13 +256,147 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
       input.disabled=locked
       label.classList.toggle('ld-locked',locked)
     }
-    hint.textContent=locked?'LINEがテスト送信を受け付けると選べます。上の確認を保存した後、実機テストに進んでください。':
+    hint.textContent=locked?'上の3項目を保存後、下の接続テストに進みます。一般LINEで返信のボタンを押すと、4項目目は自動で記録されます。':
       checks.delivery_confirmed&&checks.non_developer?'一般LINEでの受信を記録済みです。':'LINE受付済みです。一般LINEの端末に届いたことを確認してからチェックして保存してください。'
+  }
+  // This control never sends on render. An explicit start authorizes a single
+  // test, only after a signed direct message matches the one-time challenge.
+  const simple=node('div',null,'ld-probe'),advanced=node('details')
+  advanced.className='ld-advanced'
+  const isPhone=()=>matchMedia('(max-width: 730px), (pointer: coarse) and (max-width: 1000px)').matches||/Android|iPhone|iPod/i.test(navigator.userAgent)
+  const hasAccess=()=>!stale&&savedSettings(checks)&&checks.token_verified&&checks.webhook_verified&&!c.stopped&&/^@[\w.-]{1,40}$/.test(c.basic_id??'')
+  let probe=null,challenge=null,probeError=''
+  const currentProbe=()=>probe&&!probe.failure&&!probe.completed_at&&active(probe)&&!['failed','cancelled'].includes(probe.status)
+  const visibleProbe=()=>probe&&(!probe.completed_at||probe.completed_revision===c.revision)
+  function deepLink(data){
+    return 'https://line.me/R/oaMessage/'+encodeURIComponent(data.basic_id)+'/?'+encodeURIComponent(data.text)
+  }
+  async function begin(device){
+    if(!hasAccess())return
+    probeError=''
+    let result
+    try{
+      result=await call(prefix+'/connection-probe','POST',{purpose:purpose.value,revision:c.revision,device})
+    }catch(e){
+      probeError=e.message||'テストを開始できません。進捗を更新してください。'
+      drawSimple()
+      throw e
+    }
+    if(!root.isConnected)return
+    if(result.basic_id!==c.basic_id)throw Error('公式LINEが変更されました。画面を更新してください。')
+    challenge=result
+    probe={id:result.id,device,expires_at:result.expires_at}
+    selected=null
+    draw()
+    simple.scrollIntoView({block:'center'})
+    show('テストを開始しました。一般LINEから1通だけ送信してください。')
+    if(device==='phone')location.assign(deepLink(result))
+  }
+  function drawSimple(){
+    const phone=isPhone(),p=visibleProbe()?probe:null
+    const done=p?.completed_at&&checks.delivery_confirmed
+    const error=p?.failure||(['failed','cancelled'].includes(p?.status)?p.status:null)
+    const invalid=p&&!done&&!active(p)
+    const words={
+      blocked:'ブロックを解除し、友だち追加を確認してください。',
+      changed:'設定が更新されました。最新の設定でテストをやり直してください。',
+      replaced:'別の番号が発行されました。最新の案内を使用してください。',
+      stopped:'配信停止により取り消されました。管理者に停止理由を確認してください。',
+      attempts:'番号の入力が5回一致しませんでした。宛先と新しい番号を確認してください。',
+      failed:'LINEが送信を受け付けませんでした。送信履歴・友だち追加・送信上限を確認してください。',
+      cancelled:'停止状態・担当者の権限・テストの有効期限を確認してください。',
+      token_rejected:'トークンを確認できません。上の接続診断で再確認してください。',
+      busy:'LINE側で送信を制限中です。今月の通数と送信履歴を確認してください。'
+    }
+    const add=(text,cls)=>simple.append(node('p',text,cls))
+    simple.dataset.probe=done?'complete':error?'error':invalid?'expired':p?.status??(p?'waiting':'start')
+    simple.replaceChildren(node('strong',c.label+'　'+(c.basic_id??''),'ld-probe-name'))
+    if(probeError)add(probeError,'ld-error')
+    const start=(label,device=phone?'phone':'desktop')=>{
+      const b=button(label,()=>begin(device),true)
+      b.disabled=!hasAccess()
+      return b
+    }
+    if(done){
+      add('接続テスト完了　一般LINEでの受信を保存しました。','ld-success')
+      add('設定確認の4項目目も記録済みです。自動配信の設定は変わりません。')
+      if(agency){
+        const back=node('a','店舗運用に戻る','studio-link')
+        back.href='/master/?store='+encodeURIComponent(c.store_id)
+        simple.append(back)
+      }
+      const again=node('details')
+      again.append(node('summary','もう一度テストする'),node('p','本人宛てに1通送ります。'),start('接続テストを開始'))
+      simple.append(again)
+      return
+    }
+    if(error||invalid){
+      if(error)add(words[error]||error,'ld-error')
+      else add('5分の有効期限が切れました。前のテスト文と確認ボタンは無効です。','ld-error')
+      if(agency&&error&&/上限|通数|busy/.test(error)){
+        const budget=node('a','今月の送信枠を確認する','studio-link')
+        budget.href='/master/?store='+encodeURIComponent(c.store_id)+'&mode=detail#agency-budget'
+        simple.append(budget)
+      }else if(error==='blocked'&&links.friendAdd){
+        const friend=node('a','友だち追加を確認','studio-link')
+        friend.href=links.friendAdd;friend.target='_blank';friend.rel='noopener noreferrer';simple.append(friend)
+      }else if(error==='token_rejected'){
+        const developer=node('a','LINE Developersを開く','studio-link')
+        developer.href=links.messagingSettings;developer.target='_blank';developer.rel='noopener noreferrer';simple.append(developer)
+      }
+      if(p.status==='unknown')add('LINE受付結果が不明です。再送せず、まず端末と履歴を確認してください。')
+    }
+    if(!hasAccess()){
+      add(stale?'設定が変更されました。再読み込みしてください。':c.stopped?'配信が停止中です。管理者に確認してください。':
+        !c.basic_id?'公式LINEのIDが不明です。トークンを再診断してください。':'上の設定を保存し、トークンとWebhookの確認を完了してください。')
+      simple.append(start(phone?'LINEを開いて接続テストを開始':'接続テストを開始'))
+    }else if(currentProbe()){
+      if(p.status==='accepted'){
+        add('LINE受付済み　端末での確認を待っています。','ld-success')
+        add('一般LINEのトークに届いた「メッセージが届きました」を押してください。管理・開発権限がある場合は押さないでください。')
+      }else if(p.received_at||p.status){
+        add(p.status==='unknown'?'LINEの受付結果を確認中です。再送せずお待ちください。':'受信しました。テスト返信を送っています。もう一度送る必要はありません。')
+      }else{
+        add('この公式LINEの管理・開発権限がない一般LINEから送ってください。')
+        if(challenge?.id===p.id){
+          if(p.device==='phone'){
+            add('LINEの入力欄に用意したテスト文をそのまま送信してください。')
+            const link=node('a','LINEを開く','studio-link')
+            link.href=deepLink(challenge)
+            const fallback=node('details')
+            fallback.append(node('summary','LINEが開かない場合'),node('p','テスト文をコピーして上記の公式LINEへ送信してください。'),
+              button('テスト文をコピー',copy(challenge.text,'コピーしました。')),node('pre',challenge.text))
+            simple.append(link,fallback)
+          }else{
+            add('スマホで上の公式LINEを開き、次の1行を送信してください。')
+            simple.append(node('div',challenge.text,'ld-pin'))
+          }
+        }else{
+          add('発行済みのテスト文の受信を待っています。')
+          simple.append(start('テスト文を再発行（前の文は無効）'))
+        }
+        if(p.mistakes)add('番号が一致しません。宛先と数字を確認してください。残り'+(5-p.mistakes)+'回です。','ld-error')
+        add('返信の「メッセージが届きました」を押すと完了します。')
+      }
+      simple.append(node('small','期限　'+date(p.expires_at)+'（日本時間）'))
+      const help=node('details')
+      help.append(node('summary','返信が届かない場合'),node('p','送信先のID・友だち追加・ブロック状態を確認してください。送信済みの場合は、重複を避けるため履歴を確認してください。'))
+      if(links.friendAdd){
+        const a=node('a','友だち追加を確認','studio-link')
+        a.href=links.friendAdd;a.target='_blank';a.rel='noopener noreferrer';help.append(a)
+      }
+      help.append(jump('診断・送信履歴を見る',()=>{log.open=true;log.scrollIntoView({block:'center'})}))
+      simple.append(help)
+    }else{
+      add('管理・開発権限のない一般LINEでお試しください。テスト文を送ると、その人だけに確認が1通届きます。')
+      simple.append(start(phone?'LINEを開いて接続テストを開始':'接続テストを開始'))
+      simple.append(node('small',phone?'テスト文は自動入力されます。送信はご自身で行ってください。':'スマホで送る短いテスト文を表示します。入力期限は5分です。'))
+    }
   }
   const purpose=node('select')
   purpose.setAttribute('aria-label','テスト用途')
   for(const key of c.purpose==='shared'?Object.keys(labels):[c.purpose])purpose.append(new Option(labels[key],key))
-  if(c.purpose==='shared')controls.append(purpose)
+
   const issue=button('テストコードを発行',async()=>{
     issued=await call(prefix+'/tests','POST',{purpose:purpose.value})
     if(!root.isConnected)return
@@ -270,12 +409,17 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
     show('テストコードを発行しました。一般LINEから2通送ってください。')
     await update()
   },true)
-  controls.append(issue,button('進捗を更新',async()=>{if(await update(true))show('進捗を更新しました。')}))
-  tests.append(node(agency?'h3':'summary',agency?'3. 実機の接続テスト':'テスト利用者の登録と送信'),
-    node('p','管理・開発権限のない一般LINEから、発行コード付きの1通と「動作確認」を別々に送ります。返信は送信ボタンを押したときだけ、本人宛てに1通送ります。'),
-    controls,invitation,sync,progress)
+  controls.append(issue)
+  advanced.append(node('summary','詳細モード ・ 従来の2通テスト'),
+    node('p','専用のテスターを登録する場合に使います。一般LINEからコード付きの1通と「動作確認」を別々に送り、管理画面から返信します。'),
+    controls,invitation,progress)
+  tests.append(node(agency?'h3':'summary',agency?'3. 実機の接続テスト':'公式LINEの接続テスト'))
+  if(c.purpose==='shared')tests.append(purpose)
+  simple.setAttribute('aria-live','polite')
+  tests.append(simple,sync,button('進捗を更新',async()=>{if(await update(true))show('進捗を更新しました。')}),advanced)
   root.append(form,message,node('h3','接続診断'),info,board,next,historyStatus,log,tests)
   function drawTests(){
+    drawSimple()
     progress.replaceChildren()
     expired=testers.some(t=>!t.send_status&&!active(t))
     if(issued&&(!active(issued)||testers.find(t=>t.id===issued.id)?.verified_at)){
@@ -321,13 +465,13 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
   }
   function drawGuide(){
     const latest=kind=>history.find(r=>r.kind===kind)?.issue
-    const first=testers[0]
+    const first=advanced.open?testers[0]:null
     const saved=savedSettings(checks)
     const focused=board.contains(document.activeElement)?document.activeElement.dataset.key:null
     board.replaceChildren()
     for(const [key,title,kind] of diagnosisItems){
       const error=kind&&latest(kind)
-      const done=checks[key]&&(key!=='delivery_confirmed'||checks.non_developer)
+      const done=key==='send_accepted'&&probe?.status==='accepted'||checks[key]&&(key!=='delivery_confirmed'||checks.non_developer)
       const enabled=!stale&&(!!error||!done)
       if(!enabled&&selected===key)selected=null
       const tile=node(enabled?'button':'div',null,'ld-item'+(error?' ld-review':done?' ld-good':''))
@@ -343,13 +487,19 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
     }
     if(focused)board.querySelector('button[data-key="'+focused+'"]')?.focus({preventScroll:true})
     info.hidden=stale||!board.querySelector('button')
-    const help=selected&&explainLineCheck(selected,checks,{token:latest('token'),webhook:latest('webhook'),send:latest('send')},first,!!issued&&first?.id===issued.id)
+    const easy=visibleProbe()&&!advanced.open&&!probe.completed_at
+    const help=easy&&selected&&['tester_verified','receive_verified','send_accepted','delivery_confirmed'].includes(selected)?
+      {title:'一般LINEでの確認',reason:'「実機テストへ」で現在の進捗を確認できます。',target:'tests',
+        goal:'テストを送った本人が受信ボタンを押すと、4項目目が自動保存されます。',
+        steps:['画面のテスト文を対象の公式LINEへ1通だけ送ります。','届いたボタンを押します。すでに送った場合はもう一度送る必要はありません。']}:
+      selected&&explainLineCheck(selected,checks,{token:latest('token'),webhook:latest('webhook'),send:latest('send')},first,!!issued&&first?.id===issued.id)
     const problem=latest('token')||latest('webhook')
     const stage=problem||(!saved?'settings':!checks.token_verified?'token_first':!checks.webhook_verified?'settings':
-      first&&pending(first)?testerStage(first):latest('send')||
+      first&&pending(first)?testerStage(first):easy?'probe':latest('send')||
       (checks.send_accepted?(checks.non_developer&&checks.delivery_confirmed?'complete':'accepted'):first&&first.send_status!=='accepted'?testerStage(first):'test'))
-    const [title,body]=lineGuide(stage)
+    const [title,body]=stage==='probe'?['実機の接続テスト','下のテスト欄で結果を確認してください。']:lineGuide(stage)
     next.dataset.stage=stage
+    next.hidden=(!help&&(stage==='test'||stage==='probe')&&!platform)
     next.classList.toggle('ld-review',help?!!help.problem:!!problem||['failed','unknown','expired','cancelled'].includes(stage))
     const buttons=node('div',null,'actions')
     const toReceipt=()=>{const f=fields.find(v=>!v.input.checked)||fields[0];f.input.focus();f.label.scrollIntoView({block:'center'})}
@@ -429,6 +579,18 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
     try{
       const result=await call(prefix+'/diagnostics')
       if(!root.isConnected||id!==version)return
+      probe=result.probe??null
+      if(challenge&&(probe?.id!==challenge.id||probe.received_at||probe.failure||!active(probe)))challenge=null
+      if(probe?.completed_at&&probe.completed_revision===result.revision&&probe.revision===c.revision&&
+        (!checks.non_developer||!checks.delivery_confirmed)){
+        c.revision=result.revision
+        checks.non_developer=checks.delivery_confirmed=true
+        c.status='connected'
+        for(const field of fields)field.input.checked=true
+        selected=null
+        show('一般LINEでの受信を確認し、自動保存しました。')
+        root.dispatchEvent(new CustomEvent('line-probe-complete',{bubbles:true}))
+      }
       if(result.revision!=null&&result.revision!==c.revision)stale=true
       const hadAcceptance=checks.send_accepted
       if(!stale&&result.proof)Object.assign(checks,result.proof)
@@ -447,13 +609,13 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
   // a LINE check or send a test as a side-effect of rendering / polling.
   function schedule(){
     clearTimeout(timer)
-    if(stale||busy||!root.isConnected||!testers.some(pending))return
+    if(stale||busy||!root.isConnected||(!testers.some(pending)&&!currentProbe()&&simple.dataset.probe!=='waiting'))return
     timer=setTimeout(async()=>{
       if(!root.isConnected)return
-      if(!document.hidden)await update()
+      if(!document.hidden)await update(!!probe)
       else if(!testers.some(pending))draw()
       schedule()
-    },5000)
+    },currentProbe()?2500:5000)
   }
   async function update(force=false){
     const id=++version
@@ -476,6 +638,11 @@ export function lineDiagnostics({channel:c,prefix,call,refresh,notify,testers=[]
       return false
     }
   }
+  advanced.ontoggle=()=>{if(root.isConnected)drawGuide()}
+  document.addEventListener('visibilitychange',function resume(){
+    if(!root.isConnected){document.removeEventListener('visibilitychange',resume);return}
+    if(!document.hidden&&probe&&!busy)void update(true).then(schedule)
+  })
   draw()
   setTimeout(async()=>{if(root.isConnected&&!busy){await update(true);schedule()}},0)
   return root

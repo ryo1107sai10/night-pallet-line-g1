@@ -199,3 +199,17 @@ button.line-disconnect-button:hover,button.line-disconnect-button:focus-visible{
   .line-diagnosis .ld-next strong { text-wrap:balance; }
 }
 .line-diagnosis.ld-busy button { pointer-events:none; opacity:.58; }
+
+/* A single next action, with the legacy two-message test tucked away. */
+.line-diagnosis .ld-probe {display:grid;gap:12px;min-width:0;background:#f0f8f6;color:#173a38;border:1px solid #b7d9cd;border-radius:16px;padding:clamp(14px,3vw,22px);line-height:1.65;overflow-wrap:anywhere}
+.line-diagnosis .ld-probe>* {min-width:0;margin:0}
+.line-diagnosis .ld-probe-name {font-size:1.06rem}
+.line-diagnosis .ld-probe small {color:#406763}
+.line-diagnosis .ld-probe button:not(.secondary),.line-diagnosis .ld-probe .studio-link {display:block;border-radius:10px;padding:13px;background:#046b53;border:1px solid #035e49;text-align:center;color:white;font-weight:700;text-decoration:none}
+.line-diagnosis .ld-probe button:disabled {background:#627875;opacity:.68}
+.line-diagnosis .ld-probe pre {overflow-wrap:anywhere;white-space:pre-wrap;word-break:break-all}
+.line-diagnosis .ld-pin {background:#fff;border:1px solid #99c7ba;border-radius:10px;text-align:center;font-size:clamp(19px,5vw,29px);font-weight:800;letter-spacing:.05em;padding:9px 2px;font-variant-numeric:tabular-nums}
+.line-diagnosis .ld-success {font-weight:750;color:#07624a}
+.line-diagnosis .ld-probe .ld-error {padding:10px;border-radius:9px}
+.line-diagnosis .ld-advanced {margin-top:16px}
+.line-diagnosis .ld-next[hidden] {display:none}

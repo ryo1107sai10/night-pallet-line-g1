@@ -1,3 +1,4 @@
+import {acknowledgeProbe,takeProbe} from './line-probe.js'
 import {activeIntake,intakePhrase} from './recruitment-intake.js'
 import {lineMessage,type RichFormat} from '../public/studio/message-format.mjs'
 import { createHmac, timingSafeEqual } from 'node:crypto'
@@ -133,9 +134,12 @@ type Evidence = {tester_verified:boolean;receive_verified:boolean;send_accepted:
 // テスター本人確認はメッセージ方式（接続テスト {code}）で verified_at が立つ。
 const testerVerified = `EXISTS(SELECT 1 FROM tester WHERE channel_id=c.id AND generation=c.generation AND verified_at IS NOT NULL)`
 const evidenceColumns = `${testerVerified} AS tester_verified,
-    EXISTS(SELECT 1 FROM tester t JOIN webhook_event e ON ${connectionTestEvent}
-      WHERE t.channel_id=c.id AND t.generation=c.generation) AS receive_verified,
-    EXISTS(SELECT 1 FROM test_send WHERE channel_id=c.id AND generation=c.generation AND status='accepted' AND scenario_id IS NULL AND source_id IS NULL) AS send_accepted`
+    (EXISTS(SELECT 1 FROM tester t JOIN webhook_event e ON ${connectionTestEvent}
+      WHERE t.channel_id=c.id AND t.generation=c.generation) OR EXISTS(SELECT 1 FROM line_probe p
+      WHERE p.channel_id=c.id AND p.generation=c.generation AND p.received_at IS NOT NULL)) AS receive_verified,
+    EXISTS(SELECT 1 FROM test_send j WHERE j.channel_id=c.id AND j.generation=c.generation AND j.status='accepted'
+      AND j.scenario_id IS NULL AND j.source_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM line_probe p WHERE p.id=j.id AND p.completed_at IS NULL)) AS send_accepted`
 
 export async function evidence(db:DB,c:Channel) {
   const {rows:[result]}=await db.query<Evidence>(`SELECT ${evidenceColumns}
@@ -307,12 +311,14 @@ export class LineAPI {
     return {ok:response.ok||!id&&response.status===404,retry:response.status>=500||response.status===429}
   }
 
-  async push(cred: SendCredentials, recipient: string, attemptID: string, testBody='Night PRO LINEの接続テストです。',rich?:RichFormat,quickReplies?:{label:string;text:string}[],interviewRequest?:string) {
+  async push(cred: SendCredentials, recipient: string, attemptID: string, testBody='Night PRO LINEの接続テストです。',rich?:RichFormat,quickReplies?:{label:string;text:string}[],interviewRequest?:string,probe?:string) {
     const authorization = 'module' in cred ? await this.headers(cred) : {Authorization:'Bearer '+cred.access_token}
     const response = await this.call('/v2/bot/message/push', { method: 'POST',
       headers: { ...authorization, 'Content-Type': 'application/json',
         'X-Line-Retry-Key': attemptID },
-      body: JSON.stringify({ to: recipient, messages: [interviewRequest?{type:'template',altText:'面談手続きの確認',template:{type:'buttons',text:testBody.slice(0,160),
+      body: JSON.stringify({ to: recipient, messages: [probe?{type:'template',altText:'Night PRO LINEの接続テストです。トークで受信を確認してください。',
+        template:{type:'buttons',text:'Night PRO LINEの接続テストです。\nこの公式LINEの管理・開発権限がない一般LINEで受け取った場合だけ、ボタンを押してください。',
+          actions:[{type:'postback',label:'メッセージが届きました',data:probe,displayText:'一般LINEで受信しました'}]}}:interviewRequest?{type:'template',altText:'面談手続きの確認',template:{type:'buttons',text:testBody.slice(0,160),
         actions:[{type:'postback',label:'この内容を確定',data:'action=interview_request_confirm&request='+interviewRequest},
           {type:'postback',label:'拒否する',data:'action=interview_request_reject&request='+interviewRequest}]}}:{...lineMessage(testBody,rich),...(quickReplies?.length?{
         quickReply:{items:quickReplies.map(a=>({type:'action',action:{type:'message',label:a.label,text:a.text}}))}
@@ -367,7 +373,9 @@ export async function receiveWebhook(pool:pg.Pool,cfg:Config,id:string,raw:Buffe
     if ('module' in cred) throw signatureError()
     const payload=decodeWebhook(raw,signature,cred.channel_secret)
     if (payload.destination!==c.bot_user_id) throw signatureError()
-    if (await recordWebhookEvents(db,cfg,c,payload.events,await inboxEnabled(db,c.store_id))) return r
+    const probe={queued:false}
+    const ordinary=await recordWebhookEvents(db,cfg,c,payload.events,await inboxEnabled(db,c.store_id),probe)
+    if(ordinary||probe.queued)return {...r,ordinary,probe:probe.queued}
   })
 }
 
@@ -419,7 +427,7 @@ async function inboxEnabled(db:DB,store:string) {
   return row.inbox_enabled
 }
 
-async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typeof eventSchema>[],inbox:boolean) {
+async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typeof eventSchema>[],inbox:boolean,probe?:{queued:boolean}) {
   let requestedLink=false
   const intake=c.purpose==='recruitment'?await activeIntake(db,c):undefined
   for (const event of events) {
@@ -436,6 +444,20 @@ async function recordWebhookEvents(db:DB,cfg:Config,c:Channel,events:z.infer<typ
       if(prior?.kind==='unfollow')kind='refollow'
     }
     const phrase=event.message?.type==='text'?event.message.text?.trim():null
+    if(probe&&(kind==='postback'||(kind==='message'&&phrase&&(phrase.startsWith('接続テスト ')||phrase.startsWith('テスト'))))){
+      const code=kind==='message'&&(phrase?.match(/^接続テスト (E-[A-Za-z0-9_-]{43})$/)?.[1]??
+        phrase?.normalize('NFKC').match(/^テスト\s+([0-9]{6})$/)?.[1])
+      const receipt=kind==='postback'?event.postback?.data:undefined
+      if(code||receipt?.startsWith('npl.receipt.')){
+        if(user&&key&&event.mode!=='standby'&&channelTestReady(c)&&cfg.external){
+          const when=new Date(event.timestamp)
+          if(code){
+            if(await takeProbe(db,cfg,c,user,key,code,event.webhookEventId,when))probe.queued=true
+          }else if(receipt)await acknowledgeProbe(db,cfg,c,key,receipt,when)
+        }
+        continue
+      }
+    }
     const stopSignal=phrase==='全配信停止'?'all':phrase==='販促停止'?'marketing':null
     // postback は認識した action と、実在する流入元IDだけを保存する（生データは保存しない）。
     const params=kind==='postback'&&event.postback?new URLSearchParams(event.postback.data):null

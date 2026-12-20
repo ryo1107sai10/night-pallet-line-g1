@@ -71,7 +71,8 @@ async function renderConnection(){
   const current=channels.find(item=>item.id===channelId)
   if(!current){detail.append(element('p','この店舗に採用用の手動LINE接続はまだありません。上のフォームで登録してください。'));return}
   const prefix=base()+'/'+current.id, links=lineSetupLinks(current)
-  detail.append(element('h3',current.label+'　'+(current.basic_id??'')),element('p',current.status==='connected'?'接続済み':'接続確認中'),
+  const connectionState=element('p',current.status==='connected'?'接続済み':'接続確認中')
+  detail.append(element('h3',current.label+'　'+(current.basic_id??'')),connectionState,
     element('p','Webhook URLをLINE DevelopersのMessaging API設定に貼り付け、検証・Webhook利用・再送を有効にします。'))
   const url=element('input');url.readOnly=true;url.value=current.webhook_url;url.setAttribute('aria-label','店舗専用Webhook URL')
   const linksRow=element('div',undefined,'actions')
@@ -96,8 +97,10 @@ async function renderConnection(){
     await loadConnections();status.textContent='プロバイダーIDを保存しました。LINEの接続・配信状態は変わりません。'
   })}
   providerSettings.append(providerForm);detail.append(providerSettings)
-  detail.append(lineDiagnostics({channel:current,prefix,call:request,refresh:loadConnections,
-    notify:message=>{status.textContent=message},agency:true}))
+  const diagnosis=lineDiagnostics({channel:current,prefix,call:request,refresh:loadConnections,
+    notify:message=>{status.textContent=message},agency:true})
+  diagnosis.addEventListener('line-probe-complete',()=>{connectionState.textContent='接続済み'})
+  detail.append(diagnosis)
 }
 async function loadConnections(){
   const path=base(),connections=await request(path)

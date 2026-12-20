@@ -60,7 +60,8 @@ async function healthRows(db:DB,tenant:string,only:string){
     JOIN workflow_response f ON f.channel_id=w.channel_id AND f.purpose=w.purpose AND f.subject=w.subject AND f.submitted_at>=te.verified_at
    WHERE te.store_id=s.id AND te.purpose='recruitment' AND te.verified_at>=now()-interval '24 hours'
      AND te.id=(SELECT ts.tester_id FROM test_send ts WHERE ts.channel_id=c.id AND ts.generation=c.generation
-       AND ts.status='accepted' AND ts.scenario_id IS NULL AND ts.source_id IS NULL ORDER BY ts.created_at DESC,ts.id DESC LIMIT 1)
+       AND ts.status='accepted' AND ts.scenario_id IS NULL AND ts.source_id IS NULL
+       AND NOT EXISTS(SELECT 1 FROM line_probe p WHERE p.id=ts.tester_id AND p.completed_at IS NULL) ORDER BY ts.created_at DESC,ts.id DESC LIMIT 1)
      AND te.verified_at>coalesce((SELECT checked_at FROM store_acceptance WHERE store_id=s.id),'-infinity')
    ORDER BY te.verified_at DESC,f.submitted_at DESC LIMIT 1) AS evidence,
  (SELECT to_jsonb(h)||jsonb_build_object('overlap',EXISTS(
