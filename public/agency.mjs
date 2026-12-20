@@ -1,3 +1,4 @@
+import {mountBudget} from '/static/line-budget.mjs'
 import {jsonFetch,apiError} from './api-client.mjs'
 import {setupDraft,compareDraft,restoreDraft} from './agency-conflict.mjs'
 import {createAgencyGuide,nextGuideStep,recommendedFeatures} from '/static/agency-guide.mjs'
@@ -70,6 +71,7 @@ function drawSaveRecovery(id){
     setMode('detail','#agency-store-management')
     const form=$(formForKind[draft.kind]);if(!form)return
     form.closest('details').open=true;restoreDraft(form,draft)
+    if(draft.kind==='automation')form.elements.enabled.onchange()
     region.querySelector('p').textContent='入力を戻しました。最新の設定と照合してから、必要に応じて保存してください。'
     form.scrollIntoView({block:'nearest'})
   }),recoveryButton('入力を破棄して最新の設定を使う',async()=>{
@@ -102,7 +104,7 @@ async function guideAction(action,data){
   else if(action==='features'){kind='features';payload=recommendedFeatures(state.features)}
   else if(action==='tags'&&(!state.features.recruitment_enabled||!state.features.recruitment_tags_enabled)){kind='features';payload={...state.features,recruitment_enabled:true,recruitment_tags_enabled:true}}
   else if(action==='contract'||action==='automation'){
-    kind='automation';payload={contract:action==='contract'?data.contract:state.contract_active,enabled:action==='automation'?data.enabled:state.auto_enabled,monthly_limit:action==='automation'?data.monthly_limit:state.monthly_limit,reason:data.reason}
+    kind='automation';payload={contract:action==='contract'?data.contract:state.contract_active,enabled:action==='automation'?data.enabled:state.auto_enabled,reason:data.reason}
   }
   try{
     if(kind)await submitSetup(state,kind,payload)
@@ -142,8 +144,10 @@ async function loadStoreSetup(id){
     const form=$('agency-store-automation')
     form.elements.contract.checked=info.contract_active
     form.elements.enabled.checked=info.auto_enabled
+    form.elements.stop_reason.selectedIndex=0
+    form.elements.enabled.onchange=()=>{form.elements.stop_reason.closest('label').hidden=!info.auto_enabled||form.elements.enabled.checked}
+    form.elements.enabled.onchange()
     form.elements.enabled.disabled=!info.process_enabled&&!info.auto_enabled
-    form.elements.monthly_limit.value=info.monthly_limit
     form.elements.reason.value=''
     $('agency-automation-ready').textContent=info.process_enabled?'配信処理の準備済み。LINE接続・契約・利用条件を確認してから有効化できます。':'配信処理の店舗登録が未完了です。契約と機能設定は先に保存できます。'
     $('agency-store-setup').hidden=false
@@ -219,7 +223,13 @@ try{
       $('agency-sources').href='/workflows/'+query+'&use=recruitment&tab=sources'
       $('agency-menus').href='/workflows/'+query+'&use=recruitment&tab=rich-menus'
       $('agency-checks').href='/workflows/'+query+'&use=recruitment&tab=checks'
-      if(canManageStores)loadStoreSetup(store.value)
+      if(canManageStores){
+        const selected=store.value
+        mountBudget($('agency-budget'),selected,masterCall,(revision,next)=>{
+          if(storeSetup?.id===selected&&storeSetup.revision===revision)storeSetup.revision=next
+        })
+        loadStoreSetup(selected)
+      }
     }
     store.onchange=renderLinks
     renderLinks()
@@ -254,7 +264,7 @@ $('agency-feature-defaults').onclick=()=>{
 }
 $('agency-store-eligibility').onsubmit=event=>{
   event.preventDefault();const form=event.currentTarget,data=new FormData(form)
-  saveSetup('eligibility',{verified:data.has('verified'),reference:data.get('reference')})
+  saveSetup('eligibility',{verified:data.has('verified'),reference:data.get('reference').trim()||(data.has('verified')?'許可・届出とLINE利用条件を確認':'利用条件の確認解除')})
 }
 $('agency-store-features').onsubmit=event=>{
   event.preventDefault();const form=event.currentTarget,data=new FormData(form)
@@ -262,7 +272,12 @@ $('agency-store-features').onsubmit=event=>{
 }
 $('agency-store-automation').onsubmit=event=>{
   event.preventDefault();const form=event.currentTarget,data=new FormData(form)
-  saveSetup('automation',{contract:data.has('contract'),enabled:form.elements.enabled.checked,monthly_limit:Number(data.get('monthly_limit')),reason:data.get('reason')})
+  if(!storeSetup)return
+  const enabled=form.elements.enabled.checked,contract=data.has('contract')
+  const changed=enabled!==storeSetup.auto_enabled
+  if(changed&&!confirm(enabled?'この店舗の自動配信を開始しますか？':'この店舗の自動配信を停止します。進行中の配信は終了します。よろしいですか？'))return
+  const reason=changed?(enabled?'自動配信の運用開始':data.get('stop_reason')):(contract?'契約・運用許可を確認':'契約確認の解除')
+  saveSetup('automation',{contract,enabled,reason:[reason,data.get('reason').trim()].filter(Boolean).join(' ／ ')})
 }
 
 // マスター管理は登録された2名と監督者だけが利用できる。

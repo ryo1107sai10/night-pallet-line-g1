@@ -192,8 +192,7 @@ function recruitment(root,records,store,path,refresh,reviews=[]){
   for(const entry of reviews){
     const row=el('article',null,'tag-subject')
     row.append(el('h4',entry.name),el('p',entry.channel_label+' · '+dateLabel(entry.received_at,store.timezone)),el('p','再入力依頼期限：'+dateLabel(entry.expires_at,store.timezone),'muted'))
-    row.append(button('年齢の再入力を依頼',async()=>{
-      if(!confirm('この応募者に年齢の再入力を依頼するLINEを1通送信しますか？'))return
+    row.append(button('年齢の再入力を依頼（LINEを1通送信）',async()=>{
       await api('/stores/'+store.id+'/recruitment-intake/age-reviews/'+entry.id+'/resume','POST',{revision:entry.revision})
       await refresh('年齢の再入力を依頼しました。')
     }))
@@ -348,8 +347,7 @@ function sources(root,report,path,refresh,use){
         proof.replaceChildren();const result=await api(path+'/sources/'+entry.id+'/testers')
         for(const row of result.history)proof.append(el('p','検証送信 '+new Date(row.created_at).toLocaleString('ja-JP')+' · '+(results[row.status]??row.status)))
         if(!result.testers.length){proof.append(el('p','本人確認後にこの経路をLINEで送信した未使用テスターがいません。'));return}
-        proof.append(form([field('テスター','tester','',result.testers[0].id,result.testers.map(t=>[t.id,new Date(t.verified_at).toLocaleString('ja-JP')+' に本人確認']))],'テスター1人に検証URLを送信',async(values,key)=>{
-          if(!confirm('本人確認済みの選択したテスター1人にだけ、検証URLを1通送信します。よろしいですか？'))return
+        proof.append(form([field('テスター','tester','',result.testers[0].id,result.testers.map(t=>[t.id,new Date(t.verified_at).toLocaleString('ja-JP')+' に本人確認']))],'テスター1人に検証URLを1通送信',async(values,key)=>{
           await api(path+'/sources/'+entry.id+'/test','POST',{tester:values.tester},key)
           proof.append(el('p','検証送信を受け付けました。送信状況は受信確認ボタンで更新できます。'))
         }))
@@ -472,8 +470,7 @@ function richMenus(root,entries,path,refresh,use){
       test.append(open,button('テスターを読み込む',async()=>{
         status.replaceChildren();const testers=await api(path+'/rich-menus/'+entry.id+'/testers')
         if(!testers.length){status.append(el('p','有効なテスターがいません。接続テストを開始してください。'));return}
-        status.append(form([field('本人確認済みテスター','tester','',testers[0].id,testers.map(t=>[t.id,new Date(t.verified_at).toLocaleString('ja-JP')+' に本人確認']))],'テスター1人の表示を確認',async values=>{
-          if(!confirm('選択したテスター1人のLINEリッチメニューだけを切り替えます。よろしいですか？'))return
+        status.append(form([field('本人確認済みテスター','tester','',testers[0].id,testers.map(t=>[t.id,new Date(t.verified_at).toLocaleString('ja-JP')+' に本人確認']))],'テスター1人だけにメニューを適用',async values=>{
           const result=await api(path+'/rich-menus/'+entry.id+'/test','POST',{tester:values.tester})
           status.append(el('p','LINEの現在のメニューを照合しました：'+(result.linked??'既定メニュー')+(result.matched?'（タグルール適用）':'（通常・予約状態）')))
         }))

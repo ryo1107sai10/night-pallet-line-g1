@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>認証アプリの登録 | Night PRO LINE</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/agency-authentication.css">
+  <script type="module" src="/static/master-authenticator.mjs"></script>
+</head>
+<body>
+  <header><div class="header-inner"><span class="brand">Night <strong>PRO LINE</strong></span></div></header>
+  <main>
+    <section class="auth panel factor-setup">
+      <h1>認証アプリの登録</h1>
+      <p id="factor-status" role="status" aria-live="polite"></p>
+      <form id="factor-start" hidden>
+        <p>管理者から本人専用リンクを受け取った方の画面です。依頼していない場合は入力せず管理者にご確認ください。</p>
+        <label>現在のパスワード<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
+        <button type="submit">本人確認して登録に進む</button>
+      </form>
+      <form id="factor-confirm" hidden>
+        <p id="factor-account"></p>
+        <p>認証アプリを開き、アカウント追加から下のQRコードを読み取ります。画面や設定キーは他の人に見せないでください。</p>
+        <img id="factor-qr" alt="認証アプリで読み取る登録用QRコード">
+        <details><summary>同じスマホで登録する場合</summary>
+          <p>認証アプリで手動入力を選び、アカウント名に「Night PRO LINE」と法人ID、キーに以下の文字列を入力します。種類は時間ベースです。</p>
+          <code id="factor-key"></code>
+        </details>
+        <label>新しい認証アプリの6桁コード<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+        <button type="submit">登録を完了する</button>
+      </form>
+      <a href="/master/" class="studio-link">代理店の管理画面へ</a>
+    </section>
+  </main>
+</body>
+</html>

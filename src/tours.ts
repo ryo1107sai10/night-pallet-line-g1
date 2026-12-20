@@ -32,8 +32,8 @@ const catalog={
     reconnect:['master','#line-register','再連携する場合','新しい接続情報を登録し、LINE側のWebhook URLを更新して送受信テストを行います。解除前の配信は自動で復活しません。'],
   }},
   line_test:{title:'LINEが届かない・接続テストを確認する',steps:{
-    connection:['master','#supervisor-line','対象公式LINEの接続状態を見る','店舗と公式LINEを確認し、「トークンとボットの照合」「Webhookの疎通」が確認済みか確認します。未登録なら先にLINE連携ナビで登録します。'],
-    tester:['master','#line-tester, #supervisor-line','一般LINEで送受信テスト','「テスト利用者の登録と送信」を開いてテストコードを発行します。管理・開発権限のない一般LINEで指定のテスト文を送ってもらい、受信後にテスト送信を行います。'],
+    connection:['master','#supervisor-line','対象公式LINEの接続状態を見る','対象の店舗と公式LINEを選び、最初の3項目を確認して保存します。「接続診断」に要確認が出たら案内に沿って修正し、トークンまたはWebhookだけを再診断できます。'],
+    tester:['master','#line-tester, #supervisor-line','一般LINEで送受信テスト','「テスト利用者の登録と送信」でコードを発行します。管理・開発権限のない一般LINEからコード付きの1通と「動作確認」を送り、画面でテストを1通送信。LINE受付で4項目目のグレーが解除されます。端末で受信してからチェックして保存します。'],
     delivery:['delivery','#guide-delivery-filter, #content','送信履歴で原因を見る','LINE送信履歴で失敗・結果不明・LINE受付済みを区別します。結果が確認できない通知をむやみに再送せず、トークン・配信設定・友だち状態を確認します。'],
   }},
   google_link:{title:'Googleカレンダーの連携・認証を直す',steps:{

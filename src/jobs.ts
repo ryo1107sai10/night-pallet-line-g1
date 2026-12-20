@@ -6,6 +6,7 @@ import type pg from 'pg'
 import { type Actor, type Config, type DB, type Route, audit, automationForScopedStore, automationForRoute, conflict, scope, seal, tx, unseal } from './core.js'
 import { automaticRelationshipReady, channel, channelCredentials, channelTestReady, evidence, testDeliveryConfirmed, LineAPI, userKey } from './line.js'
 
+import { messageBudget } from './delivery-budget.js'
 import { lockDispatch } from './dispatch-lock.js'
 import { endScope, locationOf, processCustomerWebhook, runAutomation } from './automation.js'
 import { endApplicantScope, processRecruitmentWebhook, runRecruitmentAutomation } from './recruitment-automation.js'
@@ -210,7 +211,7 @@ async function sourceTestMessage(db:DB,cfg:Config,c:Awaited<ReturnType<typeof ch
 
 async function sendCandidate(db: DB, r: Route, id?: string) {
   const { rows: [job] } = await db.query(`SELECT j.*, t.recipient,t.code_hash,t.user_key,t.expires_at,t.verified_at,
-    s.stopped AS store_stopped,f.disabled_at,
+    s.stopped AS store_stopped,s.monthly_limit,s.notification_reserve_percent,f.disabled_at,
     (f.role='admin' OR (f.role='manager' AND f.agency_staff AND EXISTS(SELECT 1 FROM store_grant g
       WHERE g.store_id=j.store_id AND g.staff_id=j.actor_id))) AS may_send,
     n.stopped AS tenant_stopped,
@@ -281,6 +282,11 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
       const credentials=channelCredentials(cfg,c)
       if ('module' in credentials) await api.modules.headers(credentials.module,credentials.bot).catch(()=>undefined)
     }
+    // Preserve legacy connection tests, but prevent test pushes from consuming
+    // protected capacity in automatic mode or once a reserve has been enabled.
+    const checkBudget=job.monthly_limit===null||job.notification_reserve_percent>0
+    let testQuota:import('./line.js').LineQuota|null=null
+    if(checkBudget)try{testQuota=await api.quota(channelCredentials(cfg,c))}catch{/* fail closed */}
     // Persist the attempt first. Start the call while holding the same lock as stop;
     // release the lock without waiting for LINE's response.
     const submission = await tx(pool,async db=>{
@@ -293,6 +299,14 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
         await db.query(`UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1`,
           [job.id,attempt===1 ? 'cancelled' : 'unknown'])
         return
+      }
+      if(current.monthly_limit===null||current.notification_reserve_percent>0){
+        const reason=await messageBudget(db,await locationOf(db,r.store_id),null,undefined,job.id,{channel:r.id,quota:testQuota})
+        if(reason){
+          await db.query("UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1",[job.id,attempt===1?'cancelled':'unknown'])
+          await audit(db,r.tenant_id,r.store_id,null,'test.budget_held',job.id,reason)
+          return
+        }
       }
       if(current.tag_test_guard&&!await tagTestFacts(db,fresh,current.user_key,current.tag_test_guard,current.verified_at)){
         await db.query(`UPDATE test_send SET status=$2,next_at='infinity' WHERE id=$1`,[job.id,attempt===1?'cancelled':'unknown'])

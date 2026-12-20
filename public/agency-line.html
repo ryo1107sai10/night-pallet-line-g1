@@ -32,7 +32,7 @@
           <label>チャネルアクセストークン（長期）<input name="access_token" type="password" required maxlength="4096" autocomplete="off" spellcheck="false"></label>
           <label>認証情報の種類<select name="token_type"><option value="console">LINE Developers発行（長期）</option><option value="v2.1">v2.1</option></select></label>
           <label>アカウント種別<select name="account_type"><option value="unverified">未認証</option><option value="verified">認証済み</option><option value="premium">プレミアム</option></select></label>
-          <label>管理権限の確認記録<input name="management_authority" required maxlength="160" placeholder="店舗の許可を得た担当者・確認日など"></label>
+          <label>管理権限の補足（任意）<input name="management_authority" maxlength="160" placeholder="必要な場合のみ記入"></label>
           <label>既存の連携ツール（任意）<input name="existing_tools" maxlength="300"></label>
           <label>既存WebhookのURL（任意）<input name="existing_webhook" type="url" maxlength="500"></label>
           <button type="submit">採用用LINEの接続情報を登録</button>

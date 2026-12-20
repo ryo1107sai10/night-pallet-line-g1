@@ -383,7 +383,7 @@ export async function runRecruitmentAutomation(pool:pg.Pool,cfg:Config,api:LineA
   // Reuse the committed claim's connection for the read-only quota check,
   // just as service delivery does. Sending still requires a fresh generation,
   // connection and all guards in the independent locked submission below.
-  let remaining:number|null=null
+  let remaining:import('./line.js').LineQuota|null=null
   if (connection&&channelReady(connection)&&connection.generation===job.generation) {
     try {remaining=await api.quota(channelCredentials(cfg,connection))}
     catch { /* External quota verification is required before a new LINE request. */ }
@@ -407,8 +407,7 @@ export async function runRecruitmentAutomation(pool:pg.Pool,cfg:Config,api:LineA
     const reason=fresh.next_at===Infinity?'停止または予約変更後のジョブ':
       job.attempt>3 || time-+job.first_attempt_at>30*minute?'再試行期限を超過':
       c.generation!==job.generation?'LINE認証情報が変更されました':expected!==body?'差し込み値が変更されました':
-      (await applicantBarred(db,cfg,s,c,run,contact,booking)) || await messageBudget(db,s,null,undefined,job.id) ||
-      (remaining===null?'LINEの通数を確認できません':remaining<=0?'LINEの月間通数に達しました':null)
+      (await applicantBarred(db,cfg,s,c,run,contact,booking)) || await messageBudget(db,s,null,undefined,job.id,{channel:c.id,quota:remaining})
     if (reason) {
       await db.query(`UPDATE applicant_send SET status=$2,reason=$3,next_at='infinity',body_box=NULL WHERE id=$1`,
         [job.id,job.attempt===1?'cancelled':'unknown',reason])

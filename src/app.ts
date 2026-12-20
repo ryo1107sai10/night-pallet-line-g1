@@ -12,7 +12,8 @@ import {intakeList,intakeView,saveIntake,changeIntake,intakeSaveInput,intakeActi
 import { agencyMasterDetails, inviteAgencyPair, extendAgencyPair, approveAgencyPairCandidate, confirmAgencyPair, cancelAgencyPair, authenticatePlatformWorkspace, enterPlatformTenant, inviteAgencyMaster, platformPrincipal, platformSession, platformTenants, platformWorkspace, promoteAgencyMaster, removeAgencyMaster, requireSupervisor } from './platform.js'
 import { publishTour, readTours, tourId, tourInput } from './tours.js'
 import { completeSupervisorHandoff, handoffCompletion, handoffSetup, readSupervisorHandoff, supervisorHandoffPath } from './supervisor-handoff.js'
-import {completeMasterPasswordReset,masterPasswordResetPath,readMasterPasswordResetPolicy,resetPolicyInput,resetCompletion} from './master-password-reset.js'
+import {changeFactor,factorChange,factorInput,factorOverview,factorPath,registerFactor} from './agency-authentication.js'
+import {manageMasterReset,resetAction,completeMasterPasswordReset,masterPasswordResetPath,readMasterPasswordResetPolicy,resetPolicyInput,resetCompletion} from './master-password-reset.js'
 import { checkAgencyAccess } from './agency-access.js'
 import { assertSchemaCurrent } from './schema.js'
 import express, { type Request, type Response, type NextFunction } from 'express'
@@ -26,7 +27,7 @@ import {
 import { accept, authenticate, createInvite, disableStaff, gate, login, logout, memberRole,
   requireAdmin, sessionCookie, storeAccess, storeList } from './auth.js'
 import {
-  channel, channelCredentials, connectionTestEvent, connectionSchema, consoleSchema, createChannel, evidence, issueTester, LineAPI,
+  channel, channelCredentials, connectionTestEvent, connectionSchema, consoleSchema, createChannel, evidence, issueTester, LineAPI, type LineIssue,
   queueTest, receiveModuleWebhook, receiveWebhook, replaceCredentials, replaceCredentialsSchema, summary,
 } from './line.js'
 import {beginModuleLink, finishModuleLink, moduleConfigured, moduleReturn, moduleReturnPath,
@@ -40,6 +41,7 @@ import { customerFields, consentVersion, updateProfile, profileInput, authentica
   customerSessionCookie, setPreferences, customerById, selfPreferenceInput, emitDelivery } from './customer.js'
 import { bookingInput, changeBooking, createSlot, listBookings, listSlots, ownBookingChange, ownBookingInput,
   requestBooking, slotInput, bookingChange, staffBooking } from './booking.js'
+import {budgetView,readQuotas,saveBudget} from './delivery-budget.js'
 import { endScope, locationOf, updateAutomation } from './automation.js'
 import {interviewHistory,interviewHistoryQuery} from './interview-history.js'
 import { changeInterviewVisibility, confirmInterview, interviewAccess, interviewApplicant, interviewCalendar, interviewChange,
@@ -216,6 +218,9 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/supervisor-handoff.html'))
   })
   app.get(agencyEnrollmentPath,(_req,res)=>{res.set({'X-Robots-Tag':'noindex, nofollow','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).sendFile(here('../public/agency-enrollment.html'))})
+  app.get(factorPath,(_req,res)=>{
+    res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/master-authenticator.html'))
+  })
   app.get(masterPasswordResetPath,(_req,res)=>{
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/master-recovery.html'))
   })
@@ -254,7 +259,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     idOf(req,'connection')
     res.set('X-Robots-Tag','noindex, nofollow').sendFile(here('../public/customer/token.html'))
   })
-  const staticAssets=new Set(['style.css','admin.mjs','line-setup.mjs','line-invite.mjs','line-module-return.mjs','platform.mjs','platform-api.mjs','api-client.mjs','workspace-path.mjs','agency.mjs','agency-conflict.mjs','agency-guide.mjs','agency-guide.css','agency-line.mjs','supervisor-handoff.mjs','master-recovery.mjs','agency-enrollment.mjs','dashboard.mjs','master-team.mjs','store-health.mjs'])
+  const staticAssets=new Set(['style.css','line-budget.mjs','line-budget.css','admin.mjs','line-setup.mjs','line-diagnostics.mjs','line-invite.mjs','line-module-return.mjs','platform.mjs','platform-authentication.mjs','master-authenticator.mjs','agency-authentication.css','platform-api.mjs','api-client.mjs','workspace-path.mjs','agency.mjs','agency-conflict.mjs','agency-guide.mjs','agency-guide.css','agency-line.mjs','supervisor-handoff.mjs','master-recovery.mjs','agency-enrollment.mjs','dashboard.mjs','master-team.mjs','store-health.mjs'])
   const tourAssets=new Set(['tour.mjs','tour-navigation.mjs','tour.css','tour-editor.mjs','piyomaru.mjs','piyomaru.css','piyomaru-atlas.png'])
   app.get('/static/:asset',async(req,res,next)=>{
     const asset=req.params.asset
@@ -440,6 +445,19 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   })
   api.get('/platform/agencies/:tenant/team',async(req,res)=>{
     res.json(await tx(pool,db=>directoryTeam(db,platformCredential(req),idOf(req,'tenant'))))
+  })
+  api.get('/platform/agencies/:tenant/authentication',async(req,res)=>{
+    res.json(await tx(pool,db=>factorOverview(db,platformCredential(req),idOf(req,'tenant'))))
+  })
+  api.post('/platform/agencies/:tenant/authentication',async(req,res)=>{
+    res.json(await changeFactor(pool,cfg,platformCredential(req),idOf(req,'tenant'),factorChange.parse(req.body),keyOf(req)))
+  })
+  api.post('/auth/master/authenticator',async(req,res)=>{
+    res.json(await registerFactor(pool,cfg,factorInput.parse(req.body),address(req)))
+  })
+  api.post('/platform/agencies/:tenant/password-reset',async(req,res)=>{
+    const input=resetAction.parse(req.body)
+    res.json(await tx(pool,db=>manageMasterReset(db,cfg,platformCredential(req),idOf(req,'tenant'),input,keyOf(req))))
   })
   api.post('/platform/agencies/:tenant/invite',async(req,res)=>{
     const data=directoryInviteInput.parse(req.body)
@@ -1224,6 +1242,27 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     staffBooking(db,cfg,actor,idOf(req,'store'),keyOf(req),bookingInput.parse(req.body)),true,201))
   api.patch('/stores/:store/bookings/:booking',inStore((db,actor,req)=>
     changeBooking(db,actor,idOf(req,'booking'),bookingChange.parse(req.body))))
+  api.get('/stores/:store/line-budget',async(req,res)=>{
+    const id=idOf(req,'store')
+    const channels=await staffAction(req,async(db,actor)=>{
+      requireAdmin(actor)
+      await storeAccess(db,actor,id,true)
+      return readQuotas(db,id,actor,cfg)
+    })
+    const quotas=await Promise.all(channels.map(async c=>({id:c.id,generation:c.generation,quota:await c.read(line)})))
+    const view=await staffAction(req,async(db,actor)=>{
+      requireAdmin(actor)
+      await storeAccess(db,actor,id,true)
+      return budgetView(db,actor,await locationOf(db,id),quotas)
+    })
+    res.set('Cache-Control','no-store').json(view)
+  })
+  api.patch('/stores/:store/line-budget',inStore(async(db,actor,req)=>{
+    requireAdmin(actor)
+    const data=z.strictObject({revision,monthly_limit:z.int().min(1).max(1000000).nullable(),
+      notification_reserve_percent:z.int().min(0).max(100),reason:text(200)}).parse(req.body)
+    return saveBudget(db,actor,idOf(req,'store'),data)
+  }))
   api.get('/stores/:store/automation',inStore(async(db,_actor,req)=>{
     const settings=await locationOf(db,idOf(req,'store'))
     const {rows:jobs}=await db.query(`SELECT j.id,j.status,j.reason,j.line_request_id,j.first_attempt_at,
@@ -1234,7 +1273,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.patch('/stores/:store/automation',inStore(async(db,actor,req)=>{
     requireAdmin(actor)
     const settings=z.strictObject({revision,enabled:z.boolean(),contract:z.boolean(),
-      monthly_limit:z.int().min(1).max(1000000),reason:text(200)}).parse(req.body)
+      monthly_limit:z.int().min(1).max(1000000).optional(),reason:text(200)}).parse(req.body)
     return updateAutomation(db,cfg,actor,idOf(req,'store'),settings)
   }))
 
@@ -1256,7 +1295,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.patch(recruitmentSetup+'/automation',inStore(async(db,actor,req)=>{
     requireAgencyMaster(actor)
     const settings=z.strictObject({revision,enabled:z.boolean(),contract:z.boolean(),
-      monthly_limit:z.int().min(1).max(1000000),reason:text(200)}).parse(req.body)
+      monthly_limit:z.int().min(1).max(1000000).optional(),reason:text(200)}).parse(req.body)
     const store=idOf(req,'store')
     await lockDispatch(db,actor.tenant_id)
     // 既存の顧客・兼用LINEを自動配信対象へ切り替える権限までは委任しない。
@@ -1329,8 +1368,13 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     if(actor.agency&&(data.purpose!=='recruitment'||data.bot_user_id))throw forbidden()
     const store = idOf(req,'store')
     return once(db,cfg,actor,'line.register',keyOf(req),{store,data},async()=>{
-      const identity = data.bot_user_id ? {userId:data.bot_user_id,basicId:null} : await line.botIdentityForChannel(data.messaging_id,data)
-      if (!identity) throw new Fault(422,'LINE_CHANNEL_TOKEN','Messaging APIのチャネルIDと、同じチャネルで発行したアクセストークンを確認してください。')
+      let reason=''
+      const identity = data.bot_user_id ? {userId:data.bot_user_id,basicId:null} :
+        await line.botIdentityForChannel(data.messaging_id,data,issue=>{reason=issue})
+      if (!identity) throw new Fault(422,'LINE_CHANNEL_TOKEN',reason==='wrong_channel'
+        ? 'チャネルIDとトークンの発行元が異なります。同じMessaging APIチャネルから両方をコピーしてください。'
+        : reason==='token_rejected' ? 'LINEがトークンを受け付けませんでした。「チャネルアクセストークン（長期）」を全文コピーしてください。'
+        : '公式LINEの情報を取得できません。対象のMessaging APIチャネルと権限を確認してください。')
       const created=await createChannel(db,cfg,actor,store,{...data,bot_user_id:identity.userId,basic_id:identity.basicId})
       await markOnboardingRegistered(db,store,created.id)
       return created
@@ -1415,15 +1459,33 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     await audit(db,c.tenant_id,c.store_id,actor.id,'line.console',c.id,reason,checks)
     return summary(db,cfg,await channel(db,c.id))
   }))
+  api.get(connection+'/diagnostics',withChannel(async(db,actor,req,c)=>{
+    if(c.module_channel_id||c.store_id!==idOf(req,'store'))throw missing()
+    const {rows}=await db.query(`SELECT at,kind,issue FROM (
+      (SELECT occurred_at AS at, CASE WHEN operation='line.check_token' THEN 'token' ELSE 'webhook' END AS kind,
+         details->>'issue' AS issue
+       FROM audit WHERE tenant_id=$1 AND store_id=$2 AND object_id=$3
+        AND operation IN ('line.check_token','line.check_webhook') AND details->>'generation'=$4::text
+       ORDER BY id DESC LIMIT 30)
+      UNION ALL
+      (SELECT coalesce(attempted_at,created_at) AS at,'send' AS kind,
+        CASE WHEN status='accepted' THEN NULL ELSE status END AS issue
+       FROM test_send WHERE tenant_id=$1 AND store_id=$2 AND channel_id=$3 AND generation=$4::int
+       AND source_id IS NULL AND scenario_id IS NULL AND status IN ('accepted','cancelled','failed','unknown')
+       ORDER BY 1 DESC LIMIT 30)
+    ) h ORDER BY at DESC LIMIT 30`,[actor.tenant_id,c.store_id,c.id,String(c.generation)])
+    return {history:rows,revision:c.revision,proof:await evidence(db,c)}
+  }))
   for (const item of ['token','webhook'] as const) {
     api.post(connection+'/check-'+item,async(req,res)=>{
-      const required = z.strictObject({ revision }).parse(req.body)
+      const required = z.strictObject({revision,inspect:z.boolean().optional()}).parse(req.body)
       const read = async (db:DB) => {
         const actor = await requestActor(db,req)
         checkAgencyAccess(actor,req)
         await storeAccess(db,actor,idOf(req,'store'),true)
         const c = await channel(db,idOf(req,'connection'))
         requireAgencyManualConnection(actor,c)
+        if(c.store_id!==idOf(req,'store'))throw missing()
         if (c.module_channel_id && item==='webhook') throw new Fault(409,'LINE_MODULE_MANAGED','公式LINEへのテストメッセージで受信を確認してください。')
         if (c.revision !== required.revision) throw conflict()
         return { actor,c }
@@ -1432,20 +1494,49 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
       if (!cfg.external) throw new Fault(409,'HTTPS_REQUIRED','公開HTTPS環境でLINE接続を確認してください。')
       await gate(pool,cfg,'line-check:'+item+':'+c.id,5)
       const cred = channelCredentials(cfg,c)
-      const identity = item==='token' && !('module' in cred) && c.messaging_id
-        ? await line.botIdentityForChannel(c.messaging_id,cred) : null
-      const passed = item==='token' ? ('module' in cred ? await line.checkToken(c,cred) : identity?.userId===c.bot_user_id)
-        : c.checks.token_verified && await line.checkWebhook(cred,cfg.origin+'/api/v1/webhooks/line/'+c.id)
+      let issue:LineIssue|null=null
+      const report=(value:LineIssue)=>{issue=value}
+      let passed=false,identity:Awaited<ReturnType<LineAPI['botIdentityForChannel']>>=null
+      try{
+        if(item==='token'){
+          if('module' in cred)passed=await line.checkToken(c,cred)
+          else{
+            if(c.messaging_id)identity=await line.botIdentityForChannel(c.messaging_id,cred,report)
+            passed=identity?.userId===c.bot_user_id
+          }
+          if(!passed&&!issue)report('wrong_bot')
+        }else if(!c.checks.token_verified)report('token_first')
+        else{
+          passed=await line.checkWebhook(cred,cfg.origin+'/api/v1/webhooks/line/'+c.id,report)
+          if(!passed&&!issue)report('webhook_test')
+        }
+      }catch(error){
+        if(!c.module_channel_id){
+          await tx(pool,async db=>{
+            await read(db)
+            await audit(db,c.tenant_id,c.store_id,actor.id,'line.check_'+item,c.id,null,
+              {generation:c.generation,issue:issue??'unavailable',inspect:!!required.inspect})
+          })
+        }
+        throw error
+      }
       const response = await tx(pool,async db=>{
-        await read(db)
+        const current=await read(db)
+        const diagnostic={generation:c.generation,issue,inspect:!!required.inspect}
+        // Inspecting an already validated connection must never change the live
+        // status, revision or delivery checks, even when LINE rejects the probe.
+        if(required.inspect){
+          await audit(db,c.tenant_id,c.store_id,actor.id,'line.check_'+item,c.id,null,diagnostic)
+          return {...await summary(db,cfg,current.c),diagnostic}
+        }
         await lockDispatch(db,actor.tenant_id)
         const checks = { [item+'_verified']: !!passed, ...(item==='token' && !passed ? {webhook_verified:false} : {}) }
         const updated = await db.query(`UPDATE channel SET checks=checks || $2::jsonb,revision=revision+1,
           basic_id=coalesce($4,basic_id) WHERE id=$1 AND revision=$3 RETURNING id`,
           [c.id,JSON.stringify(checks),c.revision,passed&&identity?identity.basicId:null])
         if (!updated.rowCount) throw conflict()
-        await audit(db,c.tenant_id,c.store_id,actor.id,'line.check_'+item,c.id,null,checks)
-        return summary(db,cfg,await channel(db,c.id))
+        await audit(db,c.tenant_id,c.store_id,actor.id,'line.check_'+item,c.id,null,{...checks,...diagnostic})
+        return {...await summary(db,cfg,await channel(db,c.id)),diagnostic}
       })
       res.json(response)
     })

@@ -17,6 +17,7 @@ export function checkAgencyAccess(actor:Actor,req:Request) {
   // 各APIも明示的に許可し、既存トークンの交換・配信停止・モジュール連携は委任しない。
   // authenticate() は admin の場合、現法人マスターとの一致を毎回確認する。
   if(actor.role==='admin'){
+    if(route==='/stores/:store/line-budget'&&(reads||req.method==='PATCH'))return
     if(reads&&route==='/store-health')return
     if(req.method==='POST'&&['/stores/:store/health/probe','/stores/:store/health/acceptance'].includes(route))return
     // 現代理店マスターは、自法人の店舗登録と利用適格性の確認を行える。
@@ -25,7 +26,7 @@ export function checkAgencyAccess(actor:Actor,req:Request) {
     if(req.method==='PATCH'&&route==='/stores/:store/eligibility')return
     if(req.method==='POST'&&route===connections)return
     if(req.method==='PATCH'&&[connection+'/console',connection+'/provider'].includes(route))return
-    if(reads&&route===connection+'/tests')return
+    if(reads&&[connection+'/tests',connection+'/diagnostics'].includes(route))return
     if(req.method==='POST'&&['/check-token','/check-webhook','/tests','/tests/:tester/send'].some(suffix=>route===connection+suffix))return
   }
   // マスター交代の3ルートは到達だけ許可する。実施権限（監督者か自法人の現マスターか）は

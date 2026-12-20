@@ -172,7 +172,7 @@ export async function deliverCampaign(pool:pg.Pool,cfg:Config,api:LineAPI,r:Rout
   })
   if(!claimed)return
   const {job,c}=claimed
-  let quota:number|null=null
+  let quota:import('./line.js').LineQuota|null=null
   try{quota=await api.quota(channelCredentials(cfg,c))}catch{/* Confirm LINE quota before sending. */}
   const sending=await locked(async db=>{
     const {rows:[fresh]}=await db.query<Job>('SELECT * FROM campaign_delivery WHERE id=$1 FOR UPDATE',[job.id])
@@ -188,8 +188,7 @@ export async function deliverCampaign(pool:pg.Pool,cfg:Config,api:LineAPI,r:Rout
       draft.scope_version!==await deliveryScope(db,connection.id)||!isEnabled(cfg,location,connection)||!channelReady(connection)
       ?'店舗設定・停止状態・認証が変更されました'
       :now>=draft.scheduled_at.getTime()+day||campaignWindow(now,draft.criteria,location.timezone)!==now?'配信期限または配信時間外'
-      :!recipient?'絞り込み条件の対象外':recipient.reason||await messageBudget(db,location,job.customer_id,frequency,job.id)||
-        (quota===null?'LINEの通数を確認できません':quota<=0?'LINEの月間通数に達しました':null)
+      :!recipient?'絞り込み条件の対象外':recipient.reason||await messageBudget(db,location,job.customer_id,frequency,job.id,{channel:connection.id,quota})
     if(reason){
       await db.query("UPDATE campaign_delivery SET status=$2,reason=$3,next_at='infinity' WHERE id=$1",
         [job.id,job.attempt===1?'cancelled':'unknown',reason])

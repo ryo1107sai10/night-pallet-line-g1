@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理会社の監督 | Night PRO LINE</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/agency-authentication.css">
   <script type="module" src="/static/platform.mjs"></script>
 </head>
 <body>
@@ -27,7 +28,9 @@
       <div class="actions"><a class="studio-link" href="#agency-registration">＋ 新しい代理店を登録</a><button type="button" class="secondary" id="agency-refresh">一覧を更新</button></div>
       <label>管理する代理店<select id="agency-select" aria-label="管理する代理店"><option value="">代理店を選択</option></select></label>
       <ul class="onboarding-list" id="tenants"></ul>
+      <details id="authentication-overview"></details>
     </section>
+    <section class="panel" id="agency-authentication" hidden></section>
     <section class="panel" id="agency-directory-detail" hidden></section>
     <section class="panel" id="agency-registration">
       <h2>新しい代理店を登録</h2>

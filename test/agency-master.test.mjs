@@ -33,7 +33,6 @@ const pass = 'Only used in local tests!'
 let pg, owner, pool, server, dir, base
 let agencyInvite, master, staff, platform, plain
 let alphaTenant, successorCookie
-
 const code = (key, steps = 0) => new TOTP({ secret: Secret.fromBase32(key) })
   .generate({ timestamp: Date.now() + 30000 * steps })
 const send = (url, options = {}) => fetch(base + url, { redirect: 'error', ...options })
@@ -148,6 +147,123 @@ test('マスターでない代理店スタッフと非代理店の管理者は�
   expect(await post('/agency-master/promote', plain, { pending: randomUUID() }), 403)
 })
 
+test('監督者が有効マスター専用のリンクを発行・再発行・無効化でき、履歴や再試行にURLを返さない',async()=>{
+  const address='only-the-master@example.test'
+  const {tenant,invitation}=expect(await post('/platform/agencies',platform,{
+    legal_name:'再設定の検証用代理店',slug:'reset-demo',email:address,password_only:true,
+  },idempotency()),201)
+  const path='/platform/agencies/'+tenant.id,issuePath=path+'/password-reset'
+  const team=async()=>expect(await request(path+'/team',{cookie:platform}),200)
+  const {members:[member]}=await team()
+  const target={action:'issue',target:member.id,previous:null}
+  expect(await post(issuePath,platform,target,idempotency()),404)
+  expect(await post('/auth/activate',null,{invite:invitation.url.split('#')[1],password:pass}),200)
+  const session=(await post('/auth/master/login',null,{tenant:tenant.slug,email:address,password:pass})).cookie
+  expect(await request('/session',{cookie:session}),200)
+  for(const bad of [null,master,session,staff])expect(await post(issuePath,bad,target,idempotency()),401)
+  expect(await post(issuePath,platform,{...target,email:'alternate@example.test'},idempotency()),400)
+  expect(await post(issuePath,platform,target),400)
+  expect(await post(issuePath,platform,target,{...idempotency(),Origin:'https://other.example'}),403)
+  expect(await post('/platform/agencies/'+alphaTenant+'/password-reset',platform,target,idempotency()),404)
+  const different=expect(await request('/session',{cookie:plain}),200)
+  expect(await post('/platform/agencies/'+different.tenant.id+'/password-reset',platform,{...target,target:different.actor.id},idempotency()),404)
+  const nonMaster=expect(await request('/session',{cookie:staff}),200)
+  expect(await post('/platform/agencies/'+alphaTenant+'/password-reset',platform,{...target,target:nonMaster.actor.id},idempotency()),404)
+  const policy=url=>post('/auth/master/recovery/policy',null,{recovery:new URL(url).hash.slice(1)})
+  const key=idempotency()
+  const both=await Promise.all([post(issuePath,platform,target,key),post(issuePath,platform,target,key)])
+  assert.deepEqual(both.map(r=>r.status).sort(),[200,409])
+  const receipt=both.find(r=>r.status===200).data
+  assert.equal(receipt.email,address)
+  assert.ok(receipt.url.startsWith(origin+'/master/recovery/#'+tenant.id+'.'))
+  const validityMs=24*60*60*1000
+  assert.equal(Date.parse(receipt.expires_at)-Date.parse(receipt.at),validityMs)
+  const supervisor=expect(await request('/platform/session',{cookie:platform}),200).actor.id
+  // The database must reject a longer lifetime, even for the correct supervisor.
+  await assert.rejects(tx(pool,async db=>{
+    await scope(db,tenant.id,undefined,true)
+    await db.query("SELECT set_config('night.platform_principal',$1,true)",[supervisor])
+    await db.query('DELETE FROM master_password_reset WHERE tenant_id=$1 AND staff_id=$2',[tenant.id,member.id])
+    await db.query(`INSERT INTO master_password_reset(tenant_id,staff_id,token_hash,expires_at)
+      VALUES($1,$2,$3,statement_timestamp()+interval '24 hours 1 second')`,[tenant.id,member.id,randomUUID()])
+  }),{code:'42501'})
+  assert.doesNotMatch(JSON.stringify(both.find(r=>r.status===409)),/recovery\//)
+  assert.equal(expect(await policy(receipt.url),200).mfa_required,false)
+  const directory=(await team()).members[0]
+  assert.equal(directory.active_recovery.link_id,receipt.link_id)
+  assert.equal(directory.active_recovery.expires_at,receipt.expires_at)
+  assert.equal(JSON.stringify(directory).includes(new URL(receipt.url).hash.slice(1)),false)
+  expect(await post(issuePath,platform,target,idempotency()),409)
+  const second=expect(await post(issuePath,platform,{...target,previous:receipt.link_id},idempotency()),200)
+  assert.equal(Date.parse(second.expires_at)-Date.parse(second.at),validityMs)
+  expect(await policy(receipt.url),400)
+  expect(await policy(second.url),200)
+  const revoke=previous=>post(issuePath,platform,{...target,action:'revoke',previous},idempotency())
+  expect(await revoke(receipt.link_id),409)
+  expect(await policy(second.url),200)
+  expect(await revoke(second.link_id),200)
+  expect(await policy(second.url),400)
+  assert.equal((await team()).members[0].active_recovery,null)
+  const final=expect(await post(issuePath,platform,target,idempotency()),200)
+  expect(await request('/session',{cookie:session}),200)
+  const recovery=new URL(final.url).hash.slice(1)
+  const complete={recovery,password:'Only used in testing new password!'}
+  expect(await post('/auth/master/recovery',null,complete),200)
+  expect(await post('/auth/master/recovery',null,complete),400)
+  expect(await request('/session',{cookie:session}),401)
+  expect(await post('/auth/master/login',null,{tenant:tenant.slug,email:address,password:complete.password}),200)
+  const updated=await team()
+  assert.deepEqual(updated.members[0].recovery_history.map(e=>e.status),['completed','issued','revoked','issued','issued'])
+  assert.equal(JSON.stringify(updated).includes(recovery),false)
+  const audit=await tx(owner,async db=>{
+    await scope(db,tenant.id,undefined,true)
+    return (await db.query("SELECT details FROM audit WHERE operation='auth.master_recovery.issued'")).rows
+  })
+  assert.equal(audit.length,3)
+  assert.equal(audit[0].details.platform_staff_id,expect(await request('/platform/session',{cookie:platform}),200).actor.id)
+  assert.equal(JSON.stringify(audit).includes(recovery),false)
+  expect(await request('/session',{cookie:master}),200)
+})
+
+test('代表・兼任・3人目を区別し、期限切れや無効化では本人の再設定を許可しない',async()=>{
+  const {tenant,invitation}=expect(await post('/platform/agencies',platform,{
+    legal_name:'個別宛先の検証',slug:'three-masters',email:'one@example.test',password_only:true,
+  },idempotency()),201)
+  const prefix='/platform/agencies/'+tenant.id
+  const activateLink=async info=>expect(await post('/auth/activate',null,{invite:new URL(info.url).hash.slice(1),password:pass}),200)
+  const reset=(id,previous=null)=>post(prefix+'/password-reset',platform,{action:'issue',target:id,previous},idempotency())
+  await activateLink(invitation)
+  for(const email of ['two@example.test','three@example.test']){
+    const info=expect(await post(prefix+'/invite',platform,{email,role:'master',stores:[]},idempotency()),201)
+    await activateLink(info)
+    expect(await reset(info.id),404)
+    expect(await post(prefix+'/approve',platform,{target:info.id}),200)
+  }
+  const {members}=expect(await request(prefix+'/team',{cookie:platform}),200)
+  assert.equal(members.length,3)
+  const [first,second,third]=members
+  const links=[]
+  for(const member of members)links.push(expect(await reset(member.id),200))
+  assert.deepEqual(links.map(m=>m.email),members.map(m=>m.email))
+  await tx(owner,async db=>{
+    await scope(db,tenant.id,undefined,true)
+    await db.query("UPDATE master_password_reset SET expires_at=clock_timestamp()-interval '1 second' WHERE staff_id=$1",[first.id])
+    await db.query('UPDATE staff SET disabled_at=now() WHERE id=$1',[second.id])
+  })
+  expect(await reset(second.id),404)
+  const check=i=>post('/auth/master/recovery/policy',null,{recovery:new URL(links[i].url).hash.slice(1)})
+  expect(await check(0),400)
+  expect(await post('/auth/master/recovery',null,{recovery:new URL(links[0].url).hash.slice(1),password:'Expired link must not work!'}),400)
+  expect(await check(1),400)
+  assert.equal(expect(await check(2),200).mfa_required,false)
+  let latest=links[2]
+  for(let i=0;i<4;i++)latest=expect(await reset(third.id,latest.link_id),200)
+  expect(await reset(third.id,latest.link_id),429)
+  expect(await post('/auth/master/recovery/policy',null,{recovery:new URL(latest.url).hash.slice(1)}),200)
+  // Revoke must remain available even at the issuance limit.
+  expect(await post(prefix+'/password-reset',platform,{action:'revoke',target:third.id,previous:latest.link_id},idempotency()),200)
+})
+
 test('現マスターのパスワード回復は登録メールへの一回限りリンクと既存MFAを必要とし、セッションだけを失効する',async()=>{
   const tenant='recovery-test',address='recovery@example.test',nextPassword='New password only for local test!'
   const invite=await bootstrap(owner,cfg,{slug:tenant,name:'回復検証用法人',email:address})
@@ -160,6 +276,7 @@ test('現マスターのパスワード回復は登録メールへの一回限�
   await assert.rejects(prepareMasterPasswordReset(pool,cfg,target),{code:'42501'})
   const issued=await prepareMasterPasswordReset(owner,cfg,target)
   assert.equal(issued.email,address)
+  assert.equal(issued.expires_at-issued.at,30*60*1000)
   const recovery=new URL(issued.url).hash.slice(1)
   expect(await request('/session',{cookie:existing}),200)
   const badCode=String((Number(code(invite.setup_key))+1)%1000000).padStart(6,'0')

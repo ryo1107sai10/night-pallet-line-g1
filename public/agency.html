@@ -6,6 +6,7 @@
   <title>店舗運用 | Night PRO LINE</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/agency-guide.css">
+  <link rel="stylesheet" href="/static/line-budget.css">
   <script type="module" src="/static/agency.mjs"></script>
 </head>
 <body>
@@ -41,6 +42,7 @@
       </details>
       <p id="agency-create-status" role="status"></p>
     </section>
+    <section class="panel" id="agency-budget" aria-label="LINEの月間送信枠" hidden></section>
     <section id="agency-save-recovery" class="panel stack" role="status" aria-live="polite" hidden></section>
     <div id="agency-beginner" hidden></div>
     <div id="agency-detailed" hidden>
@@ -57,7 +59,7 @@
           <summary>1. 店舗の利用適格性</summary>
           <form id="agency-store-eligibility">
             <label><input type="checkbox" name="verified"> 許可・届出およびLINE利用条件を確認済み</label>
-            <label>確認記録の参照・確認者 <input name="reference" maxlength="200" required></label>
+            <label>確認メモ（任意）<input name="reference" maxlength="200" placeholder="担当者と日時は自動記録"></label>
             <button type="submit">適格性を保存</button>
           </form>
         </details>
@@ -75,8 +77,9 @@
             <p id="agency-automation-ready" class="muted"></p>
             <label><input type="checkbox" name="contract"> 店舗の契約・LINE運用の許可を確認済み</label>
             <label><input type="checkbox" name="enabled"> 通常の採用自動配信を有効化</label>
-            <label>月あたりの送信上限 <input type="number" name="monthly_limit" min="1" max="1000000" required></label>
-            <label>確認者・変更理由 <input name="reason" maxlength="200" required></label>
+            <a href="#agency-budget">今月の送信枠を確認・変更する</a>
+            <label>補足（任意）<input name="reason" maxlength="170" placeholder="担当者と日時は自動記録"></label>
+            <label hidden>停止理由 <select name="stop_reason"><option>一時停止</option><option>配信内容の見直し</option><option>店舗の依頼</option><option>誤配信防止</option></select></label>
             <p class="muted">契約確認と自動配信の有効化は別です。本人同意・LINE接続・利用条件・配信処理の準備が必要です。</p>
             <button type="submit">契約・配信設定を保存</button>
           </form>

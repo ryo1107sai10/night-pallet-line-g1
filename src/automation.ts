@@ -21,8 +21,8 @@ const usesBookingUrl=(body:string)=>/\{\{\s*booking_url\s*\}\}/.test(body)
 const minute=60000
 const day=1440*minute
 type Event = { id:string;customer_id:string;kind:string;booking_id:string|null;booking_revision:number|null;happened_at:Date;scope_version:string }
-type Location = { id:string;name:string;timezone:string;cutoff:string;auto_enabled:boolean;eligible_at:Date|null
-  contract_active:boolean;auto_enabled_at:Date|null;scope_version:string;monthly_limit:number;stopped:boolean;tenant_stopped:boolean
+type Location = { id:string;revision:number;name:string;timezone:string;cutoff:string;auto_enabled:boolean;eligible_at:Date|null
+  contract_active:boolean;auto_enabled_at:Date|null;scope_version:string;monthly_limit:number|null;notification_reserve_percent:number;stopped:boolean;tenant_stopped:boolean
   tags_enabled:boolean;visits_enabled:boolean;tags_enabled_at:Date|null;visits_enabled_at:Date|null }
 type Run = { id:string;tenant_id:string;store_id:string;channel_id:string;scenario_id:string;customer_id:string
   node_id:string;wait_node:string|null;due_at:Date;event_kind:string;graph:Graph;booking_id:string|null
@@ -60,8 +60,8 @@ export async function processCustomerWebhook(db:DB,cfg:Config,c:Channel,event:{
 }
 
 export async function locationOf(db:DB,id:string) {
-  const {rows:[entry]}=await db.query<Location>(`SELECT s.id,s.name,s.timezone,to_char(s.cutoff,'HH24:MI') AS cutoff,
-    s.auto_enabled,s.auto_enabled_at,s.eligible_at,s.contract_active,s.monthly_limit,s.stopped,
+  const {rows:[entry]}=await db.query<Location>(`SELECT s.id,s.revision,s.name,s.timezone,to_char(s.cutoff,'HH24:MI') AS cutoff,
+    s.auto_enabled,s.auto_enabled_at,s.eligible_at,s.contract_active,s.monthly_limit,s.notification_reserve_percent,s.stopped,
     s.tags_enabled,s.visits_enabled,s.tags_enabled_at,s.visits_enabled_at,
     t.stopped AS tenant_stopped,concat_ws(':',t.delivery_version,s.delivery_version) AS scope_version
     FROM store s JOIN tenant t ON t.id=s.tenant_id WHERE s.id=$1`,[id])
@@ -90,7 +90,7 @@ export async function endScope(db:DB, filter:'store_id=$1'|'channel_id=$1'|'true
 }
 
 export async function updateAutomation(db:DB,cfg:Config,actor:Actor,id:string,input:{
-  revision:number;enabled:boolean;contract:boolean;monthly_limit:number;reason:string
+  revision:number;enabled:boolean;contract:boolean;monthly_limit?:number;reason:string
 }) {
   await lockDispatch(db,actor.tenant_id)
   const location=await locationOf(db,id)
@@ -106,11 +106,11 @@ export async function updateAutomation(db:DB,cfg:Config,actor:Actor,id:string,in
     for (const row of rows) if ((await summary(db,cfg,await channel(db,row.id))).status==='connected') verified=true
     if (!verified) throw new Fault(409,'AUTOMATION_LINE_NOT_READY','公式LINEの送受信テストと端末への到着確認が完了していません。公式LINEの接続画面で確認してください。')
   }
-  const updated=await db.query(`UPDATE store SET auto_enabled=$2,contract_active=$3,monthly_limit=$4,
+  const updated=await db.query(`UPDATE store SET auto_enabled=$2,contract_active=$3,monthly_limit=coalesce($4,monthly_limit),
     auto_enabled_at=CASE WHEN $2 AND NOT auto_enabled THEN clock_timestamp() ELSE auto_enabled_at END,
     delivery_version=CASE WHEN auto_enabled<>$2 OR contract_active<>$3 THEN delivery_version+1 ELSE delivery_version END,
     revision=revision+1 WHERE id=$1 AND revision=$5 RETURNING revision`,
-    [id,input.enabled,input.contract,input.monthly_limit,input.revision])
+    [id,input.enabled,input.contract,input.monthly_limit??null,input.revision])
   if (!updated.rowCount) throw conflict()
   if(!input.enabled||!input.contract)await db.query("UPDATE recruitment_intake_run SET stage='cancelled',answers_box=NULL WHERE store_id=$1 AND stage NOT IN ('complete','cancelled')",[id])
   if (!input.enabled || !input.contract) {
@@ -118,7 +118,7 @@ export async function updateAutomation(db:DB,cfg:Config,actor:Actor,id:string,in
     await endApplicantScope(db,'store_id=$1',[id],'店舗の自動配信を無効化')
   }
   await audit(db,actor.tenant_id,id,actor.id,'automation.settings',id,input.reason,
-    {enabled:input.enabled,contract:input.contract,monthly_limit:input.monthly_limit})
+    {enabled:input.enabled,contract:input.contract,monthly_limit:input.monthly_limit??location.monthly_limit})
   return updated.rows[0]
 }
 
@@ -219,8 +219,8 @@ async function barred(db:DB,cfg:Config,s:Location,c:Channel,run:Run,cst:Customer
   return null
 }
 
-async function allowance(db:DB,s:Location,run:Run,cst:Customer,category:string,except?:string) {
-  return messageBudget(db,s,cst.id,category==='marketing'?run.graph:undefined,except)
+async function allowance(db:DB,s:Location,run:Run,cst:Customer,category:string,except?:string,dispatch?:Parameters<typeof messageBudget>[5]) {
+  return messageBudget(db,s,cst.id,category==='marketing'?run.graph:undefined,except,dispatch)
 }
 
 async function step(db:DB,cfg:Config,s:Location,c:Channel,run:Run):Promise<Job|null> {
@@ -346,7 +346,7 @@ export async function runAutomation(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route)
     if (!channelReady(c) || c.generation!==job.generation) return null
     return c
   })
-  let remaining:number|null=null
+  let remaining:import('./line.js').LineQuota|null=null
   if (quota) {
     try {remaining=await api.quota(channelCredentials(cfg,quota))}
     catch { /* External quota verification is required before a new LINE request. */ }
@@ -376,8 +376,7 @@ export async function runAutomation(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route)
       job.attempt>3 || time-+job.first_attempt_at>30*minute?'再試行期限を超過':
       c.generation!==job.generation?'LINE認証情報が変更されました':expected!==body?'差し込み値が変更されました':
       (job.category==='marketing' && nextWindow(time,run.graph,s.timezone)!==time)?'配信可能時間外':
-      (await barred(db,cfg,s,c,run,p,booking,job.category)) || await allowance(db,s,run,p,job.category,job.id) ||
-      (remaining===null?'LINEの通数を確認できません':remaining<=0?'LINEの月間通数に達しました':null)
+      (await barred(db,cfg,s,c,run,p,booking,job.category)) || await allowance(db,s,run,p,job.category,job.id,{channel:c.id,quota:remaining})
     if (reason) {
       await db.query(`UPDATE automatic_send SET status=$2,reason=$3,next_at='infinity',body_box=NULL WHERE id=$1`,
         [job.id,job.attempt===1?'cancelled':'unknown',reason])

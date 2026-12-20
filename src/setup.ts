@@ -28,7 +28,9 @@ export async function migrate(pool: pg.Pool, role: string) {
     await db.query(`GRANT UPDATE (staff_id,co_staff_id,third_staff_id,pending_staff_id,pending_mode,pending_replace_id) ON night.tenant_master TO ${role}`)
     await db.query(`GRANT SELECT,INSERT ON night.tour_revision TO ${role}`)
     await db.query(`GRANT SELECT,DELETE ON night.supervisor_handoff TO ${role}`)
-    await db.query(`GRANT SELECT,DELETE,UPDATE (attempts) ON night.master_password_reset TO ${role}`)
+    await db.query(`GRANT SELECT,DELETE,INSERT (tenant_id,staff_id,token_hash,expires_at),UPDATE (attempts) ON night.master_password_reset TO ${role}`)
+    await db.query(`GRANT SELECT,DELETE,INSERT (tenant_id,staff_id,purpose,token_hash,expires_at),
+      UPDATE (attempts,secret,challenge_hash,verify_until,token_hash,verified_step) ON night.master_factor_setup TO ${role}`)
     await db.query(`GRANT SELECT,UPDATE ON night.tenant TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.scenario TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.studio_editor TO ${role}`)

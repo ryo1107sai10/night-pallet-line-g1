@@ -67,10 +67,11 @@ export function mountStoreHealth(root,{load,probe,accept,open,diagnose,compact=f
      checks.append(entry)
     }
     card.append(checks)
-    if(row.acceptance_ready&&!row.ready){
+    if(row.acceptance_ready&&!row.accepted_at&&!row.ready){
      const form=el('form',undefined,'health-confirm')
      form.append(el('strong','実機確認の記録'),el('p','一般LINEの端末で実際に確認した項目だけを選んでください。','muted'))
-     const items=[['received','公式LINEから検証メッセージを受信した'],['application','応募できた'],['booking','対面面談を確定した'],['overlap','Google予定と重なる枠は予約できなかった'],['notification','面談確定通知が実際に届いた']]
+     const items=[['received','公式LINEから検証メッセージを受信した'],['application','応募できた'],['booking','対面面談を確定した'],['overlap','Google予定と重なる枠は予約できなかった'],['notification','面談確定通知が実際に届いた']].filter(([key])=>!row.proof?.[key])
+     if(items.length<5)form.append(el('small','記録で確認できた項目は省略しています。','muted'))
      for(const [key,label] of items){const l=el('label');const i=el('input');i.type='checkbox';i.name=key;i.required=true;l.append(i,document.createTextNode(label));form.append(l)}
      const commit=el('button','実機確認を記録する');commit.type='submit';commit.disabled=busy;form.append(commit)
      form.onsubmit=e=>{e.preventDefault();if(!items.every(([key])=>form.elements[key].checked))return

@@ -7,11 +7,27 @@ const actionLabels={'interview.confirm':'予約確定','interview.reschedule':'�
 const stateLabels={published:'公開中',unpublished:'非公開',confirmed:'予約確定',cancelled:'取り消し',completed:'完了'}
 const roleLabels={platform:'全体管理者',admin:'管理マスター',manager:'管理者',recruiter:'採用担当'}
 const snapshot=(value,zone)=>value?formatAppointment(value,zone)+' · '+(stateLabels[value.status]??value.status)+(value.host_name?' · 担当 '+value.host_name:''):'記録なし・変更前なし'
-const reasonField=()=>{
+const reasonField=(booking=false)=>{
  const label=el('label','変更理由（必須）','field'),field=el('textarea')
  field.name='reason';field.required=true;field.maxLength=200;field.rows=2
  field.placeholder='例：応募者から変更希望があったため'
- label.append(field);return {label,field}
+ if(!booking){label.append(field);return {label,field}}
+ const select=el('select');select.name='reason_choice';select.required=true
+ const choices=['応募者の希望','店舗の都合','担当者の都合','日時の入力誤り','その他']
+ select.append(new Option('理由を選択',''),...choices.map(x=>new Option(x,x)))
+ field.rows=1;field.required=false;field.placeholder='補足（任意）';field.setAttribute('aria-label','変更理由の補足')
+ select.onchange=()=>{
+   field.required=select.value==='その他'
+   field.placeholder=field.required?'理由を入力してください':'補足（任意）'
+   field.maxLength=field.required?200:190
+ }
+ label.append(select,field)
+ return {label,read:()=>{
+   const extra=field.value.trim()
+   if(!select.value||select.value==='その他'&&!extra){select.reportValidity();field.reportValidity();return ''}
+   const text=select.value==='その他'?extra:select.value+(extra?'（'+extra+'）':'')
+   return text.length<=200?text:''
+ }}
 }
 
 export function mountHistory(panel,{store,load,active,report}){
@@ -93,7 +109,7 @@ export function bookingEditor(slot,{store,today,load,save,active,report}){
  choice.name='slot';choice.required=true;slotLabel.append(choice)
  const status=el('p','','field-hint')
  target.append(dateLabel,slotLabel,status)
- const reason=reasonField(),ackLabel=el('label','応募者本人に変更内容を連絡し、確認済みです。','history-ack'),ack=el('input')
+ const reason=reasonField(true),ackLabel=el('label','応募者本人に変更内容を連絡し、確認済みです。','history-ack'),ack=el('input')
  ack.type='checkbox';ack.name='applicant_notified';ack.required=true;ack.className='inline-check';ackLabel.prepend(ack)
  const submit=el('button','日程変更を確定','primary');submit.type='submit'
  form.append(el('p','応募者と調整済みの場合だけ操作してください。元の予約・変更理由・操作担当者を履歴に保存します。','field-hint'),actionLabel,target,reason.label,ackLabel,submit)
@@ -124,10 +140,11 @@ export function bookingEditor(slot,{store,today,load,save,active,report}){
  form.onsubmit=async event=>{
    event.preventDefault()
    const cancel=action.value==='cancel'
-   if(!ack.checked||!reason.field.value.trim()||(!cancel&&!choice.value))return
+   const explanation=reason.read()
+   if(!ack.checked||!explanation||(!cancel&&!choice.value))return
    if(!confirm(cancel?'この応募者の予約を取り消しますか？ 確定済みの予定・通知も更新され、履歴に残ります。':'選択した枠に予約を変更しますか？ 既存の予定・通知も更新され、履歴に残ります。'))return
    submit.disabled=true
-   try{await save({action:action.value,revision:slot.booking_revision,reason:reason.field.value.trim(),applicant_notified:true,...(cancel?{}:{slot:choice.value})})}
+   try{await save({action:action.value,revision:slot.booking_revision,reason:explanation,applicant_notified:true,...(cancel?{}:{slot:choice.value})})}
    catch(error){if(active())report(error.message)}finally{submit.disabled=false}
  }
  return box

@@ -1,3 +1,4 @@
+import {lineGuide} from './line-diagnostics.mjs'
 import {jsonFetch,apiError} from './api-client.mjs'
 // Supervisor-only assistant. Static assets and every API are protected by the platform session.
 import {healthDestination} from '/static/store-health.mjs'
@@ -36,7 +37,7 @@ export function mountPiyomaru(page='platform'){
   let libraryFilter='all',libraryQuery='',librarySelected=null,libraryPage=1
   let managingLibrary=false,managedMaterial='',materialHistory=[],materialHistoryLoading=false
   let pendingMaterialPublish=null
-  let diagnosisRows=null,diagnosisSelected='',diagnosisLoading=false,diagnosisError='',questionSeed=''
+  let lineHelp=null,diagnosisRows=null,diagnosisSelected='',diagnosisLoading=false,diagnosisError='',questionSeed=''
   let guideId='',guideTarget='',guideSearch=''
   const videoPositions=new Map()
   const badge=el('span','準備中','piyo-badge'),face=sprite('normal')
@@ -141,7 +142,7 @@ export function mountPiyomaru(page='platform'){
     const send=el('button','送信','piyo-primary');send.type='submit';send.disabled=busy
     const footer=el('div',null,'piyo-row');footer.append(modeSelect,send)
     const resetChat=button('新しい質問を始める',()=>{if(!busy){messages=[];history=[];drawMessages();question.focus()}},'piyo-chip')
-    form.append(question,footer,resetChat,el('small','認証コード・パスワード・応募者の個人情報は入力しないでね。','piyo-muted'))
+    form.append(question,footer,resetChat,el('small','認証コード・パスワード・応募者の個人情報・Googleカレンダーから取得した情報は入力しないでね。','piyo-muted'))
     form.onsubmit=async e=>{e.preventDefault();const value=question.value.trim();if(!value||busy)return;question.value='';await ask(value,drawMessages,send)}
     const chips=el('div',null,'piyo-chips')
     for(const q of quickQuestions)chips.append(button(q,()=>{if(!busy){question.value='';void ask(q,drawMessages,send)}},'piyo-chip'))
@@ -235,6 +236,17 @@ export function mountPiyomaru(page='platform'){
   }
   function drawDiagnosis(){
     const intro=el('div',null,'piyo-welcome');intro.append(el('span','店舗の状態を診断する','piyo-kicker'),el('p','最新の設定を読み取り、止まっている作業と修正先を案内します。診断だけでは設定や配信を変えません。'));content.append(intro)
+    if(lineHelp?.isConnected&&lineHelp.dataset.stage){
+      const [title,steps]=lineGuide(lineHelp.dataset.stage)
+      const tip=el('div',null,'piyo-welcome')
+      tip.append(el('span','公式LINEの接続診断','piyo-kicker'),el('strong',title),el('p',steps),
+        button('接続診断の画面に戻る',()=>{
+          close();document.querySelector('.line-diagnosis .ld-next')?.scrollIntoView({block:'center'})
+        },'piyo-primary'))
+      const store=diagnosisRows?.find(r=>r.id===diagnosisSelected)
+      if(store)tip.append(button('実機テストの画面ツアー',()=>chooseGuide('line_test',store.tenant+':'+store.id)))
+      content.append(tip)
+    }
     if(!diagnosisRows){
       content.append(el('p',diagnosisError||'店舗の状態を確認しています…','piyo-muted'))
       if(diagnosisError)content.append(button('再確認',()=>refreshDiagnosis(),'piyo-primary'))
@@ -242,7 +254,7 @@ export function mountPiyomaru(page='platform'){
       return
     }
     if(!diagnosisRows.length){content.append(el('p','監督対象の店舗がありません。','piyo-muted'));return}
-    const chooser=select(diagnosisRows.map(r=>[r.id,r.company+' / '+r.name]),diagnosisSelected);chooser.onchange=()=>{diagnosisSelected=chooser.value;render()}
+    const chooser=select(diagnosisRows.map(r=>[r.id,r.company+' / '+r.name]),diagnosisSelected);chooser.onchange=()=>{lineHelp=null;diagnosisSelected=chooser.value;render()}
     content.append(field('診断する店舗',chooser),button('全店舗の状態を更新',()=>refreshDiagnosis()))
     const row=diagnosisRows.find(r=>r.id===diagnosisSelected);if(!row)return
     const problems=row.checks.filter(c=>c.state==='action'||c.state==='warning')
@@ -380,7 +392,7 @@ export function mountPiyomaru(page='platform'){
     if(pendingMaterialPublish){
       const panel=el('form',null,'piyo-welcome')
       const label=el('label',null,'piyo-check'),checked=input('checkbox');checked.required=true
-      label.append(checked,document.createTextNode('教材の内容を確認しました。認証情報・応募者の個人情報が含まれていません。'))
+      label.append(checked,document.createTextNode('教材の内容を確認しました。認証情報・応募者の個人情報・Googleカレンダー取得データが含まれていません。'))
       const send=el('button',pendingMaterialPublish.id?'確認して公開':'標準教材へ復帰','piyo-primary');send.type='submit';send.disabled=busy
       panel.append(el('strong',pendingMaterialPublish.id?'公開する版の最終確認':'標準教材に戻す'),el('p',pendingMaterialPublish.title),label,send,button('キャンセル',()=>{pendingMaterialPublish=null;render()}))
       panel.onsubmit=e=>{e.preventDefault();if(checked.checked)void activateMaterial(m,pendingMaterialPublish.id)}
@@ -625,7 +637,7 @@ export function mountPiyomaru(page='platform'){
     const note=el('textarea');note.maxLength=300;note.rows=3;note.placeholder='例：対象のチャネルを確認し、Webhook URLを登録し直す…';note.required=true
     const outcome=input('text','',120);outcome.placeholder='例：LINEの検証に成功し、受信も確認';outcome.required=true
     const check=input('checkbox');check.value='yes';check.required=true
-    const checkLabel=el('label','確認済みの手順で、個人情報・認証情報は含みません。','piyo-check');checkLabel.prepend(check)
+    const checkLabel=el('label','確認済みの手順で、個人情報・認証情報・Googleカレンダー取得データは含みません。','piyo-check');checkLabel.prepend(check)
     const noteForm=el('form',null,'piyo-config'),noteSubmit=el('button','確認済み手順を覚える','piyo-primary');noteSubmit.type='submit'
     noteForm.append(field('手順の分類',noteTopic),field('発生した問題・症状',symptom),field('解決した手順',note),field('実際に確認した結果',outcome),checkLabel,noteSubmit)
     noteForm.onsubmit=async event=>{event.preventDefault();if(busy||!check.checked)return;busy=true;noteSubmit.disabled=true;state('working')
@@ -647,6 +659,6 @@ export function mountPiyomaru(page='platform'){
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopPropagation();close()}})
   window.addEventListener('npl:piyomaru-guide',e=>chooseGuide(e.detail?.id??''))
-  window.addEventListener('npl:piyomaru-diagnose',e=>{diagnosisSelected=e.detail?.store??'';diagnosisRows=null;void open('diagnosis')})
+  window.addEventListener('npl:piyomaru-diagnose',e=>{lineHelp=e.detail?.issue?document.querySelector('.line-diagnosis .ld-next'):null;diagnosisSelected=e.detail?.store??'';diagnosisRows=null;void open('diagnosis')})
   state('normal')
 }

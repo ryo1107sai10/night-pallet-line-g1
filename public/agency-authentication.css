@@ -1,0 +1,30 @@
+#agency-authentication,.factor-log,#authentication-overview{scroll-margin-top:80px}
+#authentication-overview{margin:14px 0 4px}
+.factor-log{margin-top:20px}
+.factor-log summary,#authentication-overview summary{cursor:pointer;font-weight:700;color:#183e69;padding:12px 0;line-height:1.6}
+.factor-row,.factor-event{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:15px 0;border-top:1px solid #d5dfeb;overflow-wrap:anywhere}
+.factor-row:first-child{border:0}
+.factor-row>:first-child,.factor-event>:nth-child(2){flex:1 1 200px;min-width:0}
+.factor-row :is(h2,p){margin:0}
+.factor-row button,.factor-form button{height:auto;white-space:normal;max-width:100%}
+.factor-badge{border-radius:6px;padding:6px 10px;font-size:14px;font-weight:650;color:#08614f;background:#e3f6ef}
+.factor-badge.password{color:#304562;background:#edf2fa}
+.factor-warning,.factor-badge.mixed{color:#814307;background:#fff3d9;padding:9px}
+.factor-event{font-size:14px}
+.factor-event span{color:#4c607d}
+.factor-form{background:#f3f7ff;border:1px solid #c9daee;padding:16px;margin:12px 0;border-radius:12px;overflow-wrap:anywhere;min-width:0}
+.factor-form input{margin:10px 0;max-width:100%}
+.factor-form button{margin:4px 10px 4px 0}
+.factor-setup img{display:block;width:260px;max-width:100%;height:auto;margin:auto}
+.factor-setup code{display:block;overflow-wrap:anywhere;user-select:all;padding:12px;font-size:16px;background:#f2f5fa}
+.factor-setup summary{cursor:pointer;color:#204876;padding:12px 0}
+.factor-setup [hidden],#agency-authentication [hidden]{display:none!important}
+@media(max-width:620px){.factor-row>div,.factor-row button,.factor-event span,.factor-form button{width:100%;flex-basis:100%}.factor-form button{margin-right:0}.factor-row{gap:8px}.factor-event{gap:5px}.factor-form{padding:12px}}
+
+#agency-authentication h3{overflow-wrap:anywhere}
+#agency-authentication .factor-badge{display:inline-block}
+@media(max-width:760px){
+  body.factor-in-view #npl-tour,body.factor-in-view .piyo-launcher{visibility:hidden}
+  .factor-event{flex-direction:column;align-items:flex-start}
+  .factor-event>:nth-child(2),.factor-event span{flex:0 1 auto}
+}

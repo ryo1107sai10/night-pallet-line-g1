@@ -23,7 +23,7 @@
         <details id="master-login-help" hidden>
           <summary>パスワードを忘れた・ログインできない方</summary>
           <p>法人ID、登録メールアドレス、本人が設定したパスワードを確認してください。招待で登録した直後に有効化待ちの場合は発行者に確認してください。</p>
-          <p>パスワード再設定が必要な場合は管理者に本人専用の再設定リンクを依頼し、登録メールから開いてください。認証情報を第三者に送る必要はありません。</p>
+          <p>パスワードを忘れた場合は管理者に本人専用の再設定リンクを依頼し、受け取った最新のリンクを開いてください。認証情報を第三者に送る必要はありません。</p>
         </details>
       </form>
       <section id="agency-invite-help" class="panel stack" hidden>
@@ -69,7 +69,7 @@
     <label>公式アカウント名<input name="label" required></label>
     <label>用途<select name="purpose"><option value="customer">顧客</option><option value="recruitment">採用</option><option value="shared">顧客・採用兼用</option></select></label>
     <label>所有法人<input name="owner_name" required></label>
-    <label>管理権限の確認記録<input name="management_authority" required></label>
+    <label>管理権限の補足（任意）<input name="management_authority"></label>
     <label>認証種別<select name="account_type"><option value="unverified">未認証</option><option value="verified">認証済み</option><option value="premium">プレミアム</option></select></label>
     <label>既存Webhook URL<input name="existing_webhook" type="url" placeholder="任意"></label>
     <label>利用中のツール<input name="existing_tools" placeholder="任意"></label>

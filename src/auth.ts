@@ -94,6 +94,11 @@ export async function login(pool: pg.Pool, cfg: Config, input: unknown, ip: stri
     const authorized = mode==='platform' ? staff.designated_platform :
       !staff.supervisor_only && (staff.role==='admin' ? staff.designated_master : mode==='staff' && staff.agency_staff)
     if(!authorized)return null
+    // A policy switch can commit while login waits for the master row lock.
+    if(kind==='staff'&&staff.designated_master){
+      const {rows:[current]}=await db.query('SELECT agency_master_password_only FROM tenant WHERE id=$1',[staff.tenant_id])
+      staff.agency_master_password_only=current.agency_master_password_only
+    }
     const passwordOnly=kind==='staff'&&staff.role==='admin'&&staff.designated_master&&!staff.supervisor_only&&(staff.agency_master_password_only||(staff.agency_staff&&staff.mfa_required===false))
     if(!passwordOnly&&!data.code)throw new Fault(400,'MFA_REQUIRED','認証アプリの現在の6桁コードを入力してください。')
     const step=passwordOnly?null:consumeFactor(cfg,staff,data.code!)

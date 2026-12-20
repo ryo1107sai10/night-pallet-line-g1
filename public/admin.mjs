@@ -1,7 +1,8 @@
+import {lineDiagnostics} from './line-diagnostics.mjs'
 import {createHoursEditor,hoursPayload} from '/interview/hours-form.mjs'
 import {jsonFetch,apiError} from './api-client.mjs'
 import {workspace,workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
-import {lineSetupLinks,lineConsoleId,lineFriendAddUrl,optionalProviderId} from './line-setup.mjs'
+import {lineAttestations,lineSetupLinks,lineConsoleId,lineFriendAddUrl,optionalProviderId} from './line-setup.mjs'
 import {mountDashboard} from '/static/dashboard.mjs'
 import {masterTeam} from '/static/master-team.mjs'
 
@@ -53,14 +54,6 @@ const featureGuides = {
 }
 const featureBilling = new Set(['campaigns_enabled','reminders_enabled','token_interviews_enabled','token_customers_enabled'])
 const sendStatus = { queued:'待機中',submitting:'LINEへ提出中',accepted:'LINE受付済',failed:'送信失敗',unknown:'結果不明',cancelled:'取消' }
-const checks = {
-  ownership_verified:'法人が所有する公式アカウントと管理権限を確認した',
-  provider_verified:'対象チャネルの所属先を確認した（ID入力不要）',
-  redelivery_enabled:'Webhookの再送を有効にした',
-  auto_reply_checked:'既存ツールと公式管理画面の応答重複を確認した',
-  non_developer:'開発者権限のない利用者をテストに使用する',
-  delivery_confirmed:'テスト利用者の端末でメッセージの受信を確認した',
-}
 let session
 let storeId = new URLSearchParams(location.search).get('store')
 let channelId
@@ -280,6 +273,7 @@ function lineRegistration(base) {
     data.messaging_id=lineConsoleId(data.messaging_id,'channel')
     if(!data.messaging_id)throw new Error('チャネルIDは、数字またはLINE Developersのチャネル設定画面URLを入力してください。')
     for (const optional of ['existing_webhook','existing_tools']) if (!data[optional]) delete data[optional]
+    data.management_authority=data.management_authority?.trim()||'設定確認時に管理権限を記録'
     const created = await api(base+'/connections','POST',data,key)
     channelId = created.id
     if (['#line-setup','#line-register'].includes(location.hash)) history.replaceState(null,'','#line-connection')
@@ -467,7 +461,7 @@ function connectedPanel(base, c, testers) {
     lineLink('アクセストークン（長期）・Webhook設定',links.messagingSettings),
     lineLink('応答設定の公式手順',links.responseHelp))
   if(links.friendAdd)shortcuts.append(lineLink('友だち追加リンクを開く',links.friendAdd))
-  box.append(shortcuts,urls,el('p','設定記録を保存し、トークンとWebhookを確認してからテスト利用者を登録します。','muted'))
+  box.append(shortcuts,urls,el('p','設定記録を保存するとトークンとWebhookを自動で照合します。','muted'))
   if(session.actor.role==='admin'){
     const providerField=field('プロバイダーID（任意）','provider_id',{required:false,value:c.provider_id??''})
     providerField.querySelector('input').placeholder='分からなければ空欄でOK'
@@ -479,57 +473,9 @@ function connectedPanel(base, c, testers) {
     providerDetails.id='line-provider-settings'
     box.append(providerDetails)
   }
-  const consoleInputs = Object.entries(checks)
-    .map(([key,label])=>field(label,key,{type:'checkbox',value:c.checks[key]}))
-  box.append(details('公式管理画面で確認した項目',formOf([...consoleInputs,field('確認者・根拠','reason')],
-    '確認内容を保存',async data=>{
-      const values = Object.fromEntries(Object.keys(checks).map(key=>[key,data[key]==='on']))
-      await change(prefix+'/console','PATCH',{...values,reason:data.reason,revision:c.revision},'確認内容を保存しました。')
-    })))
-  const steps = [
-    ['トークンとボットの照合','token_verified','token'],
-    ['Webhookの疎通','webhook_verified','webhook'],
-    ['テスター本人確認（メッセージ方式）','tester_verified'],
-    ['テスト利用者から受信','receive_verified'],
-    ['LINEへのテスト送信受付','send_accepted'],
-  ]
-  for (const [label,key,action] of steps) {
-    const row = el('div',null,'record actions')
-    row.append(el('span',label),status(c.checks[key]?'確認済':'未確認',c.checks[key]))
-    if (action) row.append(button('確認する',async ()=>{
-      const updated = await api(prefix+'/check-'+action,'POST',{revision:c.revision})
-      await refresh()
-      feedback(updated.checks[key] ? label+'を確認しました。' : label+'を確認できません。設定を確認してください。',!updated.checks[key])
-    }))
-    box.append(row)
-  }
-  const invitation = el('pre')
-  invitation.hidden = true
-  const selected = c.purpose==='shared' ? {customer:'顧客',recruitment:'採用'} : {[c.purpose]:types[c.purpose]}
-  const invite = formOf([field('テスト用途','purpose',{choices:selected})],'テストコードを発行',async (data,key)=>{
-    const result = await api(prefix+'/tests','POST',data,key)
-    invitation.textContent = 'テストコード　'+result.code+'\n公式アカウントのトークで「接続テスト '+result.code+'」と送信すると本人確認が完了します。'+
-      '\n期限（日本時間）　'+date(result.expires_at)
-    invitation.hidden = false
-    feedback('発行しました。テスト利用者にコードを渡し、トークで送信してもらってください。')
-  })
-  const tests = details('テスト利用者の登録と送信',
-    el('p','テストコードのメッセージで本人確認した後、テスト利用者から公式アカウントへメッセージを1通送ってもらいます。'),
-    invite,invitation,button('テストの進捗を更新',refresh))
-  tests.id='line-tester';if(location.hash==='#line-tester')tests.open=true
-  for (const tester of testers) {
-    const row = el('div',null,'record')
-    const active = Date.parse(tester.expires_at)>Date.now()
-    row.append(el('p',types[tester.purpose]+' · '+(tester.verified_at?'本人確認済':'本人確認待ち')+
-      ' · '+(tester.received?'受信済':'受信待ち')+' · '+(sendStatus[tester.send_status]??'未送信')))
-    if (!tester.send_status && tester.received && active) {
-      row.append(button('接続テストを1通送る',async ()=>{
-        await change(prefix+'/tests/'+tester.id+'/send','POST',{},'テスト送信を受け付けました。進捗を更新して確認してください。',true)
-      }))
-    }
-    tests.append(row)
-  }
-  box.append(tests,details('トークンとシークレットを交換',formOf([
+  box.append(lineDiagnostics({channel:c,prefix,testers,platform:!!session.actor.platform,
+    call:(path,method,data)=>api(path,method,data,method==='POST'),refresh,notify:feedback}))
+  box.append(details('トークンとシークレットを交換',formOf([
     template('credentials-fields'),field('交換する理由','reason'),
   ],'交換して再検証へ',data=>change(prefix+'/credentials','PATCH',{...data,revision:c.revision},
     '認証情報を更新しました。再度、接続テストを実施してください。'))),stopForm(prefix+'/stop',c,'公式アカウントの配信'))
@@ -888,8 +834,7 @@ function setupPanel(setup, store, base) {
       autoList.append(row)
     }
     lineBox.append(autoList)
-    const manual = Object.entries(checks)
-      .map(([key,label])=>label+'：'+(connection.manual[key] ? '確認済' : '未確認'))
+    const manual = lineAttestations(connection.manual).map(item=>item.label+'：'+(item.checked?'確認済':'未確認'))
     lineBox.append(el('p','公式管理画面で確認する項目（LINE接続パネルで保存）　'+manual.join(' / '),'muted'))
   }
   wrap.append(lineBox)
@@ -1004,9 +949,9 @@ async function render() {
       el('p','LINE自動配信は「顧客・予約 → 自動配信」で店舗ごとに設定できます。','muted')))
     if (admin) storePanel.append(details('店舗の利用適格性',formOf([
       field('許可・届出およびLINE利用条件を確認済み','verified',{type:'checkbox',value:store.eligible_at}),
-      field('確認記録の参照番号または理由','reference'),
+      field('確認メモ（任意） 担当者と日時は自動記録','reference',{required:false}),
     ],'確認結果を保存',data=>change(base+'/eligibility','PATCH',{
-      revision:store.revision,verified:data.verified==='on',reference:data.reference,
+      revision:store.revision,verified:data.verified==='on',reference:data.reference.trim()||(data.verified==='on'?'許可・届出とLINE利用条件を確認':'利用条件の確認解除'),
     },'適格性の確認結果を保存しました。'))))
     if (manage) storePanel.append(stopForm(base+'/stop',store,'店舗の配信'),auditPanel(base+'/audit'))
   }

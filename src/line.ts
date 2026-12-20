@@ -170,6 +170,20 @@ export async function summary(db: DB, cfg: Config, c: Channel) {
   }
 }
 
+export type LineQuota = {limit:number|null;used:number}
+
+// Only these coarse outcomes can enter the operator-facing log. Never retain LINE
+// payloads, Webhook destinations, access tokens or customer identifiers.
+export type LineIssue='token_rejected'|'wrong_channel'|'bot_unavailable'|'wrong_bot'|
+  'webhook_read'|'webhook_url'|'webhook_off'|'webhook_test'|'token_first'|'busy'|'unavailable'
+type ReportIssue=(reason:LineIssue)=>void
+function checkAvailability(response:Response,report?:ReportIssue){
+  if(response.status===429||response.status>=500){
+    report?.(response.status===429?'busy':'unavailable')
+    throw lineUnavailable()
+  }
+}
+
 export class LineAPI {
   readonly modules:LineModuleAPI
   constructor(private request: typeof fetch = fetch) {
@@ -198,19 +212,20 @@ export class LineAPI {
     }
   }
 
-  async botIdentityForChannel(messagingId: string, cred: Credentials) {
+  async botIdentityForChannel(messagingId: string, cred: Credentials, report?:ReportIssue) {
     const endpoint = '/oauth2/v2.1/verify?' + new URLSearchParams({ access_token: cred.access_token })
     const verified = await (cred.token_type === 'v2.1'
       ? this.call(endpoint)
       : this.call('/v2/oauth/verify',{method:'POST',body:new URLSearchParams({access_token:cred.access_token})}))
-    if (verified.status === 429 || verified.status >= 500) throw lineUnavailable()
-    if (!verified.ok || String((await verified.json()).client_id) !== messagingId) return null
+    checkAvailability(verified,report)
+    if (!verified.ok) {report?.('token_rejected');return null}
+    if (String((await verified.json()).client_id) !== messagingId) {report?.('wrong_channel');return null}
     const bot = await this.call('/v2/bot/info', { headers: { Authorization: 'Bearer ' + cred.access_token } })
-    if (bot.status === 429 || bot.status >= 500) throw lineUnavailable()
-    if (!bot.ok) return null
+    checkAvailability(bot,report)
+    if (!bot.ok) {report?.('bot_unavailable');return null}
     const payload=await bot.json()
     const identity = userId.safeParse(payload.userId)
-    if(!identity.success)return null
+    if(!identity.success){report?.('bot_unavailable');return null}
     const basic=z.string().regex(/^@[a-zA-Z0-9._-]{1,30}$/).safeParse(payload.basicId)
     return {userId:identity.data,basicId:basic.success?basic.data:null}
   }
@@ -224,21 +239,24 @@ export class LineAPI {
     return !!c.messaging_id && await this.botIdForChannel(c.messaging_id,cred) === c.bot_user_id
   }
 
-  async checkWebhook(cred: SendCredentials, expected: string) {
+  async checkWebhook(cred: SendCredentials, expected: string, report?:ReportIssue) {
     if ('module' in cred) return false
     const authorization = { Authorization: 'Bearer ' + cred.access_token }
     const settings = await this.call('/v2/bot/channel/webhook/endpoint', { headers: authorization })
-    if (settings.status === 429 || settings.status >= 500) throw lineUnavailable()
-    if (!settings.ok) return false
+    checkAvailability(settings,report)
+    if (!settings.ok) {report?.([401,403].includes(settings.status)?'token_rejected':'webhook_read');return false}
     const configured = await settings.json()
-    if (configured.endpoint !== expected || configured.active !== true) return false
+    if (configured.endpoint !== expected) {report?.('webhook_url');return false}
+    if (configured.active !== true) {report?.('webhook_off');return false}
     const result = await this.call('/v2/bot/channel/webhook/test', { method: 'POST',
       headers: { ...authorization, 'Content-Type': 'application/json' }, body: '{}' })
-    if (result.status === 429 || result.status >= 500) throw lineUnavailable()
-    return result.ok && (await result.json()).success === true
+    checkAvailability(result,report)
+    if(result.ok && (await result.json()).success === true)return true
+    report?.('webhook_test')
+    return false
   }
 
-  async quota(cred: SendCredentials) {
+  async quota(cred: SendCredentials):Promise<LineQuota> {
     const headers = await this.headers(cred)
     const [limit,consumption] = await Promise.all([
       this.call('/v2/bot/message/quota',{headers}), this.call('/v2/bot/message/quota/consumption',{headers}),
@@ -248,7 +266,7 @@ export class LineAPI {
       z.object({type:z.literal('none')}),z.object({type:z.literal('limited'),value:z.int().nonnegative()}),
     ]).parse(await limit.json())
     const used = z.object({totalUsage:z.int().nonnegative()}).parse(await consumption.json()).totalUsage
-    return ceiling.type==='none'?Infinity:Math.max(0,ceiling.value-used)
+    return {limit:ceiling.type==='none'?null:ceiling.value,used}
   }
 
   async makeRecruitmentMenu(cred:SendCredentials,variant:'normal'|'booked',png:Uint8Array){

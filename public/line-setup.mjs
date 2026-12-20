@@ -78,3 +78,45 @@ export function lineSetupLinks({provider_id, messaging_id, basic_id} = {}) {
     hasProvider:!!provider,hasMessaging:!!messaging,hasBasic:!!basic,
   }
 }
+
+// Only combine facts the operator is explicitly attesting to. Keep partially
+// verified legacy records separate so an unrelated save cannot unset a flag.
+export function lineAttestations(checks){
+  const list=[]
+  function group(keys,label,individual){
+    if(keys.length>1&&!!checks[keys[0]]!==!!checks[keys[1]]){
+      keys.forEach((k,i)=>group([k],individual[i]));return
+    }
+    list.push({keys,label,name:keys[0],checked:keys.every(k=>checks[k]===true),
+      disabled:checks.send_accepted!==true&&keys.some(k=>k==='delivery_confirmed'||k==='non_developer')})
+  }
+  group(['ownership_verified','provider_verified'],'公式LINEの管理権限とチャネルの所属先を確認した',['公式LINEの管理権限を確認した','チャネルの所属先を確認した'])
+  group(['redelivery_enabled'],'Webhookの再送を有効にした')
+  group(['auto_reply_checked'],'自動応答が重複しないことを確認した')
+  group(['non_developer','delivery_confirmed'],'管理・開発権限のない一般LINEでテストメッセージを受信した',['管理・開発権限のない一般LINEで確認した','テストメッセージが端末に届いた'])
+  return list
+}
+export function lineRecord(channel,data){
+  const values={non_developer:false,delivery_confirmed:false}
+  for(const {name,keys,disabled} of lineAttestations(channel.checks))
+    for(const key of keys)values[key]=disabled?channel.checks[key]===true:data[name]==='on'
+  const reason=data.reason?.trim()||(values.delivery_confirmed?'公式LINEの設定と端末への到着を記録':'公式LINEの設定確認')
+  return {...values,reason,revision:channel.revision}
+}
+export async function recordAndVerify(channel,prefix,call,data){
+  const body=lineRecord(channel,data)
+  let latest=await call(prefix+'/console','PATCH',body)
+  if(!body.ownership_verified||!body.provider_verified||!body.redelivery_enabled||!body.auto_reply_checked)
+    return '設定を保存しました。未確認の項目があります。'
+  for(const item of ['token','webhook']){
+    const key=item+'_verified'
+    if(latest.checks?.[key])continue
+    const label=item==='token'?'トークン':'Webhook'
+    try{latest=await call(prefix+'/check-'+item,'POST',{revision:latest.revision})}
+    catch{return '設定を保存しました。'+label+'の照合結果が不明です。最新の状態を取得してください。'}
+    if(!latest.checks?.[key])return '設定を保存しました。'+label+'の設定を見直し、再確認してください。'
+  }
+  if(body.delivery_confirmed&&body.non_developer)return '端末への到着を保存しました。'
+  if(latest.checks?.send_accepted)return '設定を保存しました。一般LINEで受信したら、最後の確認を保存してください。'
+  return '設定を保存し、接続を照合しました。実機テストに進んでください。'
+}

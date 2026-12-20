@@ -1,3 +1,4 @@
+import {drawAuthentication} from '/static/platform-authentication.mjs'
 import {platformApi} from '/static/platform-api.mjs'
 import {mountTour} from '/static/tour.mjs'
 import {mountPiyomaru} from '/static/piyomaru.mjs'
@@ -136,24 +137,164 @@ function drawTenantList(){
   selector.value=selectedId
   tenants.replaceChildren()
   const current=records.find(r=>r.id===selectedId)
-  if(!current){tenants.append(element('li','管理する代理店を選択してください。','muted'));return}
+  const drawModes=()=>drawAuthentication(records,selectedId,id=>{selector.value=id;selector.onchange()},reloadTenants)
+  if(!current){drawModes();tenants.append(element('li','管理する代理店を選択してください。','muted'));return}
   const row=element('li',null,'record'),detail=element('div',null,'onboarding-store')
   detail.append(element('strong',current.legal_name),element('span','法人ID '+current.slug+' · '+current.stores+'店舗','muted'))
   if(current.stopped)detail.append(element('span','配信停止中','status bad'))
   row.append(detail,button('契約店舗の管理を開く',async()=>{try{await enterTenant(current.id)}catch(error){report(error)}},'primary'))
+  if(current.agency){
+    const jump=button('パスワード再設定',()=>{
+      const section=directoryDetail.querySelector('#master-password-help')
+      if(section){section.focus({preventScroll:true});section.scrollIntoView({block:'start'})}
+    })
+    jump.id='master-password-jump'
+    jump.disabled=true
+    row.append(jump)
+  }
   tenants.append(row)
+  drawModes()
 }
 const roleNames={admin:'全店舗管理マスター',manager:'店舗運用担当者',recruiter:'採用担当者',sales:'営業担当者',reporter:'閲覧担当者'}
 async function loadTeam(){
   const selected=selectedId,version=++teamVersion
+  const jump=document.querySelector('#master-password-jump')
+  if(jump)jump.disabled=true
   directoryDetail.hidden=!selected
-  if(!selected)return
+  if(!selected){directoryDetail.replaceChildren();return}
   directoryDetail.replaceChildren(element('h2','選択中の代理店'),element('p','読み込んでいます…','muted'))
   try{
     const state=await platformApi('/agencies/'+selected+'/team')
     if(version!==teamVersion||selected!==selectedId)return
     renderTeam(state)
   }catch(error){if(version===teamVersion)report(error)}
+}
+// A copied link may leave the browser. Never restore its panel from the back/forward cache.
+window.addEventListener('pagehide',()=>{
+  for(const panel of document.querySelectorAll('.recovery-confirm'))panel.replaceChildren()
+})
+window.addEventListener('pageshow',event=>{if(event.persisted)loadTeam().catch(report)})
+function recoveryActions(item,member,state){
+  const events=(member.recovery_history??[]).slice(0,5)
+  const labels={issued:'リンク発行',revoked:'無効化',completed:'再設定完了'}
+  const controls=element('div',null,'recovery-actions')
+  const history=element('details',null,'recovery-history')
+  const panel=element('div',null,'recovery-confirm')
+  const feedback=element('p',null,'recovery-feedback')
+  feedback.setAttribute('role','status')
+  feedback.tabIndex=-1
+  panel.hidden=true
+  let active=member.active_recovery, expiryTimer
+  const current=()=>state.company.id===selectedId&&item.isConnected
+  function message(text,error=false){
+    feedback.textContent=text
+    feedback.classList.toggle('error',error)
+  }
+  function closePanel(){
+    panel.hidden=true
+    panel.replaceChildren()
+    controls.hidden=false
+  }
+  function update(){
+    clearTimeout(expiryTimer)
+    closePanel()
+    const label=active?'再設定リンクを再発行':'パスワード再設定リンクを発行'
+    const issue=button(label,()=>confirmAction('issue'),'primary')
+    issue.setAttribute('aria-label',label+'　'+member.email)
+    controls.replaceChildren(issue)
+    if(active){
+      controls.append(element('small','有効期限　'+date(active.expires_at)+'（日本時間）','muted'),
+        button('リンクを無効にする',()=>confirmAction('revoke')))
+      expiryTimer=setTimeout(()=>{
+        if(!current())return
+        active=null
+        update()
+        message('有効期限を過ぎました。必要に応じて新しいリンクを発行してください。')
+      },Math.max(0,Date.parse(active.expires_at)-Date.now()))
+    }
+    history.replaceChildren(element('summary','発行・再設定履歴'+(events.length?'（直近'+events.length+'件）':'')))
+    if(!events.length)history.append(element('p','まだ履歴はありません。','muted'))
+    for(const event of events)history.append(element('p',date(event.at)+'　'+labels[event.status]))
+    controls.append(history)
+  }
+  function showPanel(...nodes){
+    message('')
+    controls.hidden=true
+    panel.replaceChildren(element('strong',state.company.legal_name+'（'+state.company.slug+'）'),
+      element('p',member.email,'recovery-target'),...nodes)
+    panel.hidden=false
+  }
+  function showLink(result){
+    const hint=element('p','本人だけに個別のトークなどで渡してください。閉じるとリンクは再表示できません。','muted')
+    const actions=element('div',null,'actions')
+    const manual=element('input')
+    manual.type='text'
+    manual.readOnly=true
+    manual.autocomplete='off'
+    manual.hidden=true
+    manual.setAttribute('aria-label','手動コピー用の再設定リンク')
+    const copy=button('再設定リンクをコピー',async()=>{
+      if(!current()||active?.link_id!==result.link_id)return
+      try{
+        await navigator.clipboard.writeText(result.url)
+        if(!copy.isConnected)return
+        manual.hidden=true
+        manual.value=''
+        message('コピーしました。対象者本人だけに渡してください。')
+      }catch{
+        if(!copy.isConnected)return
+        manual.value=result.url
+        manual.hidden=false
+        manual.focus()
+        manual.select()
+        message('自動コピーできませんでした。選択されたリンクを手動でコピーしてください。')
+      }
+    },'primary')
+    actions.append(copy,button('閉じる',()=>{
+      closePanel()
+      message('')
+      controls.querySelector('button').focus()
+    }))
+    showPanel(element('strong','再設定リンクを発行しました'),
+      element('p','有効期限　'+date(result.expires_at)+'（日本時間）まで・1回限り'),hint,actions,manual)
+    copy.focus()
+  }
+  function confirmAction(action){
+    const revoke=action==='revoke'
+    const prior=active?.link_id??null
+    const actions=element('div',null,'actions')
+    const cancel=button('キャンセル',()=>{
+      closePanel()
+      controls.querySelector('button').focus()
+    })
+    const submit=button(revoke?'このリンクを無効にする':prior?'新しいリンクを発行する':'リンクを発行する',async()=>{
+      if(submit.disabled||!current())return
+      cancel.disabled=submit.disabled=true
+      message(revoke?'無効にしています…':'発行しています…')
+      try{
+        const result=await platformApi('/agencies/'+state.company.id+'/password-reset','POST',
+          {action,target:member.id,previous:prior},crypto.randomUUID())
+        if(!current())return
+        active=revoke?null:{link_id:result.link_id,expires_at:result.expires_at}
+        events.unshift({status:revoke?'revoked':'issued',at:result.at})
+        events.splice(5)
+        update()
+        if(revoke){message('リンクを無効にしました。');feedback.focus()}
+        else showLink(result)
+      }catch(error){
+        if(!current())return
+        closePanel()
+        message(error.unknownResult?'結果を確認できません。「担当者・進捗を更新」で履歴を確認してください。':error.message,true)
+        feedback.focus()
+      }
+    },revoke?'danger':'primary')
+    actions.append(submit,cancel)
+    showPanel(element('p',revoke?'この人の再設定リンクを無効にします。現在のパスワードは変わりません。':
+      (prior?'以前のリンクは無効になります。':'')+'本人専用のリンクを発行します。発行から24時間以内に1回だけ使えます。本人が変更を完了すると、本人の全端末がログアウトします。'),actions)
+    cancel.focus()
+  }
+  item.append(controls,panel,feedback)
+  update()
 }
 function renderTeam(state){
   const id=state.company.id,root=directoryDetail
@@ -168,7 +309,17 @@ function renderTeam(state){
   }
   if(!state.stores.length)storeList.append(element('li','契約店舗は未登録です。マスターが登録後に追加できます。','muted'))
   root.append(storeList,button('契約店舗の管理を開く',async()=>{try{await enterTenant(id)}catch(e){report(e)}},'primary'),element('h3','担当者・招待の状況'))
-  const inviteList=element('ul',null,'onboarding-list')
+  if(state.company.agency){
+    const help=element('div',null,'recovery-help')
+    help.id='master-password-help'
+    help.tabIndex=-1
+    help.append(element('strong','パスワードを忘れたとき'),
+      element('p','登録メールで本人を確認し、再設定リンクを発行してコピーします。初回登録前の方には招待リンクを再発行してください。'))
+    root.append(help)
+    const jump=document.querySelector('#master-password-jump')
+    if(jump)jump.disabled=false
+  }
+  const inviteList=element('ul',null,'onboarding-list directory-members')
   const issue=async(data,control,idem=crypto.randomUUID())=>{
     control.disabled=true
     try{
@@ -179,11 +330,15 @@ function renderTeam(state){
       return true
     }catch(e){report(e);return false}finally{control.disabled=false}
   }
-  for(const member of state.members){
+  // Keep current masters directly under the shortcut even in agencies with many staff.
+  const canReset=member=>state.company.agency&&member.role==='admin'&&member.is_master&&member.activated&&!member.disabled
+  const ordered=[...state.members].sort((a,b)=>Number(canReset(b))-Number(canReset(a)))
+  for(const member of ordered){
     const item=element('li',null,'record stack'),line=element('div',null,'onboarding-store')
     const status=member.disabled?'無効':member.is_pending&&member.activated?'本人登録済・有効化待ち':member.in_pair&&!member.is_master&&member.activated?'引き継ぎ承認待ち':member.activated?(member.role==='admin'&&!member.is_master?'権限なし':'有効'):member.expires_at&&Date.parse(member.expires_at)>Date.now()?'招待中':'期限切れ・未登録'
     line.append(element('strong',member.email),element('span',roleNames[member.role]??member.role,'muted'),element('span',status,'status'+(status==='有効'?' good':'')))
     item.append(line)
+    if(canReset(member))recoveryActions(item,member,state)
     if(member.role!=='admin')item.append(element('p','担当店舗：'+member.stores.map(s=>state.stores.find(st=>st.id===s)?.name??'割当店舗').join('、'),'muted'))
     if(state.company.agency&&!member.disabled&&!member.activated&&!member.in_pair&&(member.is_master||member.is_pending&&state.pending_mode==='add'||['manager','recruiter'].includes(member.role))){
       const reissue=button('招待リンクを再発行',()=>issue({email:member.email,role:member.role==='admin'?'master':member.role,stores:member.role==='admin'?[]:member.stores},reissue));item.append(reissue)

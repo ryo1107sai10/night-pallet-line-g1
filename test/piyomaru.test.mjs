@@ -33,7 +33,7 @@ const messaging = '1234567890'
 const pass = 'Only used in local tests!'
 let pg, owner, pool, server, dir, base
 let agencyInvite, master, staff, platform, plain
-let alphaTenant, successorCookie,healthStore,healthChannel,line,google,expectedWebhook='',mockGoogleFailure=false,mockLineFailure=false,pushCount=0
+let alphaTenant, successorCookie,healthStore,healthChannel,line,google,expectedWebhook='',mockOverlap=false,mockGoogleFailure=false,mockLineFailure=false,pushCount=0
 
 const code = (key, steps = 0) => new TOTP({ secret: Secret.fromBase32(key) })
   .generate({ timestamp: Date.now() + 30000 * steps })
@@ -121,8 +121,8 @@ before(async () => {
     if(url.includes('iamcredentials.googleapis.com'))return Response.json({accessToken:'mock-google',expireTime:new Date(Date.now()+900000).toISOString()})
     if(url.includes('/freeBusy')){
       if(mockGoogleFailure)return new Response('{}',{status:403})
-      const {items}=JSON.parse(options.body)
-      return Response.json({calendars:Object.fromEntries(items.map(({id})=>[id,{busy:[]}]))})
+      const {items,timeMin,timeMax}=JSON.parse(options.body)
+      return Response.json({calendars:Object.fromEntries(items.map(({id})=>[id,{busy:mockOverlap?[{start:timeMin,end:timeMax}]:[]}]))})
     }
     throw Error('Unexpected Google request')
   },[],'qa-calendar@example-test.iam.gserviceaccount.com')
@@ -313,7 +313,7 @@ test('仮想の2店舗で代行を再開・下書きを作成・他店を拒否�
   assert.equal(end.jobs.length,2)
 })
 
-test('健康診断は監督者・現マスターのみ。現実の疎通を照合し、実機確認記録が設定変更で失効する',async()=>{
+test('健康診断は監督者・現マスターのみ。接続ごとに検収し、送信予算・時間変更では再確認不要',async()=>{
   const rows=expect(await request('/platform/store-health',{cookie:platform}),200)
   assert.ok(rows.some(r=>r.id===healthStore))
   assert.deepEqual(expect(await request('/store-health',{cookie:master}),200).map(r=>r.id),rows.map(r=>r.id))
@@ -356,15 +356,59 @@ test('健康診断は監督者・現マスターのみ。現実の疎通を照�
   assert.equal(pushCount,before,'診断だけではLINEを送らない')
   for(const id of ['line','calendar','forms','steps','slots','automation'])assert.equal(health.checks.find(c=>c.id===id).state,'ready',JSON.stringify(health.checks))
   assert.equal(health.acceptance_ready,true);assert.equal(health.ready,false)
-  const acceptance={fingerprint:health.fingerprint,received:true,application:true,booking:true,overlap:true,notification:true}
-  health=expect(await post('/stores/'+healthStore+'/health/acceptance',master,acceptance),200)
+  const accept=(partial={})=>post('/stores/'+healthStore+'/health/acceptance',master,{fingerprint:health.fingerprint,...partial})
+  const probe=()=>post('/stores/'+healthStore+'/health/probe',master,{})
+  const fixture=work=>tx(pool,async db=>{await scope(db,alphaTenant,healthStore);return work(db)})
+  const arrivals={received:true,notification:true}
+  assert.deepEqual(health.proof,{received:false,application:false,booking:false,overlap:false,notification:false})
+  expect(await accept(arrivals),422)
+  const subject=randomUUID()
+  await fixture(async db=>{
+    await db.query(`INSERT INTO workflow_contact(tenant_id,store_id,channel_id,purpose,subject,user_key,recipient_box,last_seen_at)
+      VALUES($1,$2,$3,'recruitment',$4,'not-a-tester','mock',now())`,[alphaTenant,healthStore,healthChannel,subject])
+    await db.query(`INSERT INTO workflow_response(id,tenant_id,store_id,channel_id,purpose,form_id,form_revision,subject,answers_box)
+      SELECT $1,tenant_id,store_id,channel_id,purpose,id,revision,$2,'mock' FROM workflow_form WHERE channel_id=$3 AND published LIMIT 1`,[randomUUID(),subject,healthChannel])
+    await db.query(`INSERT INTO interview_booking(id,tenant_id,store_id,channel_id,applicant_key,slot_id,applicant_name,status)
+      SELECT $1,tenant_id,store_id,channel_id,$2,id,'確認用','confirmed' FROM interview_slot WHERE channel_id=$3 LIMIT 1`,[randomUUID(),subject,healthChannel])
+    await db.query("INSERT INTO interview_slot(id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published) VALUES($1,$2,$3,$4,now()+interval '4 days',now()+interval '4 days 30 minutes','onsite','検証',true)",[randomUUID(),alphaTenant,healthStore,healthChannel])
+  })
+  health=expect(await probe(),200)
+  assert.equal(health.proof.application,false,'別の応募者で検収をスキップできない')
+  assert.equal(health.proof.booking,false)
+  await fixture(db=>db.query('UPDATE workflow_contact SET user_key=(SELECT user_key FROM tester WHERE id=$1) WHERE subject=$2',[tester.id,subject]))
+  mockOverlap=true
+  health=expect(await probe(),200)
+  mockOverlap=false
+  assert.deepEqual(health.proof,{received:false,notification:false,application:true,booking:true,overlap:true})
+  expect(await accept({received:true}),422)
+  expect(await accept({notification:true}),422)
+  const acceptance={fingerprint:health.fingerprint,...arrivals,application:true,booking:true,overlap:true}
+  health=expect(await accept(arrivals),200)
   assert.equal(health.ready,true)
+  await fixture(db=>db.query("UPDATE store SET monthly_limit=1100,revision=revision+1,interview_hours_revision=interview_hours_revision+1 WHERE id=$1",[healthStore]))
+  health=expect(await probe(),200)
+  assert.equal(health.ready,true)
+  assert.equal(acceptance.fingerprint,health.fingerprint)
+  await fixture(db=>db.query('UPDATE interview_shared_calendar SET linked_at=now() WHERE store_id=$1',[healthStore]))
+  health=expect(await probe(),200)
+  assert.deepEqual(health.proof,{received:true,notification:true,application:true,booking:false,overlap:false})
+  expect(await accept({overlap:true}),422)
+  health=expect(await accept({booking:true,overlap:true}),200)
+  assert.equal(health.ready,true)
+  assert.equal(pushCount,before)
   mockGoogleFailure=true
   health=expect(await post('/stores/'+healthStore+'/health/probe',master,{}),200)
   assert.equal(health.checks.find(c=>c.id==='calendar').state,'action')
   assert.equal(health.ready,false);mockGoogleFailure=false
   await tx(pool,async db=>{await scope(db,alphaTenant,healthStore);await db.query('UPDATE store SET revision=revision+1 WHERE id=$1',[healthStore])})
   expect(await post('/stores/'+healthStore+'/health/acceptance',master,acceptance),409)
+  await fixture(db=>db.query('UPDATE channel SET generation=generation+1 WHERE id=$1',[healthChannel]))
+  health=expect(await probe(),200)
+  assert.equal(health.ready,false)
+  assert.equal(health.proof.received,false)
+  assert.equal(health.proof.notification,false)
+  assert.equal(health.proof.overlap,true)
+  assert.equal(pushCount,before)
 })
 
 test('教材更新は下書き・部分アップロード・公開と旧版復帰を分離し、エールからは操作できない',async()=>{

@@ -1,0 +1,26 @@
+.line-budget{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere;color:#182944;font-size:.94rem;line-height:1.55}
+.line-budget h2,.line-budget p,.line-budget details,.line-budget form{margin:0}
+.line-budget h2{font-size:1.05rem;font-weight:750}
+.line-budget .lb-row,.line-budget .lb-values,.line-budget .lb-meter{display:flex;align-items:center;justify-content:space-between;gap:5px 15px;flex-wrap:wrap}
+.line-budget .lb-row button{font-size:.85rem;padding:6px 12px;min-height:38px}
+.line-budget .lb-note{font-size:.85rem;color:#52637b}
+.line-budget .lb-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin:4px 0 8px}
+.line-budget .lb-account{--accent:#137665;display:grid;gap:4px;background:#f2f9f7;border:1px solid #cde7df;border-radius:12px;padding:11px 15px}
+.line-budget [data-level="warn"]{--accent:#92530a;background:#fff9ed;border-color:#f0d6a6}
+.line-budget [data-level="high"]{--accent:#ae3038;background:#fff3f1;border-color:#eac4bf}
+.line-budget .lb-badge,.line-budget .lb-meter strong{font-weight:750;font-size:.87rem;color:var(--accent)}
+.line-budget .lb-alert{color:#95313b;font-weight:600;font-size:.88rem}
+.line-budget .lb-meter progress{flex:1;min-width:0;max-width:100%;height:10px;background:#dce5ea;accent-color:var(--accent);appearance:none;border:0;border-radius:20px;overflow:hidden}
+.line-budget progress::-webkit-progress-bar{background:#dce5ea}
+.line-budget progress::-webkit-progress-value{background:var(--accent)}
+.line-budget progress::-moz-progress-bar{background:var(--accent)}
+.line-budget .lb-values{font-size:.92rem;font-weight:700}
+.line-budget details{background:transparent;padding:0;border:0}
+.line-budget summary{cursor:pointer;color:#14578a;font-weight:700;padding:9px 0 0}
+.line-budget .lb-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.line-budget form{display:grid;gap:10px;padding:10px 0 0}
+.line-budget label:not([hidden]){display:grid;gap:4px;font-size:.9rem;font-weight:600;min-width:0}
+.line-budget [hidden]{display:none!important}
+.line-budget input,.line-budget select{display:block;width:100%;box-sizing:border-box;min-width:0;min-height:44px;font-size:16px;background:white;color:#182944;border:1px solid #b5c6d5;border-radius:8px;padding:7px}
+.line-budget form button{justify-self:start}
+@media(max-width:480px){.line-budget .lb-values{font-size:.87rem}.line-budget .lb-account{padding:10px}.line-budget .lb-row{gap:6px}.line-budget h2{font-size:1rem}}

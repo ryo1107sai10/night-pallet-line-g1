@@ -96,9 +96,9 @@ export function masterTeam(info, actions) {
       form.hidden=true
     }else{
       const f=el('form',null,'stack'),addresses=[1,2].map(i=>{const l=el('label',`担当者${i}のメールアドレス`),input=document.createElement('input');input.type='email';input.required=true;input.autocomplete='off';l.append(input);f.append(l);return input})
-      const send=el('button','担当者2名の専用リンクを発行','primary');send.type='submit';send.disabled=!!info.pending_id;f.append(el('p','この2名はメールとパスワードのみでログインします。認証アプリの6桁コードは不要です。','muted'),send)
+      const send=el('button','担当者2名の専用リンクを発行','primary');send.type='submit';send.disabled=!!info.pending_id;f.append(el('p',info.pair_requires_factor?'この2名はそれぞれ認証アプリを登録し、パスワードと6桁コードでログインします。':'この2名はメールとパスワードのみでログインします。認証アプリの6桁コードは不要です。','muted'),send)
       if(info.pending_id)pairPanel.append(el('p','現在発行済みの1名分の手続きを先に完了してください。','muted'))
-      f.onsubmit=event=>{event.preventDefault();const values=addresses.map(a=>a.value.trim());if(values[0].toLowerCase()===values[1].toLowerCase()){status.textContent='2名それぞれ異なるメールを指定してください。';return}run(send,()=>actions.pairInvite({addresses:values,mfa_required:false}))}
+      f.onsubmit=event=>{event.preventDefault();const values=addresses.map(a=>a.value.trim());if(values[0].toLowerCase()===values[1].toLowerCase()){status.textContent='2名それぞれ異なるメールを指定してください。';return}run(send,()=>actions.pairInvite({addresses:values,mfa_required:!!info.pair_requires_factor}))}
       pairPanel.append(f)
     }
   }

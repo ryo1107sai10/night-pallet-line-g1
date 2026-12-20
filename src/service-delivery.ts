@@ -244,7 +244,7 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
   })
   if(!claim)return claim===null
   const {job,c}=claim
-  let quota:number|null=null
+  let quota:import('./line.js').LineQuota|null=null
   try{quota=await api.quota(channelCredentials(cfg,c))}catch{/* LINE quota must be available before a send. */}
   const send=await locked(async db=>{
     const {rows:[fresh]}=await db.query<ServiceJob>('SELECT * FROM service_delivery WHERE id=$1 FOR UPDATE',[job.id])
@@ -269,8 +269,7 @@ export async function deliverService(pool:pg.Pool,cfg:Config,api:LineAPI,r:Route
     const message=await messageFor(db,cfg,job,location.timezone,connection,verificationOnly)
     const hold=!message?'予約または通知の同意が変更されました':
       await handoffUntil(db,job.channel_id,message.userKey)?'店長対応中':
-      await messageBudget(db,location,null,undefined,job.id)||
-      (quota===null?'LINEの通数を確認できません':quota<=0?'LINEの月間通数に達しました':null)
+      await messageBudget(db,location,null,undefined,job.id,{channel:connection.id,quota,kind:job.kind})
     if(!message||hold){await markStopped(db,fresh,hold??'通知対象外');return}
     return {promise:api.push(channelCredentials(cfg,connection),message.to,job.id,message.body,message.rich,message.quickReplies,message.interviewRequest)
       .catch(()=>({status:'unknown',requestId:null,authError:false,statusCode:undefined}))}

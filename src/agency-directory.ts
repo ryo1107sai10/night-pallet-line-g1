@@ -80,7 +80,21 @@ export async function directoryTeam(db:DB,credential:string|undefined,tenant:str
   const {rows:[binding]}=await db.query<{pending_mode:string;pending_staff_id:string|null;co_staff_id:string|null;third_staff_id:string|null}>(
     'SELECT pending_mode,pending_staff_id,co_staff_id,third_staff_id FROM tenant_master WHERE tenant_id=$1',[tenant])
   const team=await members(db,tenant)
-  return {company,stores,members:team,master_limit:3,master_count:team.filter(m=>m.is_master).length,
+  const masterIds=team.filter(m=>m.is_master&&m.activated&&!m.disabled).map(m=>m.id)
+  const {rows:active}=await db.query<{staff_id:string;link_id:string;expires_at:Date}>(`
+    SELECT staff_id,link_id,expires_at FROM master_password_reset
+    WHERE tenant_id=$1 AND staff_id=ANY($2::uuid[]) AND attempts<6 AND expires_at>clock_timestamp()`,[tenant,masterIds])
+  const {rows:history}=await db.query<{object_id:string;operation:string;occurred_at:Date}>(`
+    SELECT object_id,operation,occurred_at FROM (
+      SELECT object_id,operation,occurred_at,row_number() OVER (PARTITION BY object_id ORDER BY id DESC) AS n
+      FROM audit WHERE tenant_id=$1 AND object_id=ANY($2::uuid[])
+        AND operation IN ('auth.master_recovery.issued','auth.master_recovery.revoked','auth.master_recovery.completed')
+    ) recent WHERE n<=5 ORDER BY n`,[tenant,masterIds])
+  const membersWithHistory=team.map(member=>({...member,
+    active_recovery:active.find(row=>row.staff_id===member.id)??null,
+    recovery_history:history
+    .filter(row=>row.object_id===member.id).map(row=>({at:row.occurred_at,status:row.operation.split('.').at(-1)}))}))
+  return {company,stores,members:membersWithHistory,master_limit:3,master_count:team.filter(m=>m.is_master).length,
     pending_mode:binding?.pending_staff_id?binding.pending_mode:null,pair_pending:team.some(m=>m.in_pair)}
 }
 export async function issueDirectoryInvite(db:DB,cfg:Config,credential:string|undefined,tenant:string,input:z.infer<typeof directoryInviteInput>,key:string){

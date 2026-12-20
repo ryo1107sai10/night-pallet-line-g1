@@ -33,7 +33,10 @@ export async function platformTenants(db:DB,credential:string|undefined) {
   const result=[]
   for(const id of targets){
     await scope(db,id,undefined,true)
-    const {rows:[tenant]}=await db.query(`SELECT id,slug,legal_name,stopped,
+    const {rows:[tenant]}=await db.query(`SELECT id,slug,legal_name,stopped,agency_master_password_only AS password_only,
+      (SELECT count(*)::int FROM tenant_master m JOIN staff f ON m.tenant_id=f.tenant_id
+        AND f.id IN (m.staff_id,m.co_staff_id,m.third_staff_id)
+        WHERE m.tenant_id=tenant.id AND NOT f.mfa_required AND f.disabled_at IS NULL) AS individual_exemptions,
       (agency_operations_only OR EXISTS(SELECT 1 FROM platform_master p WHERE p.agency_id=tenant.id)) AS agency,
       (SELECT count(*)::int FROM store WHERE tenant_id=tenant.id) AS stores
       FROM tenant WHERE id=$1 AND NOT supervisor_only`,[id])
@@ -99,6 +102,16 @@ async function requireAgencyMasterAccess(db:DB,actor:Actor) {
   await db.query("SELECT set_config('night.agency_master',$1,true)",[actor.id])
 }
 
+// Preserve the pre-policy handoff flow only for legacy agencies which have
+// never been assigned a supervisor policy. New pairs inherit the agency mode.
+async function requiresPairFactor(db:DB,tenant:string) {
+  const {rows:[row]}=await db.query(`SELECT EXISTS (
+    SELECT 1 FROM audit WHERE tenant_id=$1 AND object_id=$1
+      AND operation IN ('platform.agency.create','agency.factor.enable')
+  ) AS managed`,[tenant])
+  return row.managed===true
+}
+
 async function agencyPasswordOnly(db:DB,tenant:string){
   const {rows:[policy]}=await db.query<{agency_master_password_only:boolean}>('SELECT agency_master_password_only FROM tenant WHERE id=$1',[tenant])
   return policy?.agency_master_password_only===true
@@ -122,7 +135,7 @@ async function readAgencyMaster(db:DB,actor:Actor) {
     WHERE m.tenant_id=$1`,[actor.tenant_id])
   if(!state)throw missing()
   const passwordOnly=await agencyPasswordOnly(db,actor.tenant_id),pair=await readPair(db,actor)
-  return {...state,password_only:passwordOnly,pair:pair?{...pair,mfa_required:passwordOnly?false:pair.mfa_required}:null,master_limit:3,masters:[{id:state.current_id,email:state.current_email,active:state.current_active},
+  return {...state,password_only:passwordOnly,pair_requires_factor:!passwordOnly&&await requiresPairFactor(db,actor.tenant_id),pair:pair?{...pair,mfa_required:passwordOnly?false:pair.mfa_required}:null,master_limit:3,masters:[{id:state.current_id,email:state.current_email,active:state.current_active},
     ...(state.co_id?[{id:state.co_id,email:state.co_email,active:state.co_active}]:[]),
     ...(state.third_id?[{id:state.third_id,email:state.third_email,active:state.third_active}]:[])]}
 }
@@ -253,6 +266,7 @@ export async function inviteAgencyPair(db:DB,cfg:Config,actor:Actor,addresses:st
     if(state.pending_staff_id)throw new Fault(409,'MASTER_SINGLE_PENDING','1名分の引き継ぎが進行中です。先にその手続きを完了してください。')
     const pending=await readPair(db,actor)
     if(await agencyPasswordOnly(db,actor.tenant_id))mfaRequired=pending?.mfa_required??false
+    else if(!pending&&!mfaRequired&&await requiresPairFactor(db,actor.tenant_id))mfaRequired=true
     if(pending&&(pending.mfa_required!==mfaRequired||pending.candidates.length!==addresses.length||!pending.candidates.every((c,i)=>c?.email===addresses[i])||!pairBindingMatches(state,pending)))throw pairConflict()
     const parts=[]
     for(let i=0;i<addresses.length;i++){

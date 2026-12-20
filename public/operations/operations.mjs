@@ -1,3 +1,4 @@
+import {mountBudget} from '/static/line-budget.mjs'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 scopeWorkspaceLinks()
@@ -191,12 +192,20 @@ function automation(root,data){
   root.append(el('p',data.auto_enabled?'店舗の自動配信は有効です。':'店舗の自動配信は無効です。'))
   if(!data.process_enabled) root.append(el('p','公開HTTPS環境と AUTO_SEND_ENABLED の設定が必要です。','field-hint'))
   if(!data.eligible_at) root.append(el('p','LINE接続画面で店舗の利用適格性を確認してください。','field-hint'))
-  if(session.actor.role==='admin') root.append(form([
-    field('店舗の自動配信を有効にする','enabled','checkbox',data.auto_enabled),
-    field('店舗の契約・配信権限を確認済み','contract','checkbox',data.contract_active),
-    field('月間通数上限','monthly_limit','number',data.monthly_limit),field('設定の理由','reason'),
-  ],'自動配信設定を保存',settings=>changed('/automation','PATCH',{revision:store.revision,enabled:settings.enabled==='on',
-    contract:settings.contract==='on',monthly_limit:Number(settings.monthly_limit),reason:settings.reason},'配信設定を保存しました。')))
+  if(session.actor.role==='admin'){
+    const toggle=field('店舗の自動配信を有効にする','enabled','checkbox',data.auto_enabled)
+    const stop=field('停止理由','stop_reason','text','一時停止',['一時停止','配信内容の見直し','店舗の依頼','誤配信防止'].map(x=>[x,x]))
+    stop.hidden=true
+    toggle.querySelector('input').onchange=e=>{stop.hidden=!data.auto_enabled||e.target.checked}
+    root.append(form([toggle,field('店舗の契約・配信権限を確認済み','contract','checkbox',data.contract_active),stop],
+      '自動配信設定を保存',settings=>{
+        const enabled=settings.enabled==='on',contract=settings.contract==='on'
+        const switching=data.auto_enabled!==enabled
+        if(switching&&!confirm(enabled?'この店舗の自動配信を開始しますか？':'この店舗の自動配信を停止します。進行中の配信は終了します。よろしいですか？'))return
+        const reason=switching?(enabled?'自動配信の運用開始':settings.stop_reason):(contract?'契約・運用許可を確認':'契約確認の解除')
+        return changed('/automation','PATCH',{revision:store.revision,enabled,contract,reason},'配信設定を保存しました。')
+      }))
+  }
   root.append(el('h3','最近のLINE送信','section'))
   for(const j of data.jobs)root.append(el('p',stamp(j.first_attempt_at)+' · '+(statuses[j.status]??j.status)+
     (j.reason?' · '+j.reason:'')+(j.line_request_id?' · '+j.line_request_id:''),'record compact'))
@@ -232,7 +241,15 @@ async function render(){
   }
   if(page==='automation')automation(fragment,await api(path+'/automation'))
   if(page==='automation'){const control=fragment.querySelector('input[name=enabled]')?.closest('label');if(control)control.id='guide-automation-setting'}
-  if(request===epoch)$('#content').replaceChildren(fragment)
+  if(request!==epoch)return
+  $('#content').replaceChildren(fragment)
+  if(page==='automation'&&session.actor.role==='admin'){
+    const budget=el('section'),selected=store
+    fragment.prepend(budget)
+    mountBudget(budget,selected.id,api,(revision,next)=>{
+      if(selected.revision===revision)selected.revision=next
+    })
+  }
 }
 async function start(){
   session=await api('/session')

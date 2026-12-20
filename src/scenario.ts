@@ -239,7 +239,7 @@ async function rejectIntakeConflict(db:DB,g:Graph){
       throw new Fault(409,'INTAKE_DUPLICATE','LINEトーク型の面談テンプレートと開始案内が重複します。')
 }
 export async function transitionScenario({db,actor,store}:Context,id:string,input:unknown) {
-  const data = z.strictObject({ revision, action:z.enum(['test','approve','publish','stop','resume']), reason:text(200).optional(),fixture:fixture.optional() }).parse(input)
+  const data = z.strictObject({ revision, action:z.enum(['test','approve','publish','approve_publish','stop','resume']), reason:text(200).optional(),fixture:fixture.optional() }).parse(input)
   await lockDispatch(db,actor.tenant_id)
   const current = await record(db,store,id,true)
   if (current.revision!==data.revision) throw conflict()
@@ -259,7 +259,15 @@ export async function transitionScenario({db,actor,store}:Context,id:string,inpu
       if (state!=='tested') throw conflict()
       state='approved'
       break
+    case 'approve_publish':
     case 'publish':
+      // The approval and publication share one revision check, dispatch lock
+      // and transaction. A rejected publication must not leave an approval.
+      if(data.action==='approve_publish'){
+        if(state!=='tested')throw conflict()
+        state='approved'
+        await audit(db,actor.tenant_id,store,actor.id,'scenario.approve',id,null,{version,combined:true})
+      }
       if(current.is_template)throw new Fault(409,'TEMPLATE_ONLY','テンプレートは配信されません。新しいシナリオへ複製して公開してください。')
       if (state!=='approved') throw conflict()
       canPublish(current.graph)
@@ -297,7 +305,7 @@ export async function transitionScenario({db,actor,store}:Context,id:string,inpu
   await db.query(`UPDATE scenario SET state=$2,stopped=$3,published_version=$4,revision=revision+1,updated_at=now(),
     delivery_floor=CASE WHEN $5 THEN clock_timestamp() ELSE delivery_floor END
     WHERE id=$1`,[id,state,stopped,version,data.action==='resume'])
-  await audit(db,actor.tenant_id,store,actor.id,'scenario.'+data.action,id,data.reason??null,{version,...evidence})
+  await audit(db,actor.tenant_id,store,actor.id,'scenario.'+(data.action==='approve_publish'?'publish':data.action),id,data.reason??null,{version,...evidence})
   return scenarioDetail({db,actor,store},id)
 }
 
