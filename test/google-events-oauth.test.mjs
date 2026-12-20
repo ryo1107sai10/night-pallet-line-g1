@@ -23,7 +23,7 @@ const origin='https://example.test',cfg={origin,master:randomBytes(32),external:
 const email='owner@example.test',password='Synthetic-local-password-2026!'
 const key=randomBytes(32),refresh='synthetic-refresh-token',access='synthetic-access-token'
 const mock=express(),events=new Map(),calls=[]
-let refreshes=0,revocations=0,invalidGrant=false,rejectBusy=false,primary=email
+let refreshes=0,revocations=0,invalidGrant=false,rejectBusy=false,rejectEventWrite=false,primary=email
 mock.use(express.json());mock.use(express.urlencoded({extended:false}))
 mock.post('/token',(req,res)=>{
   if(req.body.grant_type==='refresh_token'){
@@ -37,7 +37,12 @@ mock.post('/token',(req,res)=>{
   res.json({access_token:access,refresh_token:refresh,expires_in:3600,scope:scopes.join(' '),token_type:'Bearer'})
 })
 mock.post('/revoke',(req,res)=>{const token=req.query.token??req.body?.token;assert.equal(token,refresh);revocations++;res.json({})})
-mock.use('/calendar/v3',(req,res,next)=>{assert.equal(req.get('Authorization'),'Bearer '+access);calls.push([req.method,req.path]);next()})
+mock.use('/calendar/v3',(req,res,next)=>{
+  assert.equal(req.get('Authorization'),'Bearer '+access);calls.push([req.method,req.path])
+  if(rejectEventWrite&&['POST','PATCH','DELETE'].includes(req.method)&&req.path.startsWith('/calendars/primary/events'))
+    return res.status(401).json({error:{message:'revoked'}})
+  next()
+})
 mock.get('/calendar/v3/users/me/calendarList/primary',(_req,res)=>res.json({id:primary,summary:'架空店舗カレンダー',primary:true,accessRole:'owner'}))
 mock.post('/calendar/v3/freeBusy',(req,res)=>{
   assert.deepEqual(req.body.items,[{id:'primary'}])
@@ -200,6 +205,60 @@ test('Google OAuth失効時も管理画面と履歴を開ける・応募者の�
  const state=await start(store);expect(await complete(store,state),200)
  assert.equal((await readCredential(store)).reconnect_required_at,null)
  assert.equal(expect(await call(interview+'?week='+date),200).week.google_status,'verified')
+})
+
+test('失効中の同期を待機し、同じカレンダーの再認可で最新予約の作成・変更・取消を復旧する',async()=>{
+ const channel=appointmentChannel,route=(await pool.query('SELECT * FROM channel_route WHERE id=$1',[channel])).rows[0]
+ const scoped=fn=>tx(pool,async db=>{await scope(db,tenant,store);return fn(db)})
+ const fixtures=Array.from({length:2},(_,i)=>({booking:randomUUID(),slot:randomUUID(),start:new Date(Date.now()+(i+3)*86400000)}))
+ const id=f=>'night'+f.booking.replaceAll('-','')
+ await scoped(async db=>{
+  for(const f of fixtures){
+   await db.query(`INSERT INTO interview_slot(id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published)
+    VALUES($1,$2,$3,$4,$5,$6,'onsite','検証会場',true)`,[f.slot,tenant,store,channel,f.start,new Date(+f.start+1800000)])
+   await db.query(`INSERT INTO interview_booking(id,tenant_id,store_id,channel_id,applicant_key,slot_id,applicant_name,status)
+    VALUES($1,$2,$3,$4,$5,$6,'架空応募者','confirmed')`,[f.booking,tenant,store,channel,f.booking,f.slot])
+   await queueGoogleSync(db,store,f.booking)
+  }
+ })
+ const jobs=()=>scoped(async db=>(await db.query('SELECT booking_id,status,attempts FROM interview_google_sync WHERE booking_id=ANY($1::uuid[]) ORDER BY booking_id',[fixtures.map(f=>f.booking)])).rows)
+ rejectEventWrite=true;invalidGrant=true
+ try{
+  await runGoogleSync(pool,google,route)
+  const stopped=await jobs()
+  assert.equal(stopped.filter(j=>j.status==='failed').length,1)
+  assert.equal(stopped.filter(j=>j.status==='queued'&&j.attempts===0).length,1)
+  assert.ok((await readCredential(store)).reconnect_required_at)
+  const n=calls.length
+  for(let i=0;i<3;i++)await runGoogleSync(pool,google,route)
+  assert.deepEqual(await jobs(),stopped)
+  assert.equal(calls.length,n,'失効中は外部APIの呼出しも試行回数の消費も行わない')
+ }finally{rejectEventWrite=false;invalidGrant=false}
+ // The normal reconnect route resets failed jobs, and the same booking IDs
+ // are used to synchronize the most recent changes once authorization returns.
+ const state=await start(store);expect(await complete(store,state),200)
+ assert.equal((await readCredential(store)).reconnect_required_at,null)
+ assert.ok((await jobs()).every(j=>j.status==='queued'&&j.attempts===0))
+ for(let i=0;i<2;i++)await runGoogleSync(pool,google,route)
+ for(const f of fixtures){
+  assert.equal(events.get(id(f)).start.dateTime,f.start.toISOString())
+  const moved=new Date(+f.start+3600000)
+  await scoped(async db=>{
+   await db.query('UPDATE interview_slot SET starts_at=$2,ends_at=$3 WHERE id=$1',[f.slot,moved,new Date(+moved+1800000)])
+   await db.query('UPDATE interview_booking SET revision=revision+1 WHERE id=$1',[f.booking])
+   await queueGoogleSync(db,store,f.booking)
+  })
+  await runGoogleSync(pool,google,route)
+  assert.equal(events.get(id(f)).start.dateTime,moved.toISOString())
+  await scoped(async db=>{
+   await db.query("UPDATE interview_booking SET status='cancelled',revision=revision+1 WHERE id=$1",[f.booking])
+   await queueGoogleSync(db,store,f.booking)
+  })
+  await runGoogleSync(pool,google,route)
+  assert.equal(events.has(id(f)),false)
+ }
+ assert.ok((await jobs()).every(j=>j.status==='synced'))
+ assert.equal(await readCredential(other),undefined)
 })
 
 test('新規セッションでの自動トークン更新・invalid_grant・取消と削除',async()=>{

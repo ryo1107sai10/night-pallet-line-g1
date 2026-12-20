@@ -46,14 +46,15 @@ export function createAgencyGuide(root,{storeName,storeId,info,journey,step,onSt
     if(c){connect.append(el('p',c.label+(c.basic_id?'（'+c.basic_id+'）':'')),checklist(lineFlags.map(([k,label])=>[!!c.checks?.[k],label])));const missing=lineFlags.find(([k])=>!c.checks?.[k]);if(missing)connect.append(el('p','次に行うこと：'+missing[1],'guide-muted'));connect.append(actions(link('LINE接続・動作確認を開く',lineUrl+(c?'&line_channel='+encodeURIComponent(c.id):'')+(lineFlags.slice(0,6).every(([key])=>c.checks?.[key])?'#line-tester':c.checks?.token_verified&&c.checks?.webhook_verified?'#line-console-checks':'#line-connections'),true)))}else connect.append(actions(link('公式LINEを登録する',lineUrl,true)))
     body.append(connect)
   }else if(current.number===2){
-    body.append(el('p','最初は「面談までの基本の型」を選ぶだけ。用意された案内の文章をその店舗用に編集します。','guide-intro'))
+    body.append(el('p','挨拶や予約確定通知の変更は「基本の型を編集」から。新しい配信を加える前に、現在の案内と下書きを確認しましょう。','guide-intro'))
+    body.append(el('p',`この店舗のステップ　作成済み ${journey.counts?.drafts??0}件 ／ 公開中 ${journey.counts?.published??0}件`,'muted'),actions(link('配信内容と下書きを確認',studio,true)))
     const first=box('おすすめ：LINEトークで応募から面談まで','友だち追加 → 応募の同意 → 名前・最寄駅・年齢 → 面談予約 → 確定通知。予約リンクは自動で発行されます。');first.append(actions(link('面談までの基本の型を編集する',studio+'&start=intake',true),link('ブロック解除時のステップを編集',studio+'&start=unblock')));body.append(first)
     const second=box('応募フォームから始める・自由に組む','応募フォーム送信後に予約を案内するパターンや、タグ別の配信を作りたいときはこちら。');second.append(actions(link('新規シナリオを作る',studio+'&start=wizard'),link('応募フォームを管理',workflows+'&tab=forms')));body.append(second)
-    const saved=box('この店舗のステップ',`${journey.counts?.drafts??0}件作成済み ／ ${journey.counts?.published??0}件公開中。下書き保存の段階では配信されません。`);saved.append(actions(link('作成済みのステップを確認する',studio)));body.append(saved)
+    const saved=box('未予約の人に再案内','初回応募の24時間後に、予約歴がなく通知に同意した人へ最大1通。時間と文面を変更できます。下書きでは送信されません。');saved.append(actions(link('再案内を作成・編集する',studio+'&start=reminder')));body.append(saved)
   }else if(current.number===3){
     body.append(el('p','曜日ごとの予約受付時間・定休日・祝日・休憩を設定できます。営業時間からまとめて計算することも可能です。基本は対面の30分枠です。','guide-intro'))
     for(const [id,title,description,hash,label] of [['calendar','1. Googleカレンダー','店舗専用カレンダーを連携すると、予定と重なる枠には予約できません。','#availability','Googleカレンダーを連携する'],['slots','2. 受付時間・面談枠','曜日別の受付時間・祝日・休憩を設定します。週間カレンダーの「＋」から個別登録、または面談枠をまとめて公開できます。','#staff-calendar-panel','面談枠を作成する']]){const s=box(title,description);s.append(badge(ready(journey,id)?'設定確認済み':check(journey,id)?.detail??'未設定',ready(journey,id)),actions(link(label,calendar+hash,true),...(id==='calendar'?[link('店舗責任者に連携を依頼する','/calendar-setup/'+q)]:[])));body.append(s)}
-    const more=box('受付時間の変更・予約したくない時間・予約一覧','Googleの予定以外にも任意の受付停止時間を追加できます。');more.append(actions(link('受付時間を変更する',calendar+'#interview-hours'),link('面談予約の管理を開く',calendar)));body.append(more)
+    const more=box('受付時間の変更・予約一覧','曜日別の受付時間・祝日・休憩の設定を1か所で変更できます。個別の日程はGoogleカレンダーの予定と照合します。');more.append(actions(link('受付時間を変更する',calendar+'#interview-hours'),link('面談予約の管理を開く',calendar)));body.append(more)
   }else if(current.number===4){
     body.append(el('p','通常は自動タグの初期設定で使えます。タグを1つずつ手作業で設定する必要はありません。','guide-intro'))
     const tags=box('おすすめの採用タグ',`${journey.counts?.active_tags??0}種類有効 ／ うち自動付与ルール ${journey.counts?.automatic_tags??0}種類。応募・予約・選考の状況に合わせて自動更新されます。`)

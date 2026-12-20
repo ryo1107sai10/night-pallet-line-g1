@@ -129,8 +129,8 @@ async function show(){
   if(interviewers_enabled)drawHosts($('#interview-hosts'),hosts,store,refresh)
   $('#host-field').hidden=!interviewers_enabled
   form.elements.host.replaceChildren(new Option('店舗共通',''),...hosts.filter(host=>host.active).map(host=>new Option(host.name,host.id)))
-  drawAvailability($('#availability'),{...availability,interviews_enabled},store.timezone,{
-    localInstant,report:message=>{
+  drawAvailability($('#availability'),{...availability,interviews_enabled},{
+    report:message=>{
       if(selected.id===store.id)notice(message)
     },
     connectEvents:async()=>{
@@ -174,15 +174,7 @@ async function show(){
       await api(path(store)+'/calendar-sync','POST',{})
       await refresh('Googleカレンダーへの反映を待ち行列に登録しました。')
     },
-    add:async input=>{
-      const result=await api(availabilityPath+'/blocks','POST',input,crypto.randomUUID())
-      const info=result.confirmed?' 確定済みの面談 '+result.confirmed+'件と重なっています。必要に応じて応募者と調整してください。':''
-      await refresh('受付停止時間を追加しました。'+info)
-    },
-    remove:async id=>{
-      await api(availabilityPath+'/blocks/'+id,'DELETE',{})
-      await refresh('受付停止時間を解除しました。')
-    },
+
   })
   configureHours(hoursForm,hours,business_hours,weekly_schedule,holidays_closed)
   const holidayStatus=$('#holiday-data-status')
@@ -231,7 +223,7 @@ async function show(){
   for(const rule of recurring.filter(rule=>rule.enabled)){
     const card=el('div','');card.className='interview-recurring-card stack'
     card.append(el('strong','終了日なし・自動追加中 · '+rule.channel_label),
-      el('p',rule.weekdays.map(day=>weekday[day]).join('・')+'曜日 '+(rule.use_weekly_schedule?'曜日別の受付時間':clockLabel(rule.start_minute)+'〜'+clockLabel(rule.end_minute))+' · '+rule.minutes+'分'),
+      el('p',(rule.use_weekly_schedule&&rule.weekdays.length===7?'曜日別の受付時間に従う':rule.weekdays.map(day=>weekday[day]).join('・')+'曜日 '+(rule.use_weekly_schedule?'曜日別の受付時間':clockLabel(rule.start_minute)+'〜'+clockLabel(rule.end_minute)))+' · '+rule.minutes+'分'),
       el('p','次の確認対象日：'+rule.next_day+' · '+({ready:'稼働中',google_unavailable:'Googleカレンダー確認待ち',holiday_unavailable:'祝日情報確認待ち',settings_changed:'受付時間・担当者などの設定をご確認ください',error:'確認待ち'}[rule.last_status]??'確認待ち')))
     const stop=el('button','自動追加を停止');stop.type='button'
     stop.onclick=async()=>{
@@ -242,7 +234,7 @@ async function show(){
     }
     card.append(stop);$('#recurring-rules').append(card)
   }
-  if(!form.hidden)configureBatch(batchForm,$('#batch-preview'),store,{today,channels,hosts,hours,weekly_schedule,interviewers_enabled},{
+  if(!form.hidden)configureBatch(batchForm,$('#batch-preview'),store,{today,channels,hosts,hours,interviewers_enabled},{
     request:(endpoint,body,key)=>api(path(store)+endpoint,'POST',body,key),
     active:()=>current===requestNumber,report:notice,refresh,
   })

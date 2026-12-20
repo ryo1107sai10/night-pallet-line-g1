@@ -116,6 +116,7 @@ export function simulationCases(flow,person){
     ['LINEブロック中',{...normal,blocked:true}],
     ['全配信停止中',{...normal,stopped:true}],
   ]
+  if(flow.trigger==='first_unbooked')cases.push(['待機中に予約',{...normal,timeline:[{afterMinutes:30,action:'book',bookingAt:normal.bookingAt}]}],['予約後にキャンセル',{...normal,cancelled:true}],['待機中に同意を撤回',{...normal,timeline:[{afterMinutes:30,action:'consent_off'}]}])
   if(flow.purpose==='customer')cases.push(['年齢未確認',{...normal,adult:false}])
   if(flow.purpose==='recruitment'){for(const gate of flow.nodes.filter(n=>n.type==='branch'&&['age_min','age_max'].includes(n.condition))){const upper=gate.condition==='age_max',limit=upper?gate.maxAge:gate.minAge,outside=upper?limit+1:limit-1;if(validAgeThreshold(limit)){cases.push([`${limit}歳・境界値`,{...normal,age:limit}],[`条件外（${outside}歳）`,{...normal,age:validAgeThreshold(outside)?outside:null}])}}if(flow.nodes.some(n=>['age_min','age_max'].includes(n.condition)))cases.push(['年齢未回答',{...normal,age:null}])}
   if(target)cases.push(['対象タグなし',{...normal,tags:normal.tags.filter(k=>k!==target)}])

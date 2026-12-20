@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101025">
   <title>シナリオスタジオ | Night PRO LINE</title>
-  <link rel="stylesheet" href="./studio.css?v=age-text-20261203">
-  <script type="module" src="./studio.mjs?v=age-text-20261203"></script>
+  <link rel="stylesheet" href="./studio.css?v=guided-20261218">
+  <script type="module" src="./studio.mjs?v=guided-20261218"></script>
 </head>
 <body class="studio-workbench">
   <a class="skip" href="#work">編集画面へ移動</a>
@@ -21,11 +21,12 @@
         <h1>シナリオ<span>スタジオ</span></h1>
         <p>作成 → テスト → 内容確認・公開</p>
       </div>
-      <div class="controls"><button id="interview-intake" type="button">面談までの基本の型</button><button id="interview-unblock" type="button">ブロック解除時のステップ</button><button id="tag-templates" type="button">タグ別テンプレート</button><button id="saved-templates" type="button">保存済みテンプレート</button><button id="new" class="primary" type="button"><b aria-hidden="true">＋</b> 新規シナリオ</button></div>
+      <div class="controls"><button id="guide-toggle" type="button">配信内容を確認</button><button id="detail-mode" type="button">詳細モード</button><button id="interview-intake" type="button">面談までの基本の型</button><button id="interview-unblock" type="button">ブロック解除時のステップ</button><button id="tag-templates" type="button">タグ別テンプレート</button><button id="saved-templates" type="button">保存済みテンプレート</button><button id="new" class="primary" type="button"><b aria-hidden="true">＋</b> 新規シナリオ</button></div>
     </header>
     <section id="workbar" class="glass workbar" aria-label="シナリオ編集操作"></section>
     <section id="journey" class="journey glass" aria-label="公開までの進行状況" hidden></section>
     <div id="message" role="status" aria-live="polite" hidden></div>
+    <section id="guide" class="glass" aria-label="ステップの管理" hidden></section>
     <nav class="mobile glass" aria-label="作業画面"><button data-part="library">シナリオ</button><button data-part="workspace" aria-current="true">フロー</button><button data-part="inspector">編集・テスト</button></nav>
     <div id="layout" class="layout" data-part="workspace">
       <aside id="library" class="panel glass" aria-label="シナリオ一覧"></aside>

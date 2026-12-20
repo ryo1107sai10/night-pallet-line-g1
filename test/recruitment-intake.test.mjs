@@ -283,3 +283,110 @@ test('二度の曖昧な入力を担当者確認に保留し、予約を発行�
   const answers=JSON.parse(unseal(cfg,'form-response:'+response.id,response.answers_box)).answers
   assert.deepEqual(answers.map(x=>x.value),['架空確認者','架空駅','25'])
 })
+
+test('初心者向けの全体図と重複検出・初回未予約のみ1通・再公開時に進行中の応募を保護',async()=>{
+  const {reminderDraft}=await import('../public/studio/guidance.mjs')
+  const {starter}=await import('../public/studio/engine.mjs')
+  const path='/stores/'+store,root=path+'/scenarios'
+  const post=(endpoint,data)=>call(endpoint,{method:'POST',data})
+  const fixture={
+    start:'2026-12-12T12:00',bookingAt:'',dayCount:0,weekCount:0,booked:false,consent:true,
+    adult:true,responded:false,assigned:true,stopped:false,marketingStopped:false,blocked:false,
+    human:false,cancelled:false,bookingLinkValid:true,tags:[],
+    values:{name:'テスト応募者',store:'検証店',staff:'担当',booking:'12月18日 18:00',price:'',
+      booking_url:'https://example.test/booking',interview_link:'https://example.test/reserve/sample'}}
+  async function approve(graph){
+    const start=expect(await post(root,graph),201)
+    const step=root+'/'+start.id+'/transition'
+    const next=expect(await post(step,{revision:start.revision,action:'test',fixture}),200)
+    const approved=expect(await post(step,{revision:next.revision,action:'approve'}),200)
+    return {id:start.id,publish:reason=>post(step,{revision:approved.revision,action:'publish',reason})}
+  }
+  const fetchMap=()=>call(path+'/studio-map')
+  expect(await call(path+'/studio-map',{cookie:null}),401)
+  const intro=expect(await call(url+'/'+connection),200)
+  const draft=reminderDraft(connection,'未予約のご案内\n{{interview_link}}')
+  const first=await approve(draft)
+  expect(await first.publish(),200)
+  const ready=()=>call(root+'/'+first.id+'/readiness')
+  assert.ok(!expect(await ready(),200).draft.issues.some(i=>i.code==='form_missing'))
+  await read("UPDATE store SET forms_enabled=false WHERE id=$1",[store])
+  assert.ok(expect(await ready(),200).draft.issues.some(i=>i.code==='forms_off'))
+  await read("UPDATE store SET forms_enabled=true WHERE id=$1",[store])
+  const again=await approve({...draft,name:'同じ目的の追加案内'})
+  const review=expect(await call(root+'/'+again.id+'/publication-review'),200)
+  assert.match(review.blocked,/未予約/)
+  expect(await again.publish('重複の禁止を確認'),409)
+  const booking=await approve({...starter('recruitment'),channel:connection})
+  const conflict=expect(await call(root+'/'+booking.id+'/publication-review'),200)
+  assert.equal(conflict.confirm,intro.live.confirm)
+  expect(await booking.publish(),409)
+  const map=expect(await fetchMap(),200)
+  assert.equal(map.find(s=>s.id===first.id).live.nodes[2].id,'notice')
+  assert.equal(map.find(s=>s.id===again.id).live,null)
+  const original=map.find(s=>s.id===first.id)
+  assert.equal(original.creator,'自分')
+  const source={store,id:first.id,revision:original.revision}
+  expect(await post(root,{graph:draft,copy_from:{...source,store:randomUUID()}}),404)
+  expect(await post(root,{graph:draft,copy_from:{...source,revision:source.revision+1}}),409)
+  const clone=expect(await post(root,{graph:draft,copy_from:source}),201)
+  assert.equal(clone.published_version,null)
+  const logged=await read("SELECT details FROM audit WHERE operation='scenario.create' AND object_id=$1",[clone.id])
+  assert.deepEqual(logged.rows[0].details.copy_from,source)
+  const newWho=()=>'U'+randomUUID().replaceAll('-','')
+  const apply=async(age='25歳',consent=true)=>{
+    const who=newWho()
+    await inbound(who,'follow')
+    for(const text of ['応募する',consent?'通知ありで応募':'通知なしで応募','架空応募者','架空駅',age])await inbound(who,'message',text)
+    return who
+  }
+  const pending=newWho()
+  await inbound(pending,'follow');await inbound(pending,'message','応募する')
+  expect(await post(url+'/action',{channel:connection,revision:intro.revision,action:'publish',protectExisting:true}),409)
+  assert.deepEqual(expect(await call(url+'/'+connection),200).live,intro.live)
+  const eligible=await apply(),over=await apply('31歳'),noConsent=await apply('25歳',false),blocked=await apply()
+  await inbound(blocked,'unfollow')
+  await worker()
+  const withdrawn=await apply(),reviewer=await apply('今年25歳')
+  await inbound(reviewer,'message','25〜29歳')
+  const held=expect(await call(url+'/age-reviews'),200)
+  assert.ok(held.some(r=>r.name==='架空応募者'))
+  const changed=await read("UPDATE recruitment_case SET stage='withdrawn' WHERE channel_id=$1 AND applicant_key=$2",[connection,keyed(cfg,'interview:'+connection+':'+withdrawn)])
+  assert.equal(changed.rowCount,1)
+  const booked=await apply(),cancelled=await apply(),human=await apply(),revoked=await apply()
+  await read(`INSERT INTO line_handoff(tenant_id,store_id,channel_id,user_key,until_at)
+    SELECT tenant_id,store_id,channel_id,user_key,now()+interval '1 hour' FROM workflow_contact
+    WHERE channel_id=$1 AND subject=$2`,[connection,keyed(cfg,'interview:'+connection+':'+human)])
+  await read("UPDATE workflow_contact SET notices=false WHERE channel_id=$1 AND subject=$2",[connection,keyed(cfg,'interview:'+connection+':'+revoked)])
+  const future=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+4*86400000))
+  for(const [who,hour] of [[booked,'18'],[cancelled,'19']]){
+    const slot=expect(await post(path+'/interviews/slots',{channel:connection,starts_at:future+'T'+hour+':00:00+09:00',ends_at:future+'T'+hour+':30:00+09:00',instructions:'検証会場',published:true}),201)
+    const token=latest(who).text.match(/\?t=([A-Za-z0-9_-]{43})/)?.[1]
+    const redeemed=await call('/interview-link/'+connection+'/redeem',{cookie:null,method:'POST',data:{token}})
+    expect(redeemed,200)
+    const cookie=redeemed.cookie,input={slot:slot.id,name:'架空応募者'}
+    const result=await call('/interview/bookings',{cookie,method:'POST',data:input})
+    const booking=expect(await finishInterview({pool,cfg,line,base,secret:lineSecret,cookie,result,input}),201)
+    if(who===cancelled){
+      const cookie=await freshInterviewCookie({pool,cfg,connection,who,request:call})
+      const data={action:'cancel',revision:booking.revision}
+      const requestId=result.data.id
+      await read("UPDATE interview_line_request SET created_at=now()-interval '2 minutes' WHERE id=$1 AND state='confirmed'",[requestId])
+      const cancelResult=await call('/interview/bookings/'+booking.id,{cookie,method:'PATCH',data})
+      expect(await finishInterview({pool,cfg,line,base,secret:lineSecret,cookie,result:cancelResult,input:data}),200)
+    }
+    await worker()
+  }
+  const before=await read('SELECT wait_node,extract(epoch from due_at-now()) AS seconds FROM applicant_enrollment WHERE scenario_id=$1 AND ended_at IS NULL',[first.id])
+  assert.ok(before.rowCount>=1)
+  assert.equal(before.rows[0].wait_node,'wait')
+  assert.ok(Number(before.rows[0].seconds)>86300)
+  const count=who=>sent(who).filter(m=>m.text?.startsWith('未予約のご案内')).length
+  assert.equal(count(eligible),0)
+  // Only the local test DB clock for this scenario is advanced.
+  await read("UPDATE applicant_enrollment SET due_at=now()-interval '1 second' WHERE scenario_id=$1 AND ended_at IS NULL",[first.id])
+  await worker();await worker();await worker()
+  assert.equal(count(eligible),1)
+  assert.match(latest(eligible).text,/\/reserve\//)
+  for(const who of [over,noConsent,blocked,pending,booked,cancelled,human,revoked,withdrawn,reviewer])assert.equal(count(who),0)
+})

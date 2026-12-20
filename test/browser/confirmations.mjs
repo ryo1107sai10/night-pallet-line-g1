@@ -120,14 +120,15 @@ try{
     await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
     try{
       await page.goto(origin+'/studio/?store='+id)
-      if(width<700){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
+      await page.locator('#guide .guide-line').first().waitFor()
+      if(width<700&&!await page.locator('#guide').isVisible()){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
       await page.locator('#new').click()
       await modal.getByRole('button',{name:/面談予約後の案内を送りたい/}).click()
       await btn('次へ',modal).click()
       await modal.getByLabel('最初に送るメッセージ').fill('ご予約ありがとうございます。受付でお声がけください。')
       await btn('内容を確認',modal).click()
       await btn('この内容で下書きを作成',modal).click()
-      if(width<700){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
+      if(width<700&&!await page.locator('#guide').isVisible()){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
       await btn('テストへ進む',page.locator('#journey')).click()
       phase('scenario')
       await hit(btn('シミュレーションを実行',modal))
@@ -136,10 +137,14 @@ try{
         await hit(btn('確認して承認する',modal))
         await hit(modal.getByLabel('店舗・LINE・対象条件・配信内容を確認しました'))
       }else await hit(btn('公開内容を確認する',modal))
+      await modal.getByRole('button',{name:/^(この下書きを公開する|公開版を保存（配信準備要確認）)$/}).waitFor()
+      const reason=modal.getByLabel(/別々に送る理由/)
+      if(await reason.count())await reason.fill('別途受付手順を説明するため')
       await hit(modal.getByRole('button',{name:/^(この下書きを公開する|公開版を保存（配信準備要確認）)$/}))
       await modal.getByText('公開完了',{exact:true}).first().waitFor()
       done()
       await page.goto(origin+'/studio/?store='+id)
+      await page.locator('#guide .guide-line').first().waitFor()
       // Let Studio finish loading the selected store before opening the intake editor.
       await page.waitForFunction(store=>document.querySelector('#settings-link')?.href.includes('store='+store),id)
       await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'})
@@ -154,9 +159,12 @@ try{
         intakeRecord={...await res.json(),readiness:[],revision:1,active:false}
         return r.fulfill({json:intakeRecord})
       })
-      if(width<700){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
+      if(width<700&&!await page.locator('#guide').isVisible()){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
       await page.locator('#interview-intake').click()
       await btn('この型を公開する',modal).waitFor()
+      const guided=btn('模擬テストで確認する',modal)
+      if(await guided.count())await guided.click()
+      if(await reason.count())await reason.fill('追加の案内を区別するため')
       phase('intake')
       if(old)await hit(modal.getByLabel('プレビューで質問・予約・通知の順序を確認した'))
       await hit(btn('この型を公開する',modal))
@@ -304,7 +312,7 @@ try{
       console.log(width,'existing slot, confirmed booking and queued reminder unchanged, zero LINE pushes')
       assert.deepEqual(steps,old?{scenario:5,intake:3,reset:2,refresh:2,budget:2,acceptance:6,line:10}:{scenario:3,intake:1,reset:1,refresh:1,budget:1,acceptance:3,line:6})
       console.log('RESULT',width,JSON.stringify(steps))
-    }catch(e){console.log((await page.locator('body').innerText()).slice(-470));throw e}
+    }catch(e){console.log(await page.locator('.dialog-alert').allTextContents(),errors);console.log((await page.locator('body').innerText()).slice(-470));throw e}
     finally{await browser.close()}
   }
 }finally{

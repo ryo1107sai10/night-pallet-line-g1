@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>面談枠の管理 | Night PRO LINE</title>
-<link rel="stylesheet" href="./calendar.css?v=staff-stability-20261203">
-<script type="module" src="./staff.mjs?v=staff-stability-20261203"></script>
+<link rel="stylesheet" href="./calendar.css?v=staff-simplified-20261204">
+<script type="module" src="./staff.mjs?v=staff-simplified-20261204"></script>
 </head>
 <body class="interview-page">
 <header class="interview-header"><a href="/staff/" id="back-to-admin">Night PRO LINE</a><a href="/operations/" id="back-to-operations">店舗運用</a><a href="/workflows/?use=recruitment" id="recruitment-operations">応募・選考</a></header>
@@ -36,7 +36,7 @@
 </form><p id="slot-help"></p>
 </section>
 <section class="box stack" id="slot-batch" hidden>
-<h2>面談枠をまとめて公開</h2><p id="batch-day-hint" class="field-hint" hidden>曜日は受付開始日の曜日です。24:00以降は選んだ日付の翌日の枠になります。</p>
+<h2>面談枠をまとめて公開</h2><p id="batch-day-hint" class="field-hint" hidden>24:00以降は選んだ営業日の翌日の枠になります。</p>
 <div id="recurring-rules" class="stack"></div>
 <form id="batch-form" class="stack">
   <label class="field">採用用公式アカウント<select name="channel" required></select></label>
@@ -47,20 +47,7 @@
   </div>
   <label class="interview-setting-check"><input type="checkbox" name="repeat_forever" class="inline-check"> <span><strong>終了日なし（自動追加）</strong><small>最初の7日分を確認し、その後30日先まで毎日補充します。停止するまで継続します。</small></span></label>
   <p id="recurring-summary" hidden></p>
-  <fieldset><legend>受付する曜日</legend><div class="weekday-options">
-    <label><input type="checkbox" name="weekday" value="1" checked>月</label>
-    <label><input type="checkbox" name="weekday" value="2" checked>火</label>
-    <label><input type="checkbox" name="weekday" value="3" checked>水</label>
-    <label><input type="checkbox" name="weekday" value="4" checked>木</label>
-    <label><input type="checkbox" name="weekday" value="5" checked>金</label>
-    <label><input type="checkbox" name="weekday" value="6">土</label>
-    <label><input type="checkbox" name="weekday" value="0">日</label>
-  </div></fieldset>
-  <label class="interview-setting-check" id="weekly-batch-mode" hidden><input type="checkbox" name="use_weekly_schedule" class="inline-check"> <span><strong>曜日別の受付時間を使用</strong><small>各曜日・祝日・休憩の設定に合わせて枠を生成します。</small></span></label>
-  <div class="time-fields" id="batch-time-fields">
-    <label class="field">開始時刻<select name="start"></select></label>
-    <label class="field">終了時刻<select name="end"></select></label>
-  </div>
+  <p class="field-hint">設定済みの曜日別受付時間・祝日・休憩を自動で使用します。<a href="#interview-hours">受付時間を変更する</a></p>
   <label class="field">1枠の所要時間<select name="minutes"></select></label>
   <label class="field">確定後に表示する会場案内<input name="instructions" maxlength="800" required></label>
   <button type="submit">公開前に確認する</button>
@@ -71,7 +58,7 @@
 <form id="interview-hours" class="stack" hidden>
 <div class="hours-editor-host"></div>
 <p id="holiday-data-status" class="field-hint" role="status"></p>
-<p>30分刻みで設定できます。定休日・受付時間外・休憩時間は予約できません。確定済みの面談は保持します。新しい枠は下の「面談枠をまとめて公開」で設定した曜日・時間帯に沿って公開してください。</p>
+<p>30分刻みで設定できます。定休日・受付時間外・休憩時間は予約できません。確定済みの面談は保持します。新しい枠は「面談枠をまとめて公開」で、この設定に沿って公開できます。</p>
 <button type="submit" class="primary">受付時間を保存する</button>
 </form></section>
 <div id="interview-hosts" class="stack"></div><div id="availability" class="stack"></div></div></div>

@@ -1,5 +1,5 @@
 import {formatAppointment} from './calendar.mjs'
-import {clockLabel,interval,timeOptions,scheduleLabel} from './hours.mjs'
+import {interval,timeOptions} from './hours.mjs'
 
 export const slotReasons={past:'受付終了',reserved:'予約済み',published:'公開済み',blocked:'受付停止',
   unpublished:'非公開の登録済み枠',holiday:'祝日・休日（受付不可）',holiday_unavailable:'祝日情報を確認できません',
@@ -12,23 +12,14 @@ const make=(tag,text='')=>{
 }
 
 export function configureBatch(form,preview,store,settings,{request,active,report,refresh}){
-  const {today,channels,hosts,hours,weekly_schedule}=settings
-  const {first_day,last_day,channel,host,start,end,minutes,repeat_forever,use_weekly_schedule}=form.elements
+  const {today,channels,hosts,hours}=settings
+  const {first_day,last_day,channel,host,minutes,repeat_forever}=form.elements
   const recurringSummary=form.querySelector('#recurring-summary')
   preview.replaceChildren()
   const options=(select,values,label)=>select.replaceChildren(...values.map(value=>new Option(label(value),value)))
   channel.replaceChildren(...channels.map(item=>new Option(item.label,item.id)))
   host.replaceChildren(new Option('店舗共通',''),...hosts.filter(item=>item.active).map(item=>new Option(item.name,item.id)))
   host.closest('label').hidden=!settings.interviewers_enabled
-  options(start,timeOptions(hours.start,hours.end-interval,true),scheduleLabel)
-  options(end,timeOptions(hours.start+interval,hours.end,true),scheduleLabel)
-  end.value=String(Math.min(hours.end,hours.start+1440))
-  const useWeekly=form.querySelector('#weekly-batch-mode'),timeFields=form.querySelector('#batch-time-fields')
-  useWeekly.hidden=!weekly_schedule;use_weekly_schedule.checked=!!weekly_schedule
-  if(weekly_schedule)for(const check of form.querySelectorAll('input[name=weekday]'))check.checked=true
-  else for(const check of form.querySelectorAll('input[name=weekday]'))check.checked=Number(check.value)>=1&&Number(check.value)<=5
-  const syncWeekly=()=>{timeFields.hidden=use_weekly_schedule.checked;start.disabled=end.disabled=use_weekly_schedule.checked}
-  syncWeekly()
   options(minutes,timeOptions(interval,Math.min(180,hours.end-hours.start),true),value=>value+'分')
   first_day.min=last_day.min=today
   first_day.max=last_day.max=addDays(today,90)
@@ -40,17 +31,17 @@ export function configureBatch(form,preview,store,settings,{request,active,repor
     last_day.closest('label').hidden=repeat_forever.checked
     first_day.max=addDays(today,repeat_forever.checked?84:90)
     recurringSummary.hidden=!repeat_forever.checked
-    recurringSummary.textContent=repeat_forever.checked?'終了日を指定する必要はありません。Google予定・受付停止・祝日設定・登録済み枠を照合して自動追加します。':''
+    recurringSummary.textContent=repeat_forever.checked?'終了日を指定する必要はありません。曜日別受付時間・祝日・休憩・Google予定・登録済み枠を照合して自動追加します。':''
   }
   syncEndDate()
   const selection=()=>{
     const fields=new FormData(form)
     return {channel:fields.get('channel'),host_id:fields.get('host')||null,
-      first_day:fields.get('first_day'),last_day:repeat_forever.checked?addDays(fields.get('first_day'),6):fields.get('last_day'),weekdays:fields.getAll('weekday').map(Number),
-      start:use_weekly_schedule.checked?0:Number(fields.get('start')),end:use_weekly_schedule.checked?1440:Number(fields.get('end')),minutes:Number(fields.get('minutes')),use_weekly_schedule:use_weekly_schedule.checked,
+      first_day:fields.get('first_day'),last_day:repeat_forever.checked?addDays(fields.get('first_day'),6):fields.get('last_day'),weekdays:[0,1,2,3,4,5,6],
+      start:0,end:1440,minutes:Number(fields.get('minutes')),use_weekly_schedule:true,
       instructions:fields.get('instructions'),repeat_forever:repeat_forever.checked}
   }
-  form.oninput=()=>{syncEndDate();syncWeekly();preview.replaceChildren()}
+  form.oninput=()=>{syncEndDate();preview.replaceChildren()}
   form.onsubmit=async event=>{
     event.preventDefault()
     const button=form.querySelector('button[type="submit"]')

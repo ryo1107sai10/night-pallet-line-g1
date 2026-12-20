@@ -1,3 +1,5 @@
+import {storeAccess} from './auth.js'
+import {reviewOverlaps,verifyOverlaps} from './studio-review.js'
 import type { Request } from 'express'
 import { z } from 'zod'
 import { liveTriggers, simulate, validate } from '../public/studio/engine.mjs'
@@ -33,7 +35,8 @@ const graph = z.strictObject({
   holidays:z.array(z.int().min(0).max(6)).max(6),entry:next,nodes:z.array(nodes).max(100),
 })
 const folder=z.string().trim().max(50)
-const libraryInput=z.strictObject({graph,folder:folder.optional(),is_template:z.boolean().optional()})
+const copySource=z.strictObject({store:uuid,id:uuid,revision})
+const libraryInput=z.strictObject({graph,folder:folder.optional(),is_template:z.boolean().optional(),copy_from:copySource.optional()})
 const timelineEvent=z.strictObject({afterMinutes:z.int().min(0).max(525600),action:z.enum(['reply','book','cancel','consent_on','consent_off','handoff_start','handoff_end','block','tag_add','tag_remove']),tag:z.string().max(80).optional(),bookingAt:z.string().max(16).optional()})
 const fixture = z.strictObject({
   timeline:z.array(timelineEvent).max(20).optional(),
@@ -96,11 +99,18 @@ export async function createScenario({db,actor,store}:Context,cfg:Config,req:Req
   const data=wrapped.success?wrapped.data.graph:graph.parse(req.body)
   const settings=wrapped.success?{folder:wrapped.data.folder??'',is_template:wrapped.data.is_template??false}:{folder:'',is_template:false}
   await allowedChannel(db,store,data)
-  return once(db,cfg,actor,'scenario.create',key,wrapped.success?{store,data,settings}:{store,data},async()=>{
+  const source=wrapped.success?wrapped.data.copy_from:undefined
+  return once(db,cfg,actor,'scenario.create',key,wrapped.success?{store,data,settings,...(source?{source}:{})}:{store,data},async()=>{
+    if(source){
+      await storeAccess(db,actor,source.store,true)
+      const from=await record(db,source.store,source.id)
+      if(from.revision!==source.revision)throw new Fault(409,'COPY_CHANGED','コピー元が更新されました。最新の状態を取得してからやり直してください。')
+      await storeAccess(db,actor,store,true)
+    }
     const id = newId()
     await db.query(`INSERT INTO scenario(id,tenant_id,store_id,channel_id,created_by,graph,folder,is_template)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,[id,actor.tenant_id,store,data.channel,actor.id,JSON.stringify(data),settings.folder,settings.is_template])
-    await audit(db,actor.tenant_id,store,actor.id,'scenario.create',id)
+    await audit(db,actor.tenant_id,store,actor.id,'scenario.create',id,null,source?{copy_from:source}:{})
     return record(db,store,id)
   })
 }
@@ -192,6 +202,13 @@ export async function scenarioReadiness(context:Context,cfg:Config,id:string){
         const {rows:[form]}=await db.query('SELECT EXISTS(SELECT 1 FROM workflow_form WHERE store_id=$1 AND channel_id=$2 AND purpose=$3 AND published AND NOT chat_only) AS present',[store,g.channel,g.purpose])
         if(!form.present)add('form_missing','この公式LINEに公開済みの回答フォームがありません。','forms')
       }
+      if(g.trigger==='first_unbooked'){
+        const intake=await db.query(`SELECT 1 FROM workflow_form f WHERE f.store_id=$1 AND f.channel_id=$2
+          AND f.purpose='recruitment' AND f.published AND (NOT f.chat_only OR EXISTS(
+            SELECT 1 FROM recruitment_intake i WHERE i.channel_id=f.channel_id AND i.form_id=f.id AND i.live IS NOT NULL)) LIMIT 1`,[store,g.channel])
+        if(!features.forms_enabled||!features.recruitment_enabled)add('forms_off','再案内には採用と回答フォームの有効化が必要です。','settings')
+        if(!intake.rowCount)add('form_missing','この公式LINEで基本の型か応募フォームを公開すると、初回応募から再案内を開始できます。','forms')
+      }
       if(g.nodes.some(n=>n.type==='branch'&&['age_min','age_max'].includes(n.condition))){
         if(!features.forms_enabled)add('age_form_off','年齢分岐には採用フォームの年齢回答が必要です。','forms')
         if(g.trigger==='follow')add('age_before_form','友だち追加直後では年齢が未回答の場合があります。応募フォーム送信から開始するか、未回答経路で回答を案内してください。','forms','advice')
@@ -225,12 +242,7 @@ export async function publicationReview(context:Context,id:string){
   const {db,store}=context,current=await record(db,store,id)
   const published=current.published_version?await versionDetail(context,id,current.published_version):null
   // Compare immutable live graphs, rather than the editable drafts.
-  const {rows:related}=await db.query<{id:string;name:string;version:number}>(`SELECT s.id,v.graph->>'name' AS name,v.version
-    FROM scenario s JOIN scenario_version v ON v.scenario_id=s.id AND v.version=s.published_version
-    WHERE s.id<>$1 AND NOT s.stopped AND v.graph->>'channel'=$2 AND v.graph->>'purpose'=$3 AND v.graph->>'trigger'=$4
-      AND ($4<>'tag_added' OR v.graph->>'triggerTag'=$5)
-    ORDER BY s.updated_at DESC LIMIT 20`,[id,current.graph.channel,current.graph.purpose,current.graph.trigger,current.graph.triggerTag??''])
-  return {revision:current.revision,published,related}
+  return {revision:current.revision,published,...await reviewOverlaps(db,store,id,current.graph)}
 }
 
 async function rejectIntakeConflict(db:DB,g:Graph){
@@ -272,6 +284,7 @@ export async function transitionScenario({db,actor,store}:Context,id:string,inpu
       if (state!=='approved') throw conflict()
       canPublish(current.graph)
       await rejectIntakeConflict(db,current.graph)
+      await verifyOverlaps(db,store,id,current.graph,data.reason)
       complete(current.graph)
       await allowedChannel(db,store,current.graph)
       await allowApplicantTagGraph(db,actor,store,current.graph)
@@ -286,7 +299,7 @@ export async function transitionScenario({db,actor,store}:Context,id:string,inpu
       stopped=data.action==='stop'
       if(!stopped){
         const {rows:[published]}=await db.query<{graph:Graph}>('SELECT graph FROM scenario_version WHERE scenario_id=$1 AND version=$2',[id,version])
-        if(published){await allowedChannel(db,store,published.graph);await rejectIntakeConflict(db,published.graph)}
+        if(published){await allowedChannel(db,store,published.graph);await rejectIntakeConflict(db,published.graph);await verifyOverlaps(db,store,id,published.graph,data.reason)}
       }
       if (stopped) {
         await db.query(`UPDATE enrollment SET ended_at=now(),end_reason='シナリオ停止'

@@ -1,7 +1,5 @@
 import {drawCalendarRequestManager} from './calendar-connect-manager.mjs'
 import {sharedCalendarId,shareCalendarInstructions} from './google-picker.mjs'
-const minuteDate=(value,zone)=>new Intl.DateTimeFormat('ja-JP',{timeZone:zone,year:'numeric',month:'numeric',day:'numeric',
-  weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value))
 function el(tag,text,cls){
   const node=document.createElement(tag)
   if(text)node.textContent=text
@@ -21,7 +19,7 @@ function field(label,type,name,value='',max){
   return wrapper
 }
 
-export function drawAvailability(root,state,zone,controls){
+export function drawAvailability(root,state,controls){
   const busyList=el('section',null,'box stack')
   busyList.id='google-calendar'
   busyList.append(el('h2','Googleカレンダー連携'))
@@ -117,36 +115,8 @@ export function drawAvailability(root,state,zone,controls){
     busyList.append(remove)
   }
 
-  const blocks=el('section',null,'box stack')
-  blocks.id='interview-blocks'
-  blocks.append(el('h2','面談を受け付けない時間'))
-  const form=el('form',null,'stack')
-  const times=el('div',null,'time-fields')
-  times.append(field('停止開始','datetime-local','start'),field('停止終了','datetime-local','end'))
-  for(const input of times.querySelectorAll('input'))input.required=true
-  form.append(times,field('管理用メモ（任意）','text','note','',120),el('button','受付停止時間を追加','primary'))
-  form.onsubmit=event=>{
-    event.preventDefault()
-    run(form.querySelector('button'),async()=>{
-      const input=new FormData(form)
-      const start=controls.localInstant(input.get('start'),zone)
-      const end=controls.localInstant(input.get('end'),zone)
-      if(start===null||end===null||end<=start)throw new Error('終了は開始より後の有効な日時を入力してください。')
-      if(end<=Date.now())throw new Error('終了日時を現在より後にしてください。')
-      await controls.add({starts_at:new Date(start).toISOString(),ends_at:new Date(end).toISOString(),note:input.get('note')})
-    })
-  }
-  blocks.append(el('p','停止時間に重なる枠の新規予約・日程変更を止めます。確定済みの面談は維持されます。'))
-  if(state.interviews_enabled!==false)blocks.append(form)
-  for(const block of state.blocks) {
-    const row=el('div',null,'record stack')
-    row.append(el('strong',minuteDate(block.starts_at,zone)+' 〜 '+minuteDate(block.ends_at,zone)))
-    if(block.note)row.append(el('p',block.note,'wrap'))
-    row.append(button('受付停止を解除',event=>run(event.currentTarget,()=>controls.remove(block.id))))
-    blocks.append(row)
-  }
-  if(!state.blocks.length)blocks.append(el('p','受付停止時間は設定されていません。'))
-  root.replaceChildren(busyList,blocks)
+  // Existing reception blocks remain enforced by the availability API and weekly calendar.
+  root.replaceChildren(busyList)
 
   async function run(control,fn){
     control.disabled=true

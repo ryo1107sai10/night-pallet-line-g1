@@ -1,3 +1,4 @@
+import {studioMap} from './studio-review.js'
 import {oauthEventsMarker} from './google-events-oauth.js'
 import {calendarRequestPath,calendarRequestInput,calendarRequestToken,calendarRequestReturn,calendarRequestChoice,calendarRequestStatus,issueCalendarRequest,revokeCalendarRequest,readCalendarRequest,startCalendarRequest,claimCalendarRequest,finishCalendarRequestDiscovery,readCalendarPicker,completeCalendarRequest,calendarRequestCookie} from './calendar-link-request.js'
 import {requestInterviewAction, requestStatus, interviewAbuseOverview, setInterviewRestriction} from './interview-confirmation.js'
@@ -1308,6 +1309,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   const scenarioContext = (db:DB,actor:Actor,req:Request) => ({db,actor,store:idOf(req,'store')})
   api.post(scenarios+'/media',express.raw({type:['image/jpeg','image/png'],limit:imageInputLimit,inflate:false}),inStore((db,actor,req)=>uploadStudioImage(db,cfg,actor,idOf(req,'store'),req.body),true,201))
   api.get(scenarios+'/media',inStore((db,actor,req)=>listStudioImages(db,cfg,idOf(req,'store'))))
+  api.get('/stores/:store/studio-map',inStore((db,actor,req)=>studioMap(db,actor,idOf(req,'store'))))
   api.get(scenarios,inStore((db,actor,req)=>scenarioList(scenarioContext(db,actor,req),req.query.summary==='1')))
   api.post(scenarios,inStore((db,actor,req)=>createScenario(scenarioContext(db,actor,req),cfg,req,keyOf(req)),true,201))
   api.get(scenario,inStore((db,actor,req)=>scenarioDetail(scenarioContext(db,actor,req),idOf(req,'scenario'))))

@@ -217,7 +217,8 @@ try{
    // Use browser controls for real local writes; no approved live delivery.
    if(engine===chromium){
      await check(agencyCtx,'基本ステップの下書き保存','/studio/'+q,async p=>{
-       await p.locator('#interview-intake').click()
+       await p.locator('#guide .guide-line').first().waitFor()
+       await p.getByRole('button',{name:'基本の型を編集',exact:true}).click()
        const save=p.getByRole('button',{name:'店舗の下書きに保存',exact:true})
        await save.waitFor({state:'visible'})
        await p.getByText('4　年齢を聞く（自由入力）',{exact:true}).waitFor({state:'visible'})
@@ -228,6 +229,25 @@ try{
        await p.getByRole('button',{name:'この型を公開する',exact:true}).waitFor({state:'visible'})
        assert.equal(await p.getByRole('button',{name:'この型を公開する',exact:true}).isDisabled(),true)
        return '下書き保存・未確認配信の公開防止'
+     })
+     await check(agencyCtx,'エール 再案内の作成・テスト・承認・隔離DBへの公開','/studio/'+q,async p=>{
+       p.setDefaultTimeout(8000)
+       const dialog=p.locator('#dialog[open]')
+       const click=name=>dialog.getByRole('button',{name,exact:true}).click()
+       await p.locator('#guide').getByRole('button',{name:'未予約の人に再案内',exact:true}).click()
+       await click('下書きを保存してテストへ')
+       await click('シミュレーションを実行')
+       await click('公開内容を確認する')
+       await dialog.getByText(/公開と同時に承認を記録します/).waitFor()
+       await click('公開版を保存（配信準備要確認）')
+       await click('配信の全体に戻る')
+       await p.reload()
+       const row=p.locator('.guide-flow').filter({hasText:'未予約の人に再案内'})
+       await row.getByText('公開中',{exact:true}).waitFor()
+       await row.getByText(/作成者 自分/).waitFor()
+       await row.locator('summary').first().click()
+       await row.getByText(/予約済み → 送らず終了/).waitFor()
+       return '公開版の永続化と分岐を確認。外部配信は無効'
      })
      await check(agencyCtx,'対面面談枠の登録','/interview/staff.html'+q,async p=>{
        const f=p.locator('#new-slot');await f.waitFor({state:'visible'})

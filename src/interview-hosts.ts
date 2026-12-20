@@ -67,6 +67,10 @@ const entry=`SELECT g.*,b.revision AS booking_revision,b.status AS booking_statu
   LEFT JOIN interview_host h ON h.id=s.host_id`
 async function writeConnection(db:DB,store:string,google:InterviewGoogle){
   const credential=await calendarRecord(db,store)
+  // An expired user's grant must not consume queued booking attempts or
+  // silently fall back to a different credential. Re-linking clears the
+  // durable marker and queues the latest booking revisions transactionally.
+  if(credential?.oauth_events&&credential.reconnect_required_at)return
   if(credential?.write_granted&&(credential.oauth_events?google.eventsOAuth:google.configured))return {
     storeOnly:!!credential.oauth_events,
     calendar_id:credential.calendar_id,key:'oauth:'+credential.refresh_box+':'+credential.calendar_id,

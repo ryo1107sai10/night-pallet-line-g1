@@ -1,3 +1,5 @@
+import {firstApplicationEligible} from './reminder-policy.js'
+import {pendingTrigger,safeReminder} from '../public/studio/guidance.mjs'
 import {resolveRichButtons} from '../public/studio/message-format.mjs'
 import type pg from 'pg'
 import { renderMessage, waitUntil, branchRules, evaluateBranch } from '../public/studio/engine.mjs'
@@ -28,7 +30,7 @@ type AEvent = { id:string;applicant_key:string;kind:string;booking_id:string|nul
 type Contact = { channel_id:string;purpose:string;subject:string;user_key:string;recipient_box:string;
   notices:boolean;notices_changed_at:Date }
 type ARun = { id:string;tenant_id:string;store_id:string;channel_id:string;scenario_id:string;applicant_key:string
-  node_id:string;wait_node:string|null;due_at:Date;event_kind:string;graph:Graph;booking_id:string|null
+  node_id:string;wait_node:string|null;due_at:Date;event_id:string;event_kind:string;graph:Graph;booking_id:string|null
   booking_revision:number|null;event_at:Date;campaign_id:string|null;stopped:boolean;ended_at:Date|null;end_reason:string|null }
 type AJob = { id:string;enrollment_id:string;applicant_key:string;node_id:string;body_box:string|null;
   category:'service'|'marketing';status:string;generation:number;attempt:number;first_attempt_at:Date;
@@ -120,13 +122,15 @@ async function enrollApplicants(db:DB,c:Channel,s:Location,cfg:Config) {
       const {rows:scenarios}=await db.query<{id:string;published_version:number;graph:Graph}>(`SELECT q.id,v.version AS published_version,v.graph
         FROM scenario q JOIN scenario_version v ON v.scenario_id=q.id AND v.version=CASE WHEN $4::uuid IS NOT NULL THEN $5 ELSE q.published_version END
         WHERE ($4::uuid IS NULL OR q.id=$4) AND q.stopped=false AND v.published_at<=$1 AND q.delivery_floor<=$1 AND v.graph->>'channel'=$2 AND v.graph->>'purpose'='recruitment'
-        AND v.graph->>'trigger'=$3 AND ($3<>'tag_added' OR v.graph->>'triggerTag'=$6)`,[ev.happened_at,c.id,ev.kind,campaign?.scenario_id??null,campaign?.scenario_version??null,ev.tag_key])
+        AND (v.graph->>'trigger'=$3 OR ($3='form' AND v.graph->>'trigger'='first_unbooked')) AND ($3<>'tag_added' OR v.graph->>'triggerTag'=$6)`,[ev.happened_at,c.id,ev.kind,campaign?.scenario_id??null,campaign?.scenario_version??null,ev.tag_key])
       // Only the actual triggering tag's scenarios need contact/catalog reads.
       const contact=scenarios.length?await contactByKey(db,c.id,ev.applicant_key):undefined
       for (const item of scenarios) {
         if(!await validApplicantTagsForRun(db,c.store_id,item.graph,ev.happened_at))continue
         // 顧客側の同意チェックに相当するものとして、通知の同意（notices）がある応募者だけを登録する。
         if (!contact || !contact.notices) continue
+        if(item.graph.trigger===pendingTrigger&&(!safeReminder(item.graph)||
+          !await firstApplicationEligible(db,cfg,{...identity,tenant_id:c.tenant_id,store_id:c.store_id},ev.id)))continue
         const last=await db.query(`SELECT starts_at,ended_at FROM applicant_enrollment WHERE scenario_id=$1 AND applicant_key=$2
           ORDER BY starts_at DESC LIMIT 1`,[item.id,ev.applicant_key])
         const previous=last.rows[0]
@@ -234,6 +238,8 @@ async function applicantBarred(db:DB,cfg:Config,s:Location,c:Channel,run:ARun,
   if (run.booking_id && (!booking||booking.revision!==run.booking_revision)) return '予約が更新されました'
   if (!contact) return '応募者の連絡先がありません'
   if (!contact.notices) return '通知の同意がありません'
+  if(run.graph.trigger===pendingTrigger&&(booking||!safeReminder(run.graph)||
+    !await firstApplicationEligible(db,cfg,run,run.event_id)))return '初回応募・未予約の条件を満たしていません'
   const node=run.graph.nodes.find(n=>n.id===run.node_id)
   if(node?.type==='message'&&node.tagGuard){
     const guard=node.tagGuard,tags=await applicantTags(db,run)

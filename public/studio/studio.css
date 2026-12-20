@@ -427,3 +427,62 @@ dialog p{font-size:13px;margin-bottom:12px;color:#c6c7df}
 @media(max-width:690px){.hero{flex-direction:column;align-items:stretch;min-width:0;gap:6px}.hero .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;min-width:0;gap:6px}.hero .controls>button{width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:38px;padding:7px}.hero .controls>#new{grid-column:1/-1}}
 
 .age-quick{border-color:#78b9ae!important;color:#116c63!important;background:#eaf8f3!important;font-weight:700}.age-condition{border:1px solid #58a996!important;background:#2b9f7a20!important}:root[data-theme=light] .age-condition{border-color:#9ed5c6!important;background:#effaf6!important}.age-condition .row{flex-wrap:wrap}.age-condition button[aria-pressed="true"]{background:#0c766b;color:white;border-color:#0c766b}
+
+/* Studio landing page. The existing canvas remains available in detail mode. */
+#guide{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:20px 24px 28px;border-radius:18px;margin-bottom:14px;overflow-wrap:anywhere}
+.guide-home #work> :is(#workbar,#journey,#layout,.mobile,footer),.guide-home .hero .controls>:is(#interview-unblock,#tag-templates,#saved-templates),body:not(.guide-home) #detail-mode,.guide-home #guide-toggle{display:none!important}
+#guide h2{font-size:23px}
+#guide small,.guide-overlap small{color:var(--muted);font-size:13px;display:block}
+.guide-head,.guide-buttons,.guide-row-head,.guide-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.guide-head>div,.guide-line>div{flex:1}
+.guide-head .field{margin:0;min-width:210px;max-width:50%}
+.guide-grid,.guide-pair{display:grid;gap:22px;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+.guide-grid.single{display:block}.guide-grid h3{font-size:17px}
+.guide-progress{display:flex;flex-wrap:wrap;gap:7px 16px;margin:16px 0 20px;padding:10px 0;border-block:1px solid var(--stroke);list-style:none;color:var(--muted);font-size:14px}
+.guide-progress li[aria-current]{color:var(--mint);font-weight:700}
+.guide-line{position:relative;margin-left:6px;padding:9px 2px 9px 21px;border-left:1px solid var(--stroke);font-size:15px}
+.guide-line:before{content:'';position:absolute;left:-5px;width:9px;height:9px;background:var(--mint);border-radius:50%}
+.guide-line>div span{font-size:13px;display:block;color:var(--muted);margin-top:3px}
+.guide-line>div{min-width:120px}.guide-row-head{justify-content:space-between;margin-bottom:8px}
+.guide-flow{background:var(--bg);border-radius:14px;padding:16px;margin:12px 0;border:1px solid var(--stroke);font-size:14px}
+.guide-flow details{margin:10px 0;padding:8px 0;border-top:1px solid var(--stroke)}
+.guide-flow p,.guide-body,.guide-overlap p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.guide-body,.guide-overlap{padding:14px;border-radius:12px;background:#8685cc19;margin:10px 0}
+.guide-overlap{background:#da892712;border:1px solid #d98a46bb;color:var(--text);font-size:15px}
+.guide-overlap h3{font-size:16px;margin-bottom:10px}.guide-pair{grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.guide-pair>div{padding:12px;background:var(--bg);border-radius:9px;min-width:0}
+.guide-pair small{margin-top:9px}.guide-pair p{max-height:190px;overflow:auto}
+.guide-copy-list{font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.65}
+.guide-copy-list .check{overflow-wrap:anywhere}.guide-copy-list input{flex-shrink:0}
+.guide-compose .field{font-size:15px}.guide-compose .field textarea{min-height:138px}
+.guide-compose p{margin:10px 0;overflow-wrap:anywhere}.guide-compose h3{font-size:17px}
+.guide-buttons{gap:7px}.guide-buttons button,.guide-line button{font-size:14px;min-height:38px}
+.guide-home .hero .controls{flex-wrap:wrap}
+@media(max-width:950px){
+ .guide-home .hero{display:block;padding:12px 0}
+ .guide-home .hero .controls{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}
+ .guide-home .hero .controls button{width:100%;font-size:13px;white-space:normal}
+ #guide{padding:16px 13px;overflow:visible}.guide-head .field{max-width:none;width:100%;order:3}
+ .guide-grid,.guide-pair{grid-template-columns:1fr}.guide-line{padding-left:13px;gap:7px}
+ .guide-line>div{min-width:95px}.guide-line .pill{white-space:normal;max-width:82px}
+ .guide-home .hero h1{font-size:19px}.guide-progress{font-size:12px;gap:5px 11px}
+ body:not(.guide-home) .hero .controls{max-width:100%;flex-wrap:wrap}
+ body:not(.guide-home) .hero:has(#guide-toggle){flex-wrap:wrap}
+}
+.guide-issues{font-size:14px;margin:0 0 12px;padding:10px 14px;background:#f4a83912;border-radius:10px;border:1px solid #e9a64766}
+.guide-issues summary{cursor:pointer;font-weight:600}.guide-issues p{margin-top:6px}
+.guide-copy-list .field{margin:8px 0}
+.guide-copy-list .guide-pair>div,.guide-pair>div p{overflow-wrap:anywhere}
+@media(max-width:520px){
+ .guide-head>div{flex-basis:100%}
+ .guide-head button{order:4;font-size:13px}
+ .guide-head .field select,.copy-mappings select{min-height:40px}
+ .guide-line button,.guide-buttons button{min-height:42px}
+}
+.guide-copy-list [hidden]{display:none!important}
+/* Long forms keep the final action below all confirmations, including on iOS. */
+#dialog.template-dialog{background:var(--studio-surface);color:var(--studio-text)}
+#dialog .copy-dialog .template-use{position:static;margin:14px 0 8px}
+#dialog .copy-dialog .check{margin-top:14px}
+#dialog .copy-dialog input:not([type=checkbox]),#dialog .copy-dialog select{font-size:16px;min-height:42px}
+#dialog .guide-pair .guide-body{white-space:pre-wrap}

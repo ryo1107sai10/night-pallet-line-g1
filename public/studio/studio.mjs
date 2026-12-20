@@ -1,3 +1,5 @@
+import {pendingTrigger,reminderDraft,comparePublished,branchSummary,fixedLinks,safeReminder,messageTiming,remapLinks} from './guidance.mjs'
+import {renderMap,collisionPanel,progress} from './guide-view.mjs'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=age-text-20261203'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
@@ -377,6 +379,7 @@ async function navigateSafely(action){if(navigationBusy||busy)return false;navig
 async function openScenario(id){if(scenario?.id===id)return choosePiece('workspace');await navigateSafely(async()=>{const next=demo?structuredClone(demoRecords().find(item=>item.id===id)):await api(base()+'/'+id);setupFlow(next);choosePiece('workspace');announce('')})}
 
 function draftScenario(flow,templateInfo,meta={folder:'',is_template:false},createKey){
+  if(homeVisible())setHome(false)
   resetEditorState();resetPerson();readiness=null;readinessSeq++
   scenario=null
   pendingMeta=meta
@@ -458,7 +461,10 @@ async function readStoreResources(target){
   ])
   return {channels:list,catalog}
 }
-async function openCopy(source,sourceStore,asTemplate=false,folder=''){
+function copyReference(sourceStore,record){
+  return record?.id?{copy_from:{store:sourceStore.id,id:record.id,revision:record.revision}}:{}
+}
+async function openCopy(source,sourceStore,asTemplate=false,folder='',record=source===graph?scenario:null){
   const initial=structuredClone(source)
   const box=node('div',null,'copy-dialog')
   let target=asTemplate?sourceStore:store,name=(source.name+(asTemplate?'・テンプレート':'（コピー）')).slice(0,100),destinationFolder=asTemplate?'共通テンプレート':folder,request=0
@@ -479,7 +485,7 @@ async function openCopy(source,sourceStore,asTemplate=false,folder=''){
     const sourceCatalog=sourceStore.id===store.id?applicantCatalog:(await readStoreResources(sourceStore)).catalog
     if(serial!==request)return
     dest.replaceChildren()
-    const channelField=field('配信先の公式LINE（必須）',channel,value=>{channel=value;validateCopy()},{items:{'':'選択してください',...Object.fromEntries(targets.map(c=>[c.id,c.label]))}})
+    const channelField=field('配信先の公式LINE（必須）',channel,value=>{channel=value;mappingChanged()},{items:{'':'選択してください',...Object.fromEntries(targets.map(c=>[c.id,c.label]))}})
     dest.append(channelField)
     if(!targets.length)dest.append(node('p','複製先に対象用途のLINEを登録してください。','field-hint'))
     const keys=initial.purpose==='recruitment'?tagKeys(initial):[]
@@ -489,17 +495,55 @@ async function openCopy(source,sourceStore,asTemplate=false,folder=''){
       const label=sourceCatalog.definitions.find(t=>t.tag_key===tag)?.label??tag
       const match=definitions.find(t=>t.tag_key===tag)??definitions.find(t=>t.label===label)
       tagMap[tag]=match?.tag_key??''
-      dest.append(field(label,tagMap[tag],value=>{tagMap[tag]=value;validateCopy()},{items:{'':'複製先タグを選択',...Object.fromEntries(definitions.map(t=>[t.tag_key,t.label]))}}))
+      dest.append(field(label,tagMap[tag],value=>{tagMap[tag]=value;mappingChanged()},{items:{'':'複製先タグを選択',...Object.fromEntries(definitions.map(t=>[t.tag_key,t.label]))}}))
     }
     const anyFixed=initial.nodes.some(n=>n.type==='message'&&(/https?:\/\//.test(n.body)||n.rich?.imageUrl||n.rich?.buttons.length))
     if(anyFixed)dest.append(node('p','固定URLを含む文面があります。このアプリの既知の予約URLは差し込みに変更されます。外部リンクは自動変換しません。店舗別予約リンクがボタンに設定されている場合は空欄にして、再設定を求めます。','copy-warning'))
+    const compare=node('div',null,'guide-copy-list')
+    const cross=!asTemplate&&sourceStore.id!==current.id
+    const linkMap=new Map()
+    const external=fixedLinks(copyFlow(initial,{name,channel,sourceName:sourceStore.name,targetName:current.name,origin:location.origin}))
+    const destination=node('p')
+    function mappingChanged(){
+      destination.textContent=current.name+' ／ '+(targets.find(c=>c.id===channel)?.label??'公式LINE未選択')
+      validateCopy()
+    }
+    if(!asTemplate){
+      const from=channels.find(c=>c.id===initial.channel)?.label??sourceStore.name
+      const pair=node('div',null,'guide-pair')
+      const fromBox=node('div'),toBox=node('div')
+      fromBox.append(node('strong','コピー元'),node('p',sourceStore.name+' ／ '+from),node('p','公開済みの内容を維持'))
+      toBox.append(node('strong','コピー先'),destination,node('p','新しい下書きを作成'))
+      pair.append(fromBox,toBox)
+      compare.append(pair,node('p','応募者・予約情報や配信履歴はコピーしません。'))
+      if(initial.nodes.some(n=>n.body?.includes('{{interview_link}}')))compare.append(node('p','予約URLはコピー先の公式LINEで応募者ごとに発行します。'))
+      if(cross){
+        for(const [i,url] of external.entries()){
+          const canRemove=!initial.nodes.some(n=>n.rich?.imageUrl===url)
+          const actions={'':'選択してください',replace:'コピー先のURLに変更',keep:'両店共通のリンクとして残す'}
+          if(canRemove)actions.remove='コピー先では外す'
+          const input=field('コピー先のURL '+(i+1),'',v=>{linkMap.set(url,v.trim()||null);mappingChanged()},{event:'input',attributes:{type:'url',placeholder:'https://…',maxlength:'2000'}})
+          input.hidden=true
+          const choice=field('固定リンク '+(i+1)+' の扱い','',v=>{
+            input.hidden=v!=='replace'
+            linkMap.set(url,v==='replace'?input.querySelector('input').value.trim()||null:v==='remove'?'':v==='keep'?url:null)
+            mappingChanged()
+          },{items:actions})
+          compare.append(node('p',url,'guide-body'),choice,input)
+        }
+      }else for(const url of external)compare.append(node('p',url))
+      dest.append(compare)
+    }
+    const linksReady=()=>!cross||external.every(url=>linkMap.get(url)===''||publicHttps(linkMap.get(url)))
     const confirm=button(asTemplate?'テンプレートを保存（配信しない）':'新規下書きへコピー',async()=>{
+      if(cross&&!linksReady())throw Error('コピー先を確認してください。')
       if(!name.trim()||!channel||keys.some(k=>!tagMap[k])||new Set(keys.map(k=>tagMap[k])).size!==keys.length)throw new Error('名称・LINE・タグの対応付けを確認してください。')
       confirm.disabled=true
       try{
         if(savePromise)await savePromise
         const output=copyFlow(initial,{name,channel,sourceName:sourceStore.name,targetName:current.name,tagMap,origin:location.origin})
-        const meta={folder:destinationFolder.trim(),is_template:asTemplate}
+        if(cross)remapLinks(output,linkMap)
+        const meta={folder:destinationFolder.trim(),is_template:asTemplate,...copyReference(sourceStore,record)}
         let created
         if(demo){
           created={id:crypto.randomUUID(),graph:output,state:'draft',revision:1,stopped:false,published_version:null,versions:[],updated_at:stamp(),...meta};local[current.id].unshift(created);saveLocal()
@@ -508,13 +552,13 @@ async function openCopy(source,sourceStore,asTemplate=false,folder=''){
         if(!dirty){
           $('#store').value=current.id
           if(current.id!==store.id)await refreshStore(current);else scenarioList=[created,...scenarioList.filter(s=>s.id!==created.id)]
-          setupFlow(created);choosePiece('workspace')
+          setHome(false);setupFlow(created);choosePiece('workspace')
         }else if(current.id===store.id){scenarioList=[created,...scenarioList.filter(s=>s.id!==created.id)];library()}
         announce(asTemplate?'自社テンプレートを保存しました。配信は行われません。':'「'+current.name+'」に新規下書きを作成しました。配信にはテスト・内容確認・公開が必要です。')
       }finally{confirm.disabled=false}
     },'primary template-use')
-    function validateCopy(){confirm.disabled=!channel||keys.some(k=>!tagMap[k])||new Set(keys.map(k=>tagMap[k])).size!==keys.length}
-    dest.append(confirm);validateCopy()
+    function validateCopy(){confirm.disabled=cross&&!linksReady()||!channel||keys.some(k=>!tagMap[k])||new Set(keys.map(k=>tagMap[k])).size!==keys.length}
+    dest.append(confirm);mappingChanged()
   }
   dialog(asTemplate?'自社テンプレートとして保存':'シナリオを複製',source.name,box)
   $('#dialog').classList.add('template-dialog')
@@ -538,7 +582,7 @@ async function openSavedTemplates(){
   const filter=value=>{
     list.replaceChildren()
     for(const {item,source} of records.filter(r=>(r.item.graph.name+' '+r.source.name+' '+(r.item.folder??'')).toLowerCase().includes(value.toLowerCase()))){
-      const b=button('',async()=>{const detail=demo?item:await api('/stores/'+source.id+'/scenarios/'+item.id);$('#dialog').close();await openCopy(detail.graph,source,false,item.folder??'')},'template-card')
+      const b=button('',async()=>{const detail=demo?item:await api('/stores/'+source.id+'/scenarios/'+item.id);$('#dialog').close();await openCopy(detail.graph,source,false,item.folder??'',detail)},'template-card')
       b.append(node('strong',item.graph.name),node('small',source.name+' · '+(item.folder||'未分類')+' · '+(item.graph.node_count??item.graph.nodes?.length??0)+'ステップ'))
       list.append(b)
     }
@@ -876,7 +920,7 @@ function flowView() {
           const lane=node('details',null,'branch-route branch-'+key)
           lane.dataset.route=item.id+':'+key;lane.open=branchOpen.get(item.id+':'+key)??true
           lane.addEventListener('toggle',()=>{if(lane.isConnected)branchOpen.set(item.id+':'+key,lane.open)})
-          const summary=node('summary',label+' → '+nameOf(next)+'（'+routeSteps(graph,next)+'ステップ）','branch-summary')
+          const summary=node('summary',branchSummary(graph,item,key)+'（'+routeSteps(graph,next)+'ステップ）','branch-summary')
           const body=node('div',null,'branch-body');lane.append(summary,body);connect(edge,body);drawPath(next,body,depth+1);lanes.append(lane)
         }else{
           const lane=node('div',null,'branch-lane branch-'+key);lane.dataset.route=item.id+':'+key
@@ -991,7 +1035,7 @@ function editStep() {
     if (item.condition==='tag') wrap.append(tagField('タグ名',item.tag,set('tag',false)))
     if(['all','any'].includes(item.condition)){
       const rules=item.rules??[];const ruleBox=node('div',null,'rules-box')
-      ruleBox.append(node('p',item.condition==='all'?'すべての条件を満たす場合「はい」へ':'1つ以上の条件を満たす場合「はい」へ','field-hint'))
+      ruleBox.append(node('p',item.condition==='all'?'すべての条件を満たすと上の経路へ進みます。':'1つ以上の条件を満たすと上の経路へ進みます。','field-hint'))
       rules.forEach((rule,i)=>{const row=node('section',null,'rule-row');row.append(node('strong','条件 '+(i+1)),field('条件の内容',rule.condition,v=>update(()=>{rule.condition=v;if(v!=='tag')delete rule.tag}),{items:ordinaryConditions}));if(rule.condition==='tag')row.append(tagField('タグ',rule.tag??'',v=>update(()=>{rule.tag=v},false,item.id+':rule:'+i)));row.append(field('この条件を満たさない',!!rule.negated,v=>update(()=>{rule.negated=v}),{type:'checkbox'}));const remove=button('条件を削除',()=>update(()=>{item.rules.splice(i,1)}));remove.disabled=rules.length<=1;row.append(remove);ruleBox.append(row)})
       const add=button('＋ 条件を追加',()=>update(()=>{item.rules??=[];item.rules.push({condition:'booked',negated:false})}));add.disabled=rules.length>=8;ruleBox.append(add);wrap.append(ruleBox)
     }
@@ -1021,7 +1065,7 @@ function settings() {
     }),{items:Object.fromEntries(Object.entries(purposes).filter(([key])=>key===graph.purpose||channels.some(c=>c.purpose===key||c.purpose==='shared')))}),
     field('配信先の公式アカウント',graph.channel,set('channel'),{items:opts}))
   if (Object.keys(opts).length<2) wrap.append(node('p','対象店舗に対応する公式アカウントを登録してください。','field-hint'))
-  const available=Object.fromEntries(Object.keys(liveTriggers[graph.purpose]).map(k=>[k,triggerText(k)]))
+  const available=Object.fromEntries(Object.keys(liveTriggers[graph.purpose]).filter(k=>k!==pendingTrigger||graph.trigger===pendingTrigger).map(k=>[k,triggerText(k)]))
   if(graph.purpose==='recruitment'&&!applicantCatalog.enabled){delete available.tag_added;delete available.tag_campaign}
   if(!Object.hasOwn(available,graph.trigger)){
     available[graph.trigger]=(triggers[graph.trigger]??graph.trigger)+'（下書き・テスト専用）'
@@ -1280,7 +1324,7 @@ async function reviewPublication(){
   const id=scenario.id,rev=scenario.revision
   let info
   const prep=await refreshReadiness()
-  if(demo){const stored=scenario.versions?.find(v=>v.version===scenario.published_version);info={published:stored,related:[]}}
+  if(demo)info=compareDemo(scenario)
   else info=await api(base()+'/'+id+'/publication-review')
   if(scenario.id!==id||scenario.revision!==rev||dirty||info.revision!==undefined&&info.revision!==rev)throw new Error('下書きが変更されました。再表示してください。')
   const box=node('div',null,'publish-review')
@@ -1299,17 +1343,42 @@ async function reviewPublication(){
   for(const item of graph.nodes.filter(n=>n.type==='message'))messages.append(node('h4',item.name),messagePreview(renderMessage(item.body,sample).message??item.body,item.rich))
   if(messages.children.length>1)box.append(messages)
   box.append(node('h3',info.published?'現公開版と下書きの差分':'初回公開の内容'),diffSummary(info.published?.graph,graph))
+  const overlap=[...(info.confirm?[{name:info.intakeActive?'予約確定時・基本の型':'予約確定時・標準通知',body:info.confirm}]:[]),
+    ...info.related.flatMap(r=>(r.messages??[]).map((body,i)=>({name:r.name+'（v'+r.version+'）'+(r.timing?.[i]??''),body})))]
+  let separate=''
+  if(overlap.length){
+    const timing=messageTiming(graph)
+    box.prepend(collisionPanel(overlap,graph.nodes.filter(n=>n.type==='message').map((n,i)=>({...n,name:triggerText(graph.trigger)+'・'+timing[i]}))))
+    const decisions=node('div',null,'guide-buttons')
+    decisions.append(button('下書きのまま戻る',()=>{$('#dialog').close();return overview(graph.channel)}))
+    if(info.intakeActive&&info.blocked&&!info.confirm&&['form','follow'].includes(graph.trigger))decisions.append(button('基本の型を編集',()=>openInterviewIntake(graph.channel,'basic',graph.trigger==='form'?'thanks':'greeting')))
+    if(info.intakeActive&&info.confirm)decisions.append(button('基本の型の確定通知を編集',()=>openInterviewIntake(graph.channel,'basic','confirm')))
+    box.firstChild.append(decisions)
+    if(['tested','approved'].includes(scenario.state)&&!info.blocked)box.firstChild.append(field('別々に送る理由（必須・個人情報は書かない）','',v=>{separate=v.trim()},{event:'input',attributes:{maxlength:200}}))
+  }
+  if(info.blocked)box.prepend(node('p',info.blocked,'copy-warning'))
   if(info.related.length){
     box.append(node('h3','同じ開始条件の公開シナリオ'))
     for(const related of info.related)box.append(node('p',related.name+'（v'+related.version+'）','copy-warning'))
     box.append(node('p','条件が同じため重複する可能性があります。配信内容を確認してください。','field-hint'))
-  }else box.append(node('p','同じLINE・開始条件の公開シナリオは見つかりませんでした。異なる開始条件や他機能の通知との重複を保証するものではありません。','field-hint'))
+  }else if(!overlap.length)box.append(node('p','同じLINE・開始条件の公開シナリオは見つかりませんでした。異なる開始条件や他機能の通知との重複を保証するものではありません。','field-hint'))
+  const linksToCheck=fixedLinks(graph)
+  let linksOK=!linksToCheck.length
+  if(linksToCheck.length){
+    const links=node('section',null,'guide-copy-list')
+    links.append(node('strong','この店舗のリンクか確認'),...linksToCheck.map(s=>node('p',s)),field('この店舗の地図・外部リンクであることを確認しました',false,v=>{linksOK=v},{type:'checkbox'}))
+    box.prepend(links)
+  }
+  box.prepend(progress(3))
   const actions=node('div',null,'publish-actions')
   if(scenario.state==='tested'||scenario.state==='approved'){
     const reason=node('p',prep?.draft?.status==='ready'?'公開すると新しい対象者への配信に使用されます。':'設定不足を解消すると、条件を満たした新しい対象者への配信に使用されます。','field-hint')
-    const publish=button(prep?.draft?.status==='ready'?'この下書きを公開する':'公開版を保存（配信準備要確認）',async()=>{
+    const publish=button(demo?'模擬公開する':prep?.draft?.status==='ready'?'この下書きを公開する':'公開版を保存（配信準備要確認）',async()=>{
       if(scenario.id!==id||scenario.revision!==rev||dirty)throw new Error('状態が変わりました。再確認してください。')
-      publish.disabled=true;try{await transition('publish');$('#dialog').close();await showPublishedCompletion(true)}finally{if(publish.isConnected)publish.disabled=false}
+      if(!linksOK)throw Error('店舗ごとのリンクを確認してください。')
+      if(info.blocked)throw Error(info.blocked)
+      if(overlap.length&&!separate)throw Error('案内を分けて送る場合は理由を入力してください。')
+      publish.disabled=true;try{await transition('publish',separate||undefined);$('#dialog').close();await showPublishedCompletion(true)}finally{if(publish.isConnected)publish.disabled=false}
     },'primary')
     publish.disabled=!!info.blocked||!!validationIssues().length||cases.some(c=>c.result.errors.length);actions.append(reason,publish)
   }
@@ -1332,10 +1401,10 @@ async function showPublishedCompletion(justPublished=false){
   const [prep,stored]=await Promise.all([refreshReadiness(),demo?scenario.versions.find(v=>v.version===version):api(base()+'/'+id+'/versions/'+version)])
   if(scenario?.id!==id||scenario.revision!==revision)return
   const flow=stored.graph,box=node('div',null,'completion-content')
-  const badge=node('div',null,'completion-badge');badge.append(node('span','✓'),node('h3',justPublished?'公開版の保存が完了しました':'公開版 v'+version));box.append(badge)
+  const badge=node('div',null,'completion-badge');badge.append(node('span','✓'),node('h3',justPublished?'公開版の保存が完了しました':'公開版 v'+version));box.append(progress(4),badge)
   const details=node('dl',null,'completion-details');for(const [label,value] of [['シナリオ',flow.name],['店舗',store.name],['公式LINE',channels.find(c=>c.id===flow.channel)?.label??'登録情報を確認'],['開始条件',triggerText(flow.trigger)],['公開日時',new Date(stored.published_at).toLocaleString('ja-JP')]]){details.append(node('dt',label),node('dd',value))}box.append(details,readinessCard(prep?.published,flow.channel))
   if(!matchingPublished())box.append(node('p','現在の下書きにはまだ公開版へ反映していない変更があります。','held-note'))
-  const actions=node('div',null,'completion-actions');actions.append(button('シナリオ一覧へ',()=>{$('#dialog').close();choosePiece('library')}),button('公開版・実績を見る',()=>{$('#dialog').close();tab='metrics';show();choosePiece('inspector');loadMetrics()},'primary'))
+  const actions=node('div',null,'completion-actions');actions.append(button('配信の全体に戻る',()=>{$('#dialog').close();return overview(graph.channel)}),button('シナリオ一覧へ',()=>{$('#dialog').close();choosePiece('library')}),button('公開版・実績を見る',()=>{$('#dialog').close();tab='metrics';show();choosePiece('inspector');loadMetrics()},'primary'))
   journeyDialog('公開完了','公開版 v'+version+' · 実際の配信状況は実績画面から確認できます。',box,actions,'publish-workspace')
 }
 function publication() {
@@ -1507,12 +1576,12 @@ function openWizard(empty=false,option={}){
   const choices=Object.fromEntries(Object.entries(purposes).filter(([key])=>channels.some(c=>c.purpose===key||c.purpose==='shared')))
   let purpose=option.purpose??(choices.recruitment?'recruitment':'customer'),name='',channel='',trigger='',tag='',first='',follow='',minutes=1440,unit=1440,amount=1,skipBooked=true,stage=0
   function defaults(presetOption={}){
-    channel=channels.find(c=>c.purpose===purpose)?.id??channels.find(c=>c.purpose==='shared')?.id??''
+    channel=channels.find(c=>homeVisible()&&c.id===guideLine&&c.purpose===purpose)?.id??channels.find(c=>c.purpose===purpose)?.id??channels.find(c=>c.purpose==='shared')?.id??''
     trigger=presetOption.trigger??(purpose==='recruitment'?'form':'follow')
     name=presetOption.name??(empty?'新規シナリオ':purpose==='recruitment'?'応募受付・面談予約案内':'友だち追加・ご案内')
     first=presetOption.body??(purpose==='recruitment'?'{{store}}の採用窓口です。ご応募ありがとうございます。面談のご予約はこちらからお願いします。\n{{interview_link}}':'{{name}}さん、友だち追加ありがとうございます。{{store}}です。')
     follow=presetOption.follow??(purpose==='recruitment'&&!presetOption.trigger?'面談日時のご希望が決まりましたらこちらからご予約ください。\n{{interview_link}}':'')
-    if(presetOption.dedicated)channel=channels.find(c=>c.purpose==='recruitment')?.id??''
+    if(presetOption.dedicated&&!channels.some(c=>c.id===channel&&c.purpose==='recruitment'))channel=channels.find(c=>c.purpose==='recruitment')?.id??''
     tag='';amount=1;unit=1440;minutes=1440;skipBooked=true
   }
   defaults(option)
@@ -1522,7 +1591,7 @@ function openWizard(empty=false,option={}){
     const current=empty?(stage===0?1:2):stage+1,total=empty?2:3
     box.append(node('p',(empty?'基本設定 → 確認':'基本設定 → メッセージ → 確認')+'　'+current+'/'+total,'wizard-progress'))
     if(stage===0){
-      box.append(node('div','店舗：'+store.name,'wizard-location'),field('用途',purpose,v=>{purpose=v;defaults();render()},{items:choices}),field('シナリオ名',name,v=>{name=v},{event:'input',attributes:{maxlength:'100'}}),field('配信する公式LINE',channel,v=>{channel=v},{items:{'':'選択してください',...Object.fromEntries(channels.filter(c=>c.purpose===purpose||c.purpose==='shared').map(c=>[c.id,c.label]))}}),field('どのタイミングで始めますか？',trigger,v=>{trigger=v;render()},{items:Object.fromEntries(Object.keys(liveTriggers[purpose]).filter(k=>k!=='tag_campaign'&&(k!=='tag_added'||applicantCatalog.enabled)).map(k=>[k,triggerText(k)]))}))
+      box.append(node('div','店舗：'+store.name,'wizard-location'),field('用途',purpose,v=>{purpose=v;defaults();render()},{items:choices}),field('シナリオ名',name,v=>{name=v},{event:'input',attributes:{maxlength:'100'}}),field('配信する公式LINE',channel,v=>{channel=v},{items:{'':'選択してください',...Object.fromEntries(channels.filter(c=>c.purpose===purpose||c.purpose==='shared').map(c=>[c.id,c.label]))}}),field('どのタイミングで始めますか？',trigger,v=>{trigger=v;render()},{items:Object.fromEntries(Object.keys(liveTriggers[purpose]).filter(k=>k!==pendingTrigger&&k!=='tag_campaign'&&(k!=='tag_added'||applicantCatalog.enabled)).map(k=>[k,triggerText(k)]))}))
       if(trigger==='tag_added')box.append(field('きっかけのタグ',tag,v=>{tag=v},{items:applicantTagOptions(tag)}))
     }
     if(stage===1&&!empty){
@@ -1551,7 +1620,7 @@ function openWizard(empty=false,option={}){
   }
   render()
 }
-async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
+async function openInterviewIntake(requestedChannel=null,initialMode='basic',jump=null){
   const available=channels.filter(c=>c.purpose==='recruitment')
   if(!available.length){dialog('面談までの基本の型','採用専用の公式LINEを接続すると、このテンプレートを利用できます。',node('p','来店と採用の兼用LINEには自動の応募質問を開始しません。'));return}
   const targetStore=store.id, path='/stores/'+targetStore+'/recruitment-intake'
@@ -1611,7 +1680,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
     changed=false;return true
   }
   const close=async()=>{if(await finishDraft())modal.close()}
-  modal.lastElementChild.replaceWith(button('閉じる',close));const cancel=e=>{e.preventDefault();close()};modal.addEventListener('cancel',cancel);modal.addEventListener('close',()=>{modal.removeEventListener('cancel',cancel);modal.classList.remove('intake-dialog');if(store?.id===targetStore&&intakeList.length){if(savedHere||!requestedChannel){searchText='';folderFilter='';libraryKind='all';library()}choosePiece('library')}},{once:true})
+  modal.lastElementChild.replaceWith(button('閉じる',close));const cancel=e=>{e.preventDefault();close()};modal.addEventListener('cancel',cancel);modal.addEventListener('close',()=>{modal.removeEventListener('cancel',cancel);modal.classList.remove('intake-dialog');if(homeVisible()&&store?.id===targetStore){overview(channel);return}if(store?.id===targetStore&&intakeList.length){if(savedHere||!requestedChannel){searchText='';folderFilter='';libraryKind='all';library()}choosePiece('library')}},{once:true})
   async function load(){
     editor.replaceChildren();modeTabs.replaceChildren();notice.textContent='読み込み中…';pending=true;picker.querySelector('select').disabled=true
     try{record=demo?demoIntakeRecord(targetStore,channel):await api(path+'/'+channel)
@@ -1620,9 +1689,11 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
   }
   function draw(){
     notice.textContent=record.active?'● 公開中'+(record.revision!==record.live_revision+1?' · 未公開の変更あり':''):record.stopped?'○ 停止中（下書き保存済み）':record.revision?'○ 未公開（下書き保存済み）':'○ 未保存（配信していません）'
+    const stage=node('div'),actionHint=node('p','','field-hint')
+    let separate='',tested=false
     const fields=node('div',null,'intake-fields'),preview=node('section',null,'intake-preview'),actions=node('div',null,'intake-actions')
     const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（自由入力）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
-    const mark=()=>{changed=true;refresh();queueDraft()}
+    const mark=()=>{changed=true;tested=false;refresh();queueDraft()}
     const isReturn=editorMode==='refollow',alternate=unblockSettings(draft)
     modeTabs.replaceChildren(...[['basic','新規友だち追加'],['refollow','ブロック解除時のステップ']].map(([mode,label])=>{const b=button(label,()=>{if(pending||mode===editorMode)return;editorMode=mode;draw()});b.setAttribute('aria-pressed',String(mode===editorMode));return b}))
     if(isReturn){
@@ -1634,7 +1705,15 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
       fields.append(node('p','年齢分岐・面談確定・3時間前リマインド・会場リンクは新規友だち追加側と共通です。','field-hint'))
     }else{
       for(const [key,title] of steps){
-        fields.append(field(title,draft[key],v=>{draft[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}))
+        const messageField=field(title,draft[key],v=>{draft[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}})
+        messageField.dataset.basicStep=key
+        fields.append(messageField)
+        if(record.live){
+          const before=node('details',null,'guide-before')
+          before.append(node('summary','公開中の文面を見る'),node('p',record.live[key],'guide-body'))
+          fields.append(before)
+        }
+        if(key==='greeting'&&alternate.mode==='same')fields.append(node('p','ブロック解除時にも同じ挨拶を使います。変更すると両方に反映されます。','field-hint'))
         if(key==='age'){
           fields.append(node('p','数字・25歳・２５さい・二十五歳などの表記を自動認識し、数値として保存します。曖昧な入力は再確認し、2回続くと担当者確認になります。','field-hint'))
           const gate=node('section',null,'rule-row age-condition');gate.append(node('strong','年齢で分岐（任意）'),node('p','年齢の回答に応じて、そのまま面談案内に進むか担当者確認に分けます。未確認の方に予約URLを自動送信しません。','field-hint'))
@@ -1653,20 +1732,57 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
     }
     fields.append(node('p','予約日時：{{booking}} ／ 店舗名：{{store}} ／ 回答した名前：{{name}}（回答後の文面だけ）。予約URLは自動発行されます。','field-hint'),node('p','応募の同意と通知希望の確認は共通です。配信停止の意思・店長対応は尊重します。','field-hint'))
     const status=node('div',null,'intake-status')
+    if(record.live&&!changed){
+      for(const [key,title] of steps){
+        if(record.live[key]===draft[key])continue
+        const pair=node('div',null,'guide-pair')
+        for(const [label,value] of [['公開中',record.live[key]],['今回の下書き',draft[key]]]){
+          const col=node('div')
+          col.append(node('strong',label),node('p',value,'guide-body'))
+          pair.append(col)
+        }
+        status.append(node('h3',title+'の変更'),pair)
+      }
+    }
+    const compare=node('div'),warnings=record.confirmations??[]
+    const test=button('模擬テストで確認する',()=>{
+      if(changed||!record.revision)throw Error('先に下書きを保存してください。')
+      tested=true;refreshButtons()
+      preview.scrollIntoView({block:'start'})
+    })
     const proof=node('p',store.name+' ／ '+available.find(c=>c.id===channel)?.label+'　公開後は新しい応募者にこの内容を使用します。','field-hint')
     const save=button('店舗の下書きに保存',()=>persistDraft(true),'primary')
-    const publish=button(record.active?'変更を公開する':'この型を公開する',async()=>{if(pending||writing||changed||!record.revision||record.readiness.length||record.active&&record.live_revision+1===record.revision)return;pending=true;refreshButtons();try{record=await api(path+'/action','POST',{channel,revision:record.revision,action:'publish'});changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw();announce('面談の基本の型を公開しました。')}finally{pending=false;refreshButtons()}},'primary')
+    const publish=button(demo?'模擬公開する':record.active?'変更を公開する':'この型を公開する',async()=>{
+      if(pending||writing||changed||!tested||!record.revision)return
+      if(warnings.length&&!separate.trim())throw Error('別々に送る理由を入力してください。')
+      pending=true;refreshButtons();try{if(demo){
+        record={...record,active:true,live:structuredClone(draft),stopped:false,live_revision:record.revision,revision:record.revision+1}
+        storeDemoIntake(targetStore,channel,record)
+      }else record=await api(path+'/action','POST',{channel,revision:record.revision,action:'publish',protectExisting:true,reason:separate.trim()||undefined})
+      changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw()
+      notice.textContent=demo?'模擬公開が完了しました。実際の送信はありません。':'公開が完了しました。対象の応募者に設定した条件で配信します。'
+      notice.scrollIntoView({block:'start'})
+      }finally{pending=false;refreshButtons()}},'primary')
     const stop=button('この型の自動案内を停止',async()=>{if(pending||!record.active)return;if(changed&&(!autosave||!await finishDraft())){notice.textContent='先に下書きを保存してください。';return}if(!confirm('この店舗のLINEトーク型だけを停止します。確定済みの予約は残ります。よろしいですか？'))return;pending=true;refreshButtons();try{record=await api(path+'/action','POST',{channel,revision:record.revision,action:'stop'});draft=structuredClone(record.draft);changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw();announce('面談の基本の型を停止しました。')}finally{pending=false;refreshButtons()}})
     const reset=button('標準文面に戻す',()=>{undo=structuredClone(draft);if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;draw();queueDraft()})
     if(undo)actions.append(button('元に戻す',()=>{draft=undo;undo=null;changed=true;draw();queueDraft()}))
-    actions.append(reset,save,publish);if(record.active)actions.append(stop)
+    actions.append(reset,save,test,publish);if(record.active&&!demo)actions.append(stop)
+    if(warnings.length){
+      compare.append(collisionPanel(warnings,[{name:'基本の型・面談確定通知',body:draft.confirm}]),
+        field('別々に送る理由（必須・個人情報は書かない）','',v=>{separate=v},{event:'input',attributes:{maxlength:200}}))
+    }
     updateButtons=refreshButtons
     function refreshButtons(){
       for(const control of [...fields.querySelectorAll('input,textarea,select,button'),...modeTabs.querySelectorAll('button'),...actions.querySelectorAll('button')]){
         if(pending&&!control.disabled){control.dataset.pending='true';control.disabled=true}
         if(!pending&&control.dataset.pending){delete control.dataset.pending;control.disabled=false}
       }
-      save.disabled=!!writing||pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());publish.disabled=!!writing||demo||pending||changed||!record.revision||!!record.readiness.length||record.active&&record.live_revision+1===record.revision;stop.disabled=!!writing||pending||!record.active;picker.querySelector('select').disabled=pending||!!writing}
+      save.disabled=!!writing||pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());const done=record.active&&!changed&&record.live_revision+1===record.revision
+      test.disabled=!!writing||pending||changed||!record.revision||done
+      publish.disabled=!!writing||pending||changed||!tested||!record.revision||done||(!demo&&!!record.readiness.length)
+      stage.replaceChildren(progress(done?4:changed||!record.revision?1:tested?3:2))
+      actionHint.textContent=done?'公開中です。編集すると新しい下書きになります。':changed||!record.revision?'次は「店舗の下書きに保存」。保存しても配信されません。':!tested?'次は「模擬テストで確認する」。実際のLINEには送りません。':'対象店舗と通知内容を確認し、公開してください。'
+      stop.disabled=!!writing||pending||!record.active;picker.querySelector('select').disabled=pending||!!writing}
     function refresh(){
       const example={name:'応募者サンプル',store:'店舗（サンプル）',booking:'11月30日 19:00'}
       preview.replaceChildren(node('h3',(isReturn?'ブロック解除時':'LINE')+'の流れ（架空のプレビュー）'));const messages=isReturn?unblockSettings(draft):draft;if(isReturn&&messages.mode==='off'){preview.append(node('p','ブロック解除時は自動案内を送信しません。','field-hint'));refreshButtons();return}
@@ -1683,7 +1799,12 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic'){
     }
     if(record.readiness.length){status.append(node('strong','公開前に確認する項目'));for(const issue of record.readiness)status.append(node('p',issue,'held-note'))}
     else status.append(node('p','LINE・機能・自動配信の公開条件はそろっています。','field-hint'))
-    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(layout,status,proof,actions);refresh()
+    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(stage,layout,status,compare,actionHint,proof,actions);refresh()
+    if(jump){
+      const target=fields.querySelector('[data-basic-step="'+jump+'"] textarea')
+      if(target)requestAnimationFrame(()=>{target.focus({preventScroll:true});target.scrollIntoView({block:'center'})})
+      jump=null
+    }
     // A render triggered by a completed API request must not retain disabled controls.
     pending=false;refreshButtons();if(changed)queueDraft()
   }
@@ -1696,8 +1817,10 @@ function openPurposePicker(){
     const b=button('',fn,'purpose-card'+(recommended?' recommended':''));b.append(node('span',icon,'purpose-icon'),node('strong',title),node('small',desc));if(recommended)b.append(node('span','おすすめ','purpose-recommend'));cards.append(b)
   }
   if(has('recruitment')){
-    if(has('recruitment',true))card('面談までの基本の型を使いたい','LINEトークで名前・最寄駅・年齢 → 予約 → 確定 → 3時間前確認','✦',openInterviewIntake,true)
-    card('応募者に面談予約を案内したい','応募フォーム送信 → 初回案内 → 未予約の人へ翌日再案内','✉',()=>openWizard(),true)
+    if(intakeList.length)box.append(node('p','挨拶や予約確定通知の修正は「基本の型を編集」から行えます。新しい配信を増やす必要はありません。','field-hint'))
+    if(has('recruitment',true))card('面談までの基本の型を使いたい','LINEトークで名前・最寄駅・年齢 → 予約 → 確定 → 3時間前確認','✦',()=>openInterviewIntake(homeVisible()&&channels.some(c=>c.id===guideLine&&c.purpose==='recruitment')?guideLine:null),true)
+    card('未予約の人に再案内','応募済みで予約のない人に、翌日1通だけ送る','＋',()=>openReminderFromMenu())
+    card('応募者に面談予約を案内したい','応募フォームを使う場合のみ。初回案内と翌日の再案内','✉',()=>openWizard(),!has('recruitment',true))
     if(has('recruitment',true))card('友だち追加した人に面談を案内したい','友だち追加がきっかけ。予約リンクを案内','＋',()=>openWizard(false,{...recruitmentTemplates[0],follow:'',purpose:'recruitment'}))
     for(const [i,title,desc,icon] of [[1,'面談予約後の案内を送りたい','予約が確定したときに準備や持ち物を案内','✓'],[2,'面談日程の変更に対応したい','面談日程変更後のフォロー','↗'],[3,'面談キャンセル後に再案内したい','取消後の案内・日程調整','↻']]){
       card(title,desc,icon,()=>openWizard(false,{...recruitmentTemplates[i],follow:'',purpose:'recruitment'}))
@@ -1718,7 +1841,7 @@ async function openBatchCopy(source){
   let name=initial.name,folder=scenario?.folder??'',running=false
   const confirm=button('選択店舗に未公開下書きを作成',async()=>{
     if(running)return;running=true;confirm.disabled=true;for(const el of box.querySelectorAll(':scope > label input'))if(el.type!=='checkbox')el.disabled=true;const work=[...configs.values()].filter(c=>c.selected&&c.ready&&!c.done);validateTargets()
-    for(const c of work){c.attempted=true;try{const output=copyFlow(initial,{name,channel:c.channel,sourceName:sourceStore.name,targetName:c.store.name,tagMap:c.map,origin:location.origin});let created;const meta={folder:folder.trim(),is_template:false};if(demo){created={id:crypto.randomUUID(),graph:output,state:'draft',revision:1,stopped:false,published_version:null,versions:[],updated_at:stamp(),...meta};local[c.store.id].unshift(created);saveLocal()}else created=await api('/stores/'+c.store.id+'/scenarios','POST',{graph:output,...meta},c.key);c.done=true;c.result.textContent='✓ 下書き作成済み';if(c.store.id===store.id){scenarioList=[created,...scenarioList.filter(s=>s.id!==created.id)];library()}}catch(e){c.result.textContent='失敗：'+e.message+'（同じ内容で再試行できます）'}}
+    for(const c of work){c.attempted=true;try{const output=copyFlow(initial,{name,channel:c.channel,sourceName:sourceStore.name,targetName:c.store.name,tagMap:c.map,origin:location.origin});let created;const meta={folder:folder.trim(),is_template:false,...copyReference(sourceStore,scenario)};if(demo){created={id:crypto.randomUUID(),graph:output,state:'draft',revision:1,stopped:false,published_version:null,versions:[],updated_at:stamp(),...meta};local[c.store.id].unshift(created);saveLocal()}else created=await api('/stores/'+c.store.id+'/scenarios','POST',{graph:output,...meta},c.key);c.done=true;c.result.textContent='✓ 下書き作成済み';if(c.store.id===store.id){scenarioList=[created,...scenarioList.filter(s=>s.id!==created.id)];library()}}catch(e){c.result.textContent='失敗：'+e.message+'（同じ内容で再試行できます）'}}
     running=false;statuses.textContent=[...configs.values()].filter(c=>c.done).length+'店舗に下書きを作成しました。公開処理は行っていません。';validateTargets()
   },'primary')
   const warning=node('p','画像やリンクボタン、外部URLを含む場合は店舗ごとに内容を確認してください。既存の公開版を上書きせず、新規下書きだけ作ります。','copy-warning')
@@ -1829,6 +1952,127 @@ function openMessageComposer(id){
   edit.append(name,kind,bodyLabel,quick,phrases,form);side.append(node('h3','LINEプレビュー（模擬）'),preview,node('p','サンプル値を使った完成イメージです。LINEアプリでの表示や画像の切り抜きは端末によって異なります。','field-hint'));box.append(edit,side,actions);renderConfig();renderPreview();dialog('メッセージ編集','本文とプレビューを見ながら編集します。下書きに反映しても自動配信は始まりません。',box);const d=$('#dialog');d.classList.add('composer-dialog');const onCancel=e=>{if(uploading||JSON.stringify(draft)!==snapshot){e.preventDefault();cancel.click()}};d.addEventListener('cancel',onCancel);d.addEventListener('close',()=>{d.removeEventListener('cancel',onCancel);d.classList.remove('composer-dialog')},{once:true})
 }
 
+// The guide reads the store's published graph independently of the editor's
+// selection. Opening it cannot create a draft, test or change a publication.
+let guideLine='',guideSequence=0
+const homeVisible=()=>!$('#guide').hidden
+function setHome(enabled){
+  if(enabled){
+    choosePiece('workspace')
+    const url=new URL(location.href)
+    for(const key of ['scenario','mode','start','tag-template'])url.searchParams.delete(key)
+    history.replaceState(null,'',url)
+  }else syncScenarioURL()
+  document.body.classList.toggle('guide-home',enabled)
+  $('#guide').hidden=!enabled
+  if(!enabled)$('#interview-intake').hidden=false
+  $('#interview-intake').textContent=enabled?'基本の型を編集':'面談までの基本の型'
+  $('#new').textContent=enabled?'＋ 新しいステップを作成':'＋ 新規シナリオ'
+  if(!enabled){guideSequence++;$('#guide').replaceChildren();choosePiece('workspace')}
+}
+async function mapItems(id){
+  if(!demo)return api('/stores/'+id+'/studio-map')
+  return local[id].filter(r=>!r.is_template).map(r=>{
+    const live=r.versions.find(v=>v.version===r.published_version)?.graph
+    return {...r,live,matches:!!live&&JSON.stringify(live)===JSON.stringify(r.graph)}
+  })
+}
+async function overview(lineId=guideLine){
+  const seq=++guideSequence,selectedStore=store,root=$('#guide')
+  setHome(true)
+  const channel=channels.find(c=>c.id===lineId)??channels.find(c=>c.purpose==='recruitment')??channels[0]
+  guideLine=channel?.id
+  $('#interview-intake').hidden=channel?.purpose!=='recruitment'
+  if(!channel){root.replaceChildren(node('h2','最初に公式LINEを接続してください。'));const a=node('a','店舗・LINE接続を開く','studio-link');a.href=settingsHref('line',null);root.append(a);return}
+  root.replaceChildren(node('p','公開中の案内と下書きを確認しています…'))
+  try{
+    const [flows,intake]=await Promise.all([mapItems(selectedStore.id),channel.purpose==='recruitment'?
+      (demo?demoIntakeRecord(selectedStore.id,channel.id):api('/stores/'+selectedStore.id+'/recruitment-intake/'+channel.id)):null])
+    if(guideSequence!==seq||store!==selectedStore||!homeVisible())return
+    if(intake)syncIntakeList(store.id,channel.id,intake)
+    const openBasic=(mode,key)=>openInterviewIntake(channel.id,mode,key)
+    const edit=async(id,task)=>{
+      const data=demo?structuredClone(demoRecords().find(s=>s.id===id)):await api(base()+'/'+id)
+      if(guideSequence!==seq||store!==selectedStore)return
+      if(data.graph.channel!==channel.id)throw Error('下書きは別の公式LINEにあります。表示する公式LINEを切り替えてください。')
+      if(task==='copy')return openCopy(data.graph,store,false,data.folder??'',data)
+      setHome(false);setupFlow(data)
+      if(task==='test')return openTestWorkspace()
+      if(task==='review')return openPublicationJourney()
+      if(graph.trigger===pendingTrigger&&safeReminder(graph))return reminderEditor(channel.id,graph)
+      const first=graph.nodes.find(n=>n.type==='message')
+      if(first)selectStep(first.id)
+    }
+    const existing=flows.find(s=>s.graph.channel===channel.id&&s.graph.trigger===pendingTrigger)
+    const remind=()=>existing?edit(existing.id,'edit'):reminderEditor(channel.id)
+    renderMap(root,{store,channel,channels,flows,intake,button,field,openBasic,edit,copy:id=>edit(id,'copy'),changeLine:overview,remind,triggerText,refresh:()=>overview()})
+  }catch(e){if(seq===guideSequence)root.replaceChildren(node('p','配信状況を確認できません。'+e.message,'held-note'),button('再読み込み',()=>overview()))}
+}
+async function openReminderFromMenu(){
+  const line=channels.find(c=>c.id===(homeVisible()?guideLine:graph?.channel)&&c.purpose!=='customer')??channels.find(c=>c.purpose==='recruitment')??channels.find(c=>c.purpose==='shared')
+  if(!line)throw Error('先に採用用の公式LINEを接続してください。')
+  const id=store.id,dialog=$('#dialog'),fromMenu=dialog.open
+  const flows=await mapItems(id)
+  if(store.id!==id||dialog.open!==fromMenu)return
+  const existing=flows.find(s=>s.graph.channel===line.id&&s.graph.trigger===pendingTrigger)
+  if(!existing)return reminderEditor(line.id)
+  const item=demo?structuredClone(demoRecords().find(x=>x.id===existing.id)):await api(base()+'/'+existing.id)
+  if(dialog.open!==fromMenu||store.id!==id)return
+  if(item.graph.channel!==line.id||item.graph.trigger!==pendingTrigger)throw Error('設定が更新されました。配信内容を再確認してください。')
+  dialog.close();setHome(false);setupFlow(item)
+  if(safeReminder(graph))reminderEditor(line.id,graph)
+  announce('すでに再案内があります。既存の下書きを開きました。')
+}
+function reminderEditor(channelId,existing=null){
+  const choices=channels.filter(c=>c.purpose!=='customer')
+  if(!choices.length)throw Error('採用向け公式LINEを選択してください。')
+  let line=choices.find(c=>c.id===channelId)?.id??choices[0].id
+  let body=existing?.nodes.find(n=>n.type==='message')?.body??'ご応募ありがとうございます。面談をご希望でしたら、ご都合のよい日時をこちらからお選びください。\n{{interview_link}}'
+  let minutes=existing?.nodes.find(n=>n.type==='wait')?.minutes??1440
+  const destination=store.id
+  const box=node('div',null,'guide-compose'),actions=node('div',null,'guide-buttons')
+  const preview=node('div',null,'guide-body')
+  const showWhen=()=>{preview.textContent='初回応募から'+minutes/60+'時間後、同意のある未予約の人だけに最大1通。予約履歴あり・辞退・年齢確認待ち・店長対応中は送りません。'}
+  const lineField=field('配信する公式LINE',line,v=>{line=v},{items:Object.fromEntries(choices.map(c=>[c.id,c.label]))})
+  lineField.querySelector('select').disabled=!!existing
+  box.append(progress(1),lineField,field('応募から何時間後に送りますか？',minutes/60,v=>{minutes=v*60;showWhen()},{type:'number',event:'input',attributes:{min:1,max:168}}),
+    field('再案内の文面',body,v=>{body=v},{type:'textarea',event:'input',attributes:{maxlength:5000}}),
+    node('p','{{interview_link}} は送信時に本人専用の予約URLになります。','field-hint'),preview)
+  showWhen()
+  const create=button('下書きを保存してテストへ',async()=>{
+    if(destination!==store.id||busy||navLoading)return
+    if(!Number.isInteger(minutes/60)||minutes<60||minutes>10080)throw Error('1〜168時間の整数で入力してください。')
+    const candidate=existing?structuredClone(existing):reminderDraft(line,body,minutes)
+    candidate.nodes.find(n=>n.type==='message').body=body
+    candidate.nodes.find(n=>n.type==='wait').minutes=minutes
+    const errors=validate(candidate,true)
+    if(errors.length)throw Error(errors[0].message)
+    create.disabled=true
+    try{
+      const all=await mapItems(destination)
+      if(!box.isConnected||store.id!==destination)return
+      const collision=all.find(r=>r.id!==scenarioForEdit&&(r.live&&!r.stopped&&comparePublished(candidate,r.live)||r.graph.channel===line&&r.graph.trigger===pendingTrigger))
+      if(collision)throw Error('「'+collision.graph.name+'」に再案内の設定があります。配信内容を確認し、既存の設定を編集してください。')
+      $('#dialog').close();setHome(false)
+      if(existing)update(()=>{graph=candidate})
+      else draftScenario(candidate)
+      await openTestWorkspace()
+    }finally{create.disabled=false}
+  },'primary')
+  const scenarioForEdit=existing?scenario.id:null
+  actions.append(button('戻る',()=>{$('#dialog').close();if(!existing&&!homeVisible())openPurposePicker()}),create)
+  journeyDialog('未予約の人に再案内',store.name+' ／ 初回応募だけが対象です。保存だけでは配信されません。',box,actions,'wizard-workspace')
+}
+function compareDemo(current){
+  const stored=current.versions?.find(v=>v.version===current.published_version)
+  const others=demoRecords().filter(r=>r.id!==current.id&&!r.stopped).map(r=>r.versions.find(v=>v.version===r.published_version)).filter(v=>v&&comparePublished(graph,v.graph))
+  const intake=demoIntakeRecord(store.id,graph.channel)
+  const related=others.map(v=>({name:v.graph.name,version:v.version,timing:messageTiming(v.graph),messages:v.graph.nodes.filter(n=>n.type==='message').map(n=>n.body)}))
+  return {published:stored,related,intakeActive:intake.active,
+    confirm:graph.trigger==='interview_booked'?intake.live?.confirm??'面談予約が確定しました。［予約日時・変更方法］（標準通知が有効な場合）':'',
+    blocked:intake.active&&['follow','form'].includes(graph.trigger)?'基本の型と開始案内が重なります。':others.some(o=>o.graph.trigger===pendingTrigger||graph.trigger===pendingTrigger)?'未予約の再案内が重なります。':''}
+}
+
 async function start() {
   $('#settings-link').href=workspacePath(controlled)
   $('#foot').textContent=demo?'GitHub Pages · 架空データで動作':'シナリオ管理'
@@ -1840,7 +2084,9 @@ async function start() {
     if(navigationBusy||!await finishBeforeLeave())return
     openTagTemplates()
   }
-  $('#interview-intake').onclick=async()=>{try{await openSavedIntake()}catch(error){announce(error.message,true)}}
+  $('#guide-toggle').onclick=async()=>{try{if(ready&&!navigationBusy&&await finishBeforeLeave())await overview()}catch(e){announce(e.message,true)}}
+  $('#detail-mode').onclick=()=>{setHome(false);show();choosePiece(graph?'workspace':'library')}
+  $('#interview-intake').onclick=async()=>{try{await openSavedIntake(homeVisible()&&channels.some(c=>c.id===guideLine&&c.purpose==='recruitment')?guideLine:null)}catch(error){announce(error.message,true)}}
   $('#interview-unblock')?.addEventListener('click',()=>openSavedIntake(null,'refollow').catch(error=>announce(error.message,true)))
   $('#new').onclick=async()=>{
     if (!ready || !store) return
@@ -1864,7 +2110,7 @@ async function start() {
   if (!stores.length) throw new Error('店舗を登録してからシナリオを作成してください。')
   select.onchange=async()=>{
     const next=stores.find(location=>location.id===select.value)
-    try{const ok=await navigateSafely(async()=>{searchText='';folderFilter='';libraryKind='all';await refreshStore(next);choosePiece(!graph&&intakeList.length?'library':'workspace');announce('')});if(!ok)select.value=store.id}catch(error){select.value=store.id;announce(error.message,true)}
+    try{const ok=await navigateSafely(async()=>{searchText='';folderFilter='';libraryKind='all';await refreshStore(next);if(homeVisible())await overview('');else choosePiece(!graph&&intakeList.length?'library':'workspace');announce('')});if(!ok)select.value=store.id}catch(error){select.value=store.id;announce(error.message,true)}
   }
   const requestedStore=new URLSearchParams(location.search).get('store'),requestedScenario=new URLSearchParams(location.search).get('scenario')
   const initialStore=stores.find(item=>item.id===requestedStore) ?? stores[0]
@@ -1873,9 +2119,14 @@ async function start() {
   ready=true
   if(currentSession?.actor.agency)$('#settings-link').href=workspacePath('/master/?store='+encodeURIComponent(initialStore.id))
   const guideStart=new URLSearchParams(location.search).get('start')
-  if(['intake','unblock','wizard'].includes(guideStart)&&!$('#dialog').open){const url=new URL(location.href);url.searchParams.delete('start');history.replaceState(null,'',url);if(guideStart==='intake'||guideStart==='unblock')await openInterviewIntake(null,guideStart==='unblock'?'refollow':'basic');else openPurposePicker()}
+  if(guideStart==='reminder'&&!$('#dialog').open){
+    await overview()
+    try{await openReminderFromMenu()}catch(error){announce(error.message,true)}
+  }
+  if(['intake','unblock','wizard'].includes(guideStart)&&!$('#dialog').open){const url=new URL(location.href);url.searchParams.delete('start');history.replaceState(null,'',url);if(!requestedScenario)await overview();if(guideStart==='intake'||guideStart==='unblock')await openInterviewIntake(null,guideStart==='unblock'?'refollow':'basic');else openPurposePicker()}
   if(intakeList.length&&!mobileUI()){hideLibrary=false;applyPanelMode()}
-  if(!requestedScenario&&(scenarioList.length||intakeList.length)&&!$('#dialog').open){choosePiece('library')}
+  if(!requestedScenario&&!guideStart&&!new URLSearchParams(location.search).has('tag-template')&&!$('#dialog').open&&new URLSearchParams(location.search).get('mode')!=='detail')await overview()
+  else if(!requestedScenario&&(scenarioList.length||intakeList.length)&&!$('#dialog').open)choosePiece('library')
   setInterval(pollPresence,45000);setInterval(()=>{if(!document.hidden&&!$('#dialog').open)refreshReadiness().catch(()=>{})},60000);addEventListener('focus',()=>{if(!$('#dialog').open)refreshReadiness().catch(()=>{})})
   const templateRequest=new URLSearchParams(location.search).get('tag-template')
   if(templateRequest!==null&&initialStore.id===requestedStore&&!$('#dialog').open){const url=new URL(location.href);url.searchParams.delete('tag-template');history.replaceState(null,'',url);openTagTemplates(templateRequest)}

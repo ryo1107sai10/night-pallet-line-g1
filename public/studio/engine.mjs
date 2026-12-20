@@ -1,8 +1,9 @@
+import {branchText,safeReminder,pendingTrigger} from './guidance.mjs'
 import {richErrors} from './message-format.mjs'
 import {parseReportedAge} from '../interview/age-field.mjs'
 export {parseReportedAge}
 export const triggers = {
-  follow:'友だち追加', form:'フォーム送信', consent:'明示同意', booking_created:'予約作成',
+  first_unbooked:'初回応募後・未予約の人に再案内', follow:'友だち追加', form:'フォーム送信', consent:'明示同意', booking_created:'予約作成',
   booking_changed:'予約変更', booking_cancelled:'予約取消', visit:'来店登録',
   interview_booked:'面談予約', interview_changed:'面談変更', interview_cancelled:'面談取消',
   application:'応募状態変更', tag_added:'採用タグが付いたとき',tag_campaign:'タグ絞り込み配信（手動）', link:'リンク反応', manual:'手動登録',
@@ -10,14 +11,14 @@ export const triggers = {
 // Keep the editor and server publication gate on the same supported events.
 export const liveTriggers = Object.freeze({
   customer:Object.freeze(Object.fromEntries(['follow','consent','manual','booking_created','booking_changed','booking_cancelled','visit'].map(key=>[key,triggers[key]]))),
-  recruitment:Object.freeze(Object.fromEntries(['follow','form','interview_booked','interview_changed','interview_cancelled','tag_added','tag_campaign'].map(key=>[key,triggers[key]]))),
+  recruitment:Object.freeze(Object.fromEntries(['follow','form','first_unbooked','interview_booked','interview_changed','interview_cancelled','tag_added','tag_campaign'].map(key=>[key,triggers[key]]))),
 })
 export const kinds = { message:'メッセージ',wait:'待機',branch:'条件分岐',tag:'タグ更新',task:'担当タスク',end:'終了' }
 export const conditions = { booked:'予約がある',consent:'目的別の同意がある',adult:'20歳以上の確認済み',
   responded:'返信がある',tag:'タグを持つ',assigned:'担当がいる',age_min:'指定年齢以上（採用）',age_max:'指定年齢以下（採用）' }
 export const validAgeThreshold=age=>Number.isInteger(age)&&age>=1&&age<=120
 export const isAgeCondition=condition=>['age_min','age_max'].includes(condition)
-export function ageConditionLabel(node,key){if(node?.condition==='age_min')return key==='yes'?`${node.minAge??'指定'}歳以上`:`${node.minAge??'指定'}歳未満・未回答`;if(node?.condition==='age_max')return key==='yes'?`${node.maxAge??'指定'}歳以下`:`${node.maxAge??'指定'}歳超・未回答`;return key==='yes'?'はい':'いいえ'}
+export const ageConditionLabel=branchText
 export function branchRules(node){return ['all','any'].includes(node.condition)?(node.rules??[]):[{condition:node.condition,tag:node.tag,...(node.condition==='age_min'?{minAge:node.minAge}:node.condition==='age_max'?{maxAge:node.maxAge}:{})}]}
 export function evaluateBranch(node,states,tags){
   if(isAgeCondition(node.condition)){const age=parseReportedAge(states.age),limit=node.condition==='age_max'?node.maxAge:node.minAge;return validAgeThreshold(limit)&&age!==null&&(node.condition==='age_max'?age<=limit:age>=limit)}
@@ -80,6 +81,7 @@ export function validate(flow, publish=false) {
     (['interview_booked','interview_changed','interview_cancelled','tag_added','tag_campaign'].includes(flow.trigger) && flow.purpose!=='recruitment')) {
     add('この開始イベントはシナリオの用途と一致しません。')
   }
+  if(flow.trigger===pendingTrigger&&!safeReminder(flow))add('未予約の再案内は、1時間〜7日の待機 → 予約済みなら終了 → 未予約なら予約URL付きの案内1通にしてください。再参加はオフです。')
   if(flow.trigger==='tag_added'&&!flow.triggerTag?.trim())add('開始条件の採用タグを選択してください。')
   if (!timeFormat.test(flow.windowStart) || !timeFormat.test(flow.windowEnd) || flow.windowStart>=flow.windowEnd) {
     add('配信可能時間は同じ日付内で、終了を開始より後に設定してください。')

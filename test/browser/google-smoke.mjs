@@ -10,7 +10,7 @@ const store='f5000000-1234-4000-9000-000000000001'
 const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now)
 const a='A'.repeat(43),b='B'.repeat(43),primary='calendar-test@example.test'
 let connected=false,complete=0,attempts=[],calendarRequest=null,delegateDone=0,eventsMode=false,eventsLinked=false,googleReconnect=false
-let staffSlots=[],historyEvents=[]
+let staffSlots=[],historyEvents=[],batchSelections=[]
 let hours={start:1080,end:1440,revision:1},businessHours={mode:'manual',open:null,close:null,before:60,after:60},hoursPayload,weeklySchedule=null
 const requestToken='C'.repeat(43),delegateState='D'.repeat(43)
 app.use(express.json())
@@ -26,6 +26,11 @@ app.get(root,(req,res)=>{
  const slots=staffSlots.filter(s=>!req.query.week||s.reception_date>=start&&s.reception_date<shiftDay(start,7))
  res.json({channels:[{id:store,label:'テストLINE'}],slots,hours,business_hours:businessHours,weekly_schedule:weeklySchedule,holiday_dates:[],today,timezone:'Asia/Tokyo',interviews_enabled:true,hosts:[],interviewers_enabled:false,holidays_closed:false,recurring:[],abuse:[],can_restrict:true,
   ...(req.query.week?{week:{start,end:shiftDay(start,6),earliest:mondayOf(shiftDay(today,-90)),latest:mondayOf(shiftDay(today,90)),google_status:googleReconnect?'unavailable':'verified',google_busy:[],local_blocks:[]}}:{})})
+})
+app.post(root+'/slots/batch/preview',(req,res)=>{
+ batchSelections.push(req.body)
+ const day=req.body.first_day
+ res.json({slots:[{starts_at:new Date(scheduleDateTime(day,1080)+':00+09:00').toISOString(),ends_at:new Date(scheduleDateTime(day,1110)+':00+09:00').toISOString(),reason:null}],preview:'a'.repeat(64)})
 })
 app.post(root+'/slots',(req,res)=>{
  const date=shiftDay(mondayOf(shiftDay(today,7)),1),instant=new Date(scheduleDateTime(date,1500)+':00+09:00').toISOString()
@@ -122,6 +127,21 @@ try{
  const context=await browser.newContext({...devices['iPhone 13'],ignoreHTTPSErrors:false})
  const page=await context.newPage();const errs=[];page.on('pageerror',e=>errs.push(e.message))
  await page.goto(base+'/start')
+ const batch=page.locator('#batch-form')
+ await batch.getByText('設定済みの曜日別受付時間・祝日・休憩を自動で使用します。',{exact:false}).waitFor()
+ assert.equal(await page.locator('#interview-blocks').count(),0)
+ assert.equal(await batch.locator('[name=weekday], [name=use_weekly_schedule], [name=start], [name=end]').count(),0)
+ // Even stores with legacy common reception hours inherit their stored settings, without duplicate controls.
+ async function verifyBatchPreview(){
+  await batch.locator('[name=instructions]').fill('架空の対面会場')
+  await batch.getByRole('button',{name:'公開前に確認する',exact:true}).click()
+  await page.locator('#batch-preview').getByText('公開できる枠 1件 · 対象外 0件',{exact:true}).waitFor()
+  const selection=batchSelections.at(-1)
+  assert.deepEqual(selection.weekdays,[0,1,2,3,4,5,6])
+  assert.equal(selection.use_weekly_schedule,true)
+  assert.equal(selection.start,0);assert.equal(selection.end,1440)
+ }
+ await verifyBatchPreview()
  const editor=page.locator('#interview-hours')
  const open=editor.locator('select[name=business_open]'),close=editor.locator('select[name=business_close]')
  await editor.getByText('営業時間から一括設定（任意）',{exact:true}).click()
@@ -154,8 +174,9 @@ try{
  assert.deepEqual(hoursPayload.schedule.days[2],[{start:960,end:1680},{start:1740,end:1800}])
  assert.deepEqual(hoursPayload.schedule.holiday,{mode:'custom',windows:[{start:900,end:1020}]})
  assert.deepEqual(hoursPayload.schedule.breaks,[{start:1200,end:1230}])
- assert.equal(await page.locator('#batch-form input[name=use_weekly_schedule]').isChecked(),true)
- assert.equal(await page.locator('#batch-time-fields').isVisible(),false)
+ assert.equal(await batch.locator('[name=weekday], [name=use_weekly_schedule], [name=start], [name=end]').count(),0)
+ await verifyBatchPreview()
+ assert.equal(batchSelections.length,2)
  assert.equal(await editor.getByLabel('祝日の扱い').inputValue(),'custom')
  assert.ok(await editor.getByLabel('火曜日 終了 2').isVisible())
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)

@@ -1,3 +1,5 @@
+import {messageTiming} from '../public/studio/guidance.mjs'
+import {activeFlows} from './studio-review.js'
 import {z} from 'zod'
 import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,isIntakeAgeSelection,intakeAgeRetry,intakeAgeReview,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
@@ -26,7 +28,7 @@ const settings=z.strictObject({
   unblock:z.strictObject({mode:z.enum(['same','custom','off']),greeting:content(['store']),name:content([]),station:content([]),age:content([]),thanks:content(['store','name'])}).optional(),
 })
 export const intakeSaveInput=z.strictObject({channel:uuid,revision:z.int().min(0),settings})
-export const intakeActionInput=z.strictObject({channel:uuid,revision:z.int().min(1),action:z.enum(['publish','stop'])})
+export const intakeActionInput=z.strictObject({channel:uuid,revision:z.int().min(1),action:z.enum(['publish','stop']),protectExisting:z.boolean().optional(),reason:z.string().trim().min(1).max(200).optional()})
 type Intake={tenant_id:string;store_id:string;channel_id:string;revision:number;draft:IntakeSettings;live:IntakeSettings|null;live_revision:number|null;live_at:Date|null;form_id:string|null}
 type Run={id:string;channel_id:string;applicant_key:string;generation:number;config_revision:number;stage:string;step:number;answers_box:string|null;last_at:Date;expires_at:Date}
 type Event={event_id:string;generation:number;user_key:string|null;recipient_box:string|null;kind:string;occurred_at:Date;stop_signal:string|null;action:string|null;intake_phrase_box:string|null}
@@ -45,7 +47,7 @@ async function forStore(db:DB,store:string,id:string){
 export async function intakeView(db:DB,actor:Actor,store:string,id:string){
   actorCheck(actor);const c=await forStore(db,store,id),row=await record(db,c)
   return {revision:row?.revision??0,draft:row?.draft??intakeTemplate,live_revision:row?.live_revision??null,
-    active:!!row?.live,stopped:!!row?.form_id&&!row?.live,readiness:await intakeReadiness(db,c)}
+    live:row?.live??null,confirmations:await confirmations(db,c),active:!!row?.live,stopped:!!row?.form_id&&!row?.live,readiness:await intakeReadiness(db,c)}
 }
 // The studio library uses the same intake record rather than creating a second
 // executable scenario. Only saved records for the authorized store are listed.
@@ -59,6 +61,13 @@ export async function intakeList(db:DB,actor:Actor,store:string){
     FROM recruitment_intake i JOIN channel c ON (c.tenant_id,c.store_id,c.id)=(i.tenant_id,i.store_id,i.channel_id)
     WHERE i.store_id=$1 AND c.disconnected_at IS NULL AND c.purpose='recruitment' ORDER BY c.label,c.id`,[store])
   return rows
+}
+async function confirmations(db:DB,c:Channel){
+  return (await activeFlows(db,c.store_id,c.id)).filter(x=>x.graph.trigger==='interview_booked')
+    .flatMap(({graph})=>{
+      const timing=messageTiming(graph)
+      return graph.nodes.filter(n=>n.type==='message').map((n,i)=>({name:graph.name+'・'+timing[i],body:n.body}))
+    })
 }
 async function intakeReadiness(db:DB,c:Channel){
   const f=await storeFeatures(db,c.store_id),loc=await locationOf(db,c.store_id),problems:string[]=[]
@@ -89,6 +98,12 @@ export async function changeIntake(db:DB,cfg:Config,actor:Actor,store:string,inp
     if(!await automationForScopedStore(db,cfg,c.store_id,c.tenant_id))throw new Fault(409,'INTAKE_NOT_READY','この店舗の実配信は無効です。')
     const issues=await intakeReadiness(db,c)
     if(issues.length)throw new Fault(409,'INTAKE_NOT_READY',issues[0])
+    if(row.live&&input.protectExisting){
+      const pending=await db.query(`SELECT 1 FROM recruitment_intake_run WHERE channel_id=$1 AND stage NOT IN ('complete','cancelled') AND expires_at>now()
+        UNION ALL SELECT 1 FROM service_delivery WHERE channel_id=$1 AND kind IN ('intake_prompt','interview_reminder_3h') AND status IN ('queued','submitting','unknown') LIMIT 1`,[c.id])
+      if(pending.rowCount)throw new Fault(409,'INTAKE_IN_PROGRESS','応募の回答中か送信待ちの通知があります。下書きを残し、対応完了後にもう一度公開してください。')
+    }
+    if((await confirmations(db,c)).length&&!input.reason)throw new Fault(409,'SEPARATE_REASON','予約後の案内と重なります。別送する理由を記入してください。')
     const formId=row.form_id??newId()
     const fields=[{key:'name',label:'名前',kind:'text',required:true,options:[],applicant_name:true},
       {key:'station',label:'最寄駅',kind:'text',required:true,options:[]},{key:'age',label:'年齢',kind:'text',required:true,options:[]}]
@@ -100,7 +115,7 @@ export async function changeIntake(db:DB,cfg:Config,actor:Actor,store:string,inp
   await db.query("UPDATE recruitment_intake_run SET stage='cancelled',answers_box=NULL WHERE channel_id=$1 AND stage NOT IN ('complete','cancelled')",[c.id])
   await db.query(`UPDATE service_delivery SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,next_at='infinity',reason='面談テンプレートが変更されました'
     WHERE channel_id=$1 AND kind IN ('intake_prompt','interview_reminder_3h') AND status IN ('queued','submitting','unknown')`,[c.id])
-  await audit(db,actor.tenant_id,store,actor.id,'intake.'+input.action,c.id)
+  await audit(db,actor.tenant_id,store,actor.id,'intake.'+input.action,c.id,input.reason??null)
   return intakeView(db,actor,store,c.id)
 }
 export async function activeIntake(db:DB,c:Channel){
