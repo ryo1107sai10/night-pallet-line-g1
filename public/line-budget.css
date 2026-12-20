@@ -33,6 +33,7 @@
 .lb-help-dialog[open]{display:flex;flex-direction:column}
 .lb-help-dialog::backdrop{background:rgb(16 27 53 / 52%)}
 .lb-help-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-bottom:1px solid #dce5ec}
+#content .lb-help-head h2{margin:0}
 .lb-help-head button.secondary{flex:none;width:auto;padding:6px 12px;font-size:.9rem}
 .lb-help-body{display:grid;gap:14px;padding:16px;overflow-y:auto;overscroll-behavior:contain;font-size:.94rem}
 .lb-help-body:focus-visible{outline-offset:-4px}
@@ -40,6 +41,7 @@
 .lb-help-body ul{padding:0 0 0 1.25em;margin-top:5px}
 .lb-help-body li+li{margin-top:4px}
 .lb-help-example{background:#eef5fc;padding:11px 14px;border-radius:10px}
+.line-budget .lb-help-example p{color:#182944;font-size:inherit}
 .lb-help-example strong{display:block;margin-bottom:4px;color:#154e83}
 .lb-help-included h3,.lb-help-included li::marker{color:#086753}
 .lb-help-ordinary{border-top:1px solid #dce5ec;padding-top:12px}
