@@ -1,3 +1,4 @@
+import { poolLookup } from './db-session.js'
 import {finishProbe,probeReceipt} from './line-probe.js'
 import {expireCalendarRequests} from './calendar-link-request.js'
 import {handleInterviewAction} from './interview-confirmation.js'
@@ -262,7 +263,7 @@ async function claim(db: DB, r: Route,probeOnly:boolean) {
 
 export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=googleFromEnvironment(cfg)) {
   await expireCalendarRequests(pool)
-  const { rows } = await pool.query<Route>('SELECT * FROM channel_route ORDER BY id')
+  const { rows } = await poolLookup<Route>(pool, 'channels')
   for (const r of rows) {
     // Retain Google synchronization of existing bookings after LINE is disconnected.
     if(r.disconnected_at){await runGoogleSync(pool,google,r);continue}

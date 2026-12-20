@@ -1,3 +1,4 @@
+import { poolLookup } from './db-session.js'
 import {googleFromEnvironment} from './interview-availability.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { GoogleAuth, OAuth2Client } from 'google-auth-library'
@@ -71,8 +72,7 @@ export function lineDispatchFromEnvironment(cfg: Config): LineDispatch | undefin
 }
 
 export async function dispatchLineWork(pool: pg.Pool, cfg: Config, line: LineAPI, input: DispatchInput,google=googleFromEnvironment(cfg)) {
-  const {rows: [r]} = await pool.query<Route>(
-    'SELECT * FROM channel_route WHERE id=$1 AND disconnected_at IS NULL', [input.channel])
+  const {rows: [r]} = await poolLookup<Route>(pool, 'dispatchRoute', [input.channel])
   if(input.source==='connection'){
     // Dedicated test only: no ordinary sends, contacts, appointments or calendar work.
     if(r&&!r.module_channel_id&&cfg.external)await sendOneTest(pool,cfg,line,r,true)

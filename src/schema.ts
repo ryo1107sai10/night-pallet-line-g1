@@ -1,3 +1,4 @@
+import { poolLookup } from './db-session.js'
 import type pg from 'pg'
 
 // One release manifest is shared by migration, startup and health checks.
@@ -30,6 +31,6 @@ export function migrationTarget(ownerAddress:string|undefined,appAddress:string|
 }
 
 export async function assertSchemaCurrent(pool:pg.Pool){
-  const {rows}=await pool.query<{version:string}>('SELECT version FROM night.schema_migration WHERE version=ANY($1::text[])',[migrationVersions])
+  const {rows}=await poolLookup<{version:string}>(pool,'schema',[migrationVersions])
   if(rows.length!==migrationVersions.length)throw new Error('Database schema is not ready for this release.')
 }

@@ -2,6 +2,9 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import pg, { type PoolClient } from 'pg'
 import { z } from 'zod'
 import { assertSchemaCurrent } from './schema.js'
+import { poolLookup, tx } from './db-session.js'
+
+export { tx }
 
 export const uuid = z.uuid()
 export const purpose = z.enum(['customer', 'recruitment'])
@@ -135,27 +138,9 @@ export function poolFor(url: string | undefined) {
 }
 
 export async function assertAppRole(pool: pg.Pool) {
-  const { rows } = await pool.query(`SELECT r.rolsuper OR r.rolbypassrls
-    OR pg_has_role(current_user, c.relowner, 'MEMBER') AS privileged
-    FROM pg_roles r JOIN pg_class c ON c.oid = to_regclass('night.tenant')
-    WHERE r.rolname = current_user`)
+  const { rows } = await poolLookup<{privileged: boolean}>(pool, 'appRole')
   if (rows.length !== 1 || rows[0].privileged) throw new Error('Use a migrated database and a non-owner application role.')
   await assertSchemaCurrent(pool)
-}
-
-export async function tx<T>(pool: pg.Pool, run: (db: DB) => Promise<T>) {
-  const db = await pool.connect()
-  try {
-    await db.query('BEGIN')
-    const result = await run(db)
-    await db.query('COMMIT')
-    return result
-  } catch (error) {
-    await db.query('ROLLBACK').catch(() => undefined)
-    throw error
-  } finally {
-    db.release()
-  }
 }
 
 export async function scope(db: DB, tenant: string, store?: string, allStores = false) {

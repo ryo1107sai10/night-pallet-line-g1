@@ -1,3 +1,4 @@
+import { poolLookup } from './db-session.js'
 import {issueProbe,probeProgress} from './line-probe.js'
 import {studioMap} from './studio-review.js'
 import {oauthEventsMarker} from './google-events-oauth.js'
@@ -120,8 +121,7 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
     try {
       let allowed=automationForStore(cfg,store)
       if(!allowed&&cfg.external&&cfg.automation){
-        const {rows:[route]}=await pool.query<{tenant_id:string}>(
-          'SELECT tenant_id FROM channel_route WHERE id=$1 AND store_id=$2',[channel,store])
+        const {rows:[route]}=await poolLookup<{tenant_id:string}>(pool,'dispatchTenant',[channel,store])
         allowed=!!route&&await automationForRoute(pool,cfg,store,route.tenant_id)
       }
       if(allowed)await dispatch.wake({channel,source})

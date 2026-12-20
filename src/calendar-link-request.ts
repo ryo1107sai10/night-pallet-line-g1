@@ -1,3 +1,4 @@
+import { poolLookup } from './db-session.js'
 import {z} from 'zod'
 import {type Actor,type Config,type DB,Fault,audit,digest,email,forbidden,opaque,scope,seal,token,unseal,tx} from './core.js'
 import {lockDispatch} from './dispatch-lock.js'
@@ -165,8 +166,7 @@ export function calendarRequestCookie(cfg:Config,browser=''){
 }
 export async function expireCalendarRequests(pool:pg.Pool){
   // Clear unused OAuth refresh data without touching connected calendars.
-  const {rows}=await pool.query<Route>(`SELECT * FROM calendar_link_request_route
-    WHERE expires_at<=clock_timestamp() OR attempt_expires_at<=clock_timestamp() LIMIT 50`)
+  const {rows}=await poolLookup<Route>(pool, 'expiredRequests')
   for(const route of rows)await tx(pool,async db=>{
     await scope(db,route.tenant_id,route.store_id)
     await lockDispatch(db,route.tenant_id)
