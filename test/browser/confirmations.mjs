@@ -1,3 +1,4 @@
+import {tryPractice} from './practice.mjs'
 // Standalone local application, disposable DB, synthetic masters and an isolated clipboard.
 import assert from 'node:assert/strict'
 import {randomBytes,randomUUID} from 'node:crypto'
@@ -91,6 +92,11 @@ try{
       FROM channel WHERE id=$4`,[randomUUID(),subject,booking,channel])
   })
   const snapshot=()=>dbCall(async db=>(await db.query(`SELECT auto_enabled,contract_active,delivery_version,
+    (SELECT jsonb_agg(g ORDER BY booking_id) FROM interview_google_sync g WHERE store_id=$1) AS calendar,
+    (SELECT count(*) FROM applicant_send WHERE store_id=$1) AS outgoing,
+    (SELECT count(*) FROM recruitment_intake_run WHERE store_id=$1) AS intakes,
+    (SELECT count(*) FROM applicant_tag_assignment WHERE store_id=$1) AS tags,
+    (SELECT count(*) FROM interview_line_request WHERE store_id=$1) AS requests,
     (SELECT jsonb_agg(b ORDER BY id) FROM interview_booking b WHERE store_id=$1) AS appointments,
     (SELECT jsonb_agg(d ORDER BY id) FROM service_delivery d WHERE store_id=$1) AS notices,
     (SELECT jsonb_agg(sl ORDER BY id) FROM interview_slot sl WHERE store_id=$1) AS slots FROM store WHERE id=$1`,[id])).rows[0])
@@ -121,6 +127,7 @@ try{
     try{
       await page.goto(origin+'/studio/?store='+id)
       await page.locator('#guide .guide-line').first().waitFor()
+      if(!old){await tryPractice(page,width);assert.deepEqual(await snapshot(),before);assert.equal(pushes,0)}
       if(width<700&&!await page.locator('#guide').isVisible()){await page.locator('#library .library-list,#library .library-head,#library button').first().waitFor({state:'attached'});const close=page.locator('.sheet-close:visible').first();if(await close.count())await close.click()}
       await page.locator('#new').click()
       await modal.getByRole('button',{name:/面談予約後の案内を送りたい/}).click()

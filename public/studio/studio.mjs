@@ -1,4 +1,5 @@
 import {pendingTrigger,reminderDraft,comparePublished,branchSummary,fixedLinks,safeReminder,messageTiming,remapLinks} from './guidance.mjs'
+import {openPractice} from './practice-view.mjs'
 import {renderMap,collisionPanel,progress} from './guide-view.mjs'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
 import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=age-text-20261203'
@@ -200,6 +201,13 @@ function node(tag,txt,cls) {
   if (txt!=null) el.textContent=txt
   if (cls) el.className=cls
   return el
+}
+function practiceLine(channelId,options){
+  const line=channels.find(c=>c.id===channelId)
+  if(!line)throw new Error('練習する公式LINEを選択してください。')
+  if(options.flow&&options.flow.channel!==line.id)throw new Error('下書きの公式LINEを確認してください。')
+  openPractice({store:store.name,channel:line.label,zone:store.timezone,cutoff:store.cutoff,
+    catalog:line.purpose==='recruitment'?applicantCatalog:null,sample:demo,...options})
 }
 function panelHead(title,desc) {
   const box=node('div',null,'panelhead')
@@ -1194,6 +1202,9 @@ function resultView(wide=false) {
     show()
     if(wide&&$('#dialog').open)renderTestWorkspace()
   },'primary'))
+  box.append(button('模擬LINEで体験する',()=>practiceLine(graph.channel,{
+    flow:graph,person,caption:'テスト条件で開始 · '+graph.name
+  }),'practice-start'))
   box.className='test-conditions';wrap.append(box)
   const output=node('div')
   output.id='simulation-result'
@@ -1766,7 +1777,10 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     const stop=button('この型の自動案内を停止',async()=>{if(pending||!record.active)return;if(changed&&(!autosave||!await finishDraft())){notice.textContent='先に下書きを保存してください。';return}if(!confirm('この店舗のLINEトーク型だけを停止します。確定済みの予約は残ります。よろしいですか？'))return;pending=true;refreshButtons();try{record=await api(path+'/action','POST',{channel,revision:record.revision,action:'stop'});draft=structuredClone(record.draft);changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw();announce('面談の基本の型を停止しました。')}finally{pending=false;refreshButtons()}})
     const reset=button('標準文面に戻す',()=>{undo=structuredClone(draft);if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;draw();queueDraft()})
     if(undo)actions.append(button('元に戻す',()=>{draft=undo;undo=null;changed=true;draw();queueDraft()}))
-    actions.append(reset,save,test,publish);if(record.active&&!demo)actions.append(stop)
+    const practice=button('模擬LINEで体験する',()=>practiceLine(channel,{
+      intake:draft,refollow:isReturn,caption:isReturn?'編集中 · ブロック解除':'編集中 · 基本の型'
+    }),'practice-start')
+    actions.append(practice,reset,save,test,publish);if(record.active&&!demo)actions.append(stop)
     if(warnings.length){
       compare.append(collisionPanel(warnings,[{name:'基本の型・面談確定通知',body:draft.confirm}]),
         field('別々に送る理由（必須・個人情報は書かない）','',v=>{separate=v},{event:'input',attributes:{maxlength:200}}))
@@ -1868,6 +1882,7 @@ function metricsView(){
   box.append(node('p','件数は参加単位（同じ人の再参加は別件）。LINE受付は端末での表示・既読を意味しません。予約率は通過後の予約イベントとの関連であり、配信の効果を断定しません。改修以前の履歴は記録された範囲のみです。','field-hint'));return box
 }
 async function pollPresence(){
+  if($('#practice'))return
   if(demo||!scenario?.id||document.hidden)return
   const id=scenario.id,storeId=store.id,seq=++presenceSequence
   try{const data=await api(base()+'/'+id+'/presence','POST',{client:editorClient});if(seq===presenceSequence&&scenario?.id===id&&store.id===storeId){presenceInfo=data;renderPresence()}}catch{}
@@ -1995,6 +2010,13 @@ async function overview(lineId=guideLine){
       const data=demo?structuredClone(demoRecords().find(s=>s.id===id)):await api(base()+'/'+id)
       if(guideSequence!==seq||store!==selectedStore)return
       if(data.graph.channel!==channel.id)throw Error('下書きは別の公式LINEにあります。表示する公式LINEを切り替えてください。')
+      if(task==='practice'){
+        // studio-map contains truncated summaries only. Use the scoped read
+        // above for the full graph. The simulation owns no API callbacks.
+        const combined=intake&&['form',pendingTrigger,'interview_booked','interview_changed','interview_cancelled'].includes(data.graph.trigger)
+        return practiceLine(channel.id,{flow:data.graph,intake:combined?intake.draft:null,
+          caption:(combined?'基本の型 ＋ ':'開始条件を満たした想定 · ')+data.graph.name+'（下書き）'})
+      }
       if(task==='copy')return openCopy(data.graph,store,false,data.folder??'',data)
       setHome(false);setupFlow(data)
       if(task==='test')return openTestWorkspace()
@@ -2005,7 +2027,8 @@ async function overview(lineId=guideLine){
     }
     const existing=flows.find(s=>s.graph.channel===channel.id&&s.graph.trigger===pendingTrigger)
     const remind=()=>existing?edit(existing.id,'edit'):reminderEditor(channel.id)
-    renderMap(root,{store,channel,channels,flows,intake,button,field,openBasic,edit,copy:id=>edit(id,'copy'),changeLine:overview,remind,triggerText,refresh:()=>overview()})
+    const practice=()=>practiceLine(channel.id,{intake:intake.draft,caption:intake.revision?'基本の型（下書き）':'基本の型（標準例）'})
+    renderMap(root,{store,channel,channels,flows,intake,practice,button,field,openBasic,edit,copy:id=>edit(id,'copy'),changeLine:overview,remind,triggerText,refresh:()=>overview()})
   }catch(e){if(seq===guideSequence)root.replaceChildren(node('p','配信状況を確認できません。'+e.message,'held-note'),button('再読み込み',()=>overview()))}
 }
 async function openReminderFromMenu(){
@@ -2127,7 +2150,7 @@ async function start() {
   if(intakeList.length&&!mobileUI()){hideLibrary=false;applyPanelMode()}
   if(!requestedScenario&&!guideStart&&!new URLSearchParams(location.search).has('tag-template')&&!$('#dialog').open&&new URLSearchParams(location.search).get('mode')!=='detail')await overview()
   else if(!requestedScenario&&(scenarioList.length||intakeList.length)&&!$('#dialog').open)choosePiece('library')
-  setInterval(pollPresence,45000);setInterval(()=>{if(!document.hidden&&!$('#dialog').open)refreshReadiness().catch(()=>{})},60000);addEventListener('focus',()=>{if(!$('#dialog').open)refreshReadiness().catch(()=>{})})
+  setInterval(pollPresence,45000);setInterval(()=>{if(!document.hidden&&!$('#dialog').open&&!$('#practice'))refreshReadiness().catch(()=>{})},60000);addEventListener('focus',()=>{if(!$('#dialog').open&&!$('#practice'))refreshReadiness().catch(()=>{})})
   const templateRequest=new URLSearchParams(location.search).get('tag-template')
   if(templateRequest!==null&&initialStore.id===requestedStore&&!$('#dialog').open){const url=new URL(location.href);url.searchParams.delete('tag-template');history.replaceState(null,'',url);openTagTemplates(templateRequest)}
   if (demo) $('#foot').textContent='LINE通信は模擬 · 下書きはこのブラウザに保存'

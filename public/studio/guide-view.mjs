@@ -30,7 +30,7 @@ export function collisionPanel(existing,proposed){
   panel.append(compare,el('p','送信時刻と内容を確認してください。1通にまとめる場合は既存の文面を編集し、追加分を下書きに残します。'))
   return panel
 }
-export function renderMap(root,{store,channel,channels,flows,intake,button,field,openBasic,edit,copy,changeLine,remind,triggerText,refresh}){
+export function renderMap(root,{store,channel,channels,flows,intake,button,field,openBasic,edit,copy,changeLine,remind,triggerText,refresh,practice}){
   const head=el('div',null,'guide-head'),intro=el('div')
   intro.append(el('small','初心者モード　／　'+store.name),el('h2','配信内容を確認'))
   head.append(intro,field('表示する公式LINE',channel.id,changeLine,{items:Object.fromEntries(channels.map(c=>[c.id,c.label+(c.basic_id?' '+c.basic_id:'')]))}),button('最新の状態に更新',refresh))
@@ -80,10 +80,13 @@ export function renderMap(root,{store,channel,channels,flows,intake,button,field
     const acts=el('div',null,'guide-buttons')
     acts.append(button('編集する',()=>edit(s.id,'edit')),button('他店舗へコピー',()=>copy(s.id)))
     if(!s.matches)acts.append(button(s.state==='draft'?'テストへ進む':'公開確認へ進む',()=>edit(s.id,s.state==='draft'?'test':'review'),'primary'))
+    if(s.graph.channel===channel.id)acts.append(button('この案内を模擬LINEで試す',()=>edit(s.id,'practice')))
     box.append(acts);side.append(box)
   }
   const pending=rows.find(s=>s.graph.trigger===pendingTrigger||s.live?.trigger===pendingTrigger)
   if(basic){
+    heading.append(button('模擬LINEで体験する',practice,'practice-start'))
+    main.append(el('small','最新の下書きで練習できます。実際のLINEには送りません。'))
     const a=intake.live,d=intake.draft
     const line=(key,title,detail,mode='basic')=>{
       const changed=a&&(JSON.stringify(a[key])!==JSON.stringify(d[key])||key==='age'&&(a.name!==d.name||a.station!==d.station)||key==='confirm'&&(a.faqUrl!==d.faqUrl||a.mapUrl!==d.mapUrl)||key==='reminder'&&a.reminder3h!==d.reminder3h||key==='age'&&JSON.stringify(a.ageGate)!==JSON.stringify(d.ageGate))

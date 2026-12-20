@@ -1,3 +1,4 @@
+import {tryPractice} from './practice.mjs'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -43,6 +44,7 @@ async function run(engine,width,height){
     await page.goto(origin+'/studio/')
     await page.locator('#guide .guide-line').first().waitFor()
     await shot('home')
+    await tryPractice(page,width,{combined:true,demo:true})
     await hit('基本の型を編集',page)
     const greeting=modal.locator('[data-basic-step=greeting] textarea')
     await greeting.fill('こんにちは。ご応募ありがとうございます。')
