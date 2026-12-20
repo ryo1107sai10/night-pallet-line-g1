@@ -281,7 +281,18 @@ try{
         }
         return r.abort()
       })
-      await page.goto(origin+'/agency-line/?store='+id)
+      // Rendering schedules a separate history fetch. Saving or reloading
+      // before it finishes can cancel the request in WebKit.
+      const afterHistory=async navigate=>{
+        if(old)return navigate()
+        const [response]=await Promise.all([
+          page.waitForResponse(r=>r.url()===conn+'/'+channel+'/diagnostics'),
+          navigate()
+        ])
+        assert.equal(response.status(),200)
+        await response.finished()
+      }
+      await afterHistory(()=>page.goto(origin+'/agency-line/?store='+id))
       const step=page.locator('#line-console-checks')
       await step.waitFor()
       phase('line')
@@ -293,15 +304,15 @@ try{
       }
       for(const c of (await step.locator('[type=checkbox]').all()).slice(0,old?4:3))await hit(c)
       if(old)await step.locator('[name=reason]').fill('担当者')
-      await hit(step.locator('button[type=submit]'))
+      await afterHistory(()=>hit(step.locator('button[type=submit]')))
       await page.waitForFunction(()=>!document.querySelector('#line-console-checks button[type=submit]')?.disabled&&document.querySelector('#line-status').textContent.includes('保存'))
       assert.ok(flags.ownership_verified&&flags.provider_verified&&flags.redelivery_enabled&&flags.auto_reply_checked&&!flags.delivery_confirmed&&flags.token_verified&&flags.webhook_verified)
       flags={...flags,send_accepted:true,receive_verified:true,tester_verified:true}
-      await page.reload()
+      await afterHistory(()=>page.reload())
       await step.waitFor()
       for(const c of await step.locator('[type=checkbox]').all())if(!await c.isChecked()&&await c.isEnabled())await hit(c)
       if(old)await step.locator('[name=reason]').fill('テスター')
-      await hit(step.locator('button[type=submit]'))
+      await afterHistory(()=>hit(step.locator('button[type=submit]')))
       await page.waitForFunction(()=>document.querySelector('#line-status').textContent.includes('保存'))
       assert.equal(recorded,2)
       assert.ok(flags.non_developer&&flags.delivery_confirmed)
