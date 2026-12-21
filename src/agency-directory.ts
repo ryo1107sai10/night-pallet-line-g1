@@ -1,5 +1,6 @@
 import {randomBytes} from 'node:crypto'
 import {z} from 'zod'
+import {directoryStores} from './store-archive.js'
 import {createInvite} from './auth.js'
 import {audit,conflict,email,Fault,missing,newId,once,scope,slug,text,uuid,type Actor,type Config,type DB} from './core.js'
 import {lockDispatch} from './dispatch-lock.js'
@@ -60,7 +61,7 @@ async function directoryScope(db:DB,credential:string|undefined,tenant:string){
     (agency_operations_only OR EXISTS(SELECT 1 FROM platform_master p WHERE p.agency_id=tenant.id)) AS agency,
     agency_master_password_only AS password_only FROM tenant WHERE id=$1 AND NOT supervisor_only`,[tenant])
   if(!company)throw missing()
-  return company
+  return {company,principal:principal.id}
 }
 type TeamMember={id:string;email:string;role:string;activated:boolean;disabled:boolean;expires_at:Date|null;is_master:boolean;is_pending:boolean;in_pair:boolean;stores:string[]}
 async function members(db:DB,tenant:string){
@@ -75,8 +76,8 @@ async function members(db:DB,tenant:string){
   return rows
 }
 export async function directoryTeam(db:DB,credential:string|undefined,tenant:string){
-  const company=await directoryScope(db,credential,tenant)
-  const {rows:stores}=await db.query<{id:string;name:string}>('SELECT id,name FROM store WHERE tenant_id=$1 ORDER BY name,id',[tenant])
+  const {company,principal}=await directoryScope(db,credential,tenant)
+  const {stores,deleted_stores}=await directoryStores(db,tenant,principal)
   const {rows:[binding]}=await db.query<{pending_mode:string;pending_staff_id:string|null;co_staff_id:string|null;third_staff_id:string|null}>(
     'SELECT pending_mode,pending_staff_id,co_staff_id,third_staff_id FROM tenant_master WHERE tenant_id=$1',[tenant])
   const team=await members(db,tenant)
@@ -94,11 +95,11 @@ export async function directoryTeam(db:DB,credential:string|undefined,tenant:str
     active_recovery:active.find(row=>row.staff_id===member.id)??null,
     recovery_history:history
     .filter(row=>row.object_id===member.id).map(row=>({at:row.occurred_at,status:row.operation.split('.').at(-1)}))}))
-  return {company,stores,members:membersWithHistory,master_limit:3,master_count:team.filter(m=>m.is_master).length,
+  return {company,stores,deleted_stores,members:membersWithHistory,master_limit:3,master_count:team.filter(m=>m.is_master).length,
     pending_mode:binding?.pending_staff_id?binding.pending_mode:null,pair_pending:team.some(m=>m.in_pair)}
 }
 export async function issueDirectoryInvite(db:DB,cfg:Config,credential:string|undefined,tenant:string,input:z.infer<typeof directoryInviteInput>,key:string){
-  const company=await directoryScope(db,credential,tenant)
+  const {company}=await directoryScope(db,credential,tenant)
   if(!company.agency)throw new Fault(409,'NOT_AGENCY','この法人は従来の管理方式です。契約店舗の管理画面で担当者を管理してください。')
   await enterPlatformTenant(db,credential,tenant)
   const actor=await authenticatePlatformWorkspace(db,credential,tenant)
@@ -131,7 +132,7 @@ export async function issueDirectoryInvite(db:DB,cfg:Config,credential:string|un
   })
 }
 export async function approveDirectoryMaster(db:DB,credential:string|undefined,tenant:string,target:string){
-  const company=await directoryScope(db,credential,tenant)
+  const {company}=await directoryScope(db,credential,tenant)
   if(!company.agency)throw missing()
   await enterPlatformTenant(db,credential,tenant)
   const actor=await authenticatePlatformWorkspace(db,credential,tenant)

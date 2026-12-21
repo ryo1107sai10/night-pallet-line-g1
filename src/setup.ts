@@ -36,6 +36,7 @@ export async function migrate(pool: pg.Pool, role: string) {
     await db.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON night.studio_editor TO ${role}`)
     await db.query(`GRANT SELECT,INSERT ON night.studio_media,night.studio_media_route TO ${role}`)
     await db.query(`GRANT SELECT,INSERT ON night.scenario_version TO ${role}`)
+    await db.query(`GRANT SELECT,INSERT,DELETE ON night.store_archive TO ${role}`)
     await db.query(`GRANT SELECT,INSERT ON night.channel_route,night.audit TO ${role}`)
     await db.query(`GRANT UPDATE (disconnected_at) ON night.channel_route TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.customer,night.booking_slot,night.visit_booking,

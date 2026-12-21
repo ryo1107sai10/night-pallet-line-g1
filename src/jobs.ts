@@ -5,7 +5,7 @@ import {handleInterviewAction} from './interview-confirmation.js'
 import {processIntake} from './recruitment-intake.js'
 import {resolveRichButtons} from '../public/studio/message-format.mjs'
 import type pg from 'pg'
-import { type Actor, type Config, type DB, type Route, audit, automationForScopedStore, automationForRoute, conflict, scope, seal, tx, unseal } from './core.js'
+import { Fault, type Actor, type Config, type DB, type Route, audit, automationForScopedStore, automationForRoute, conflict, scope, seal, tx, unseal } from './core.js'
 import { automaticRelationshipReady, channel, channelCredentials, channelTestReady, evidence, testDeliveryConfirmed, LineAPI, userKey } from './line.js'
 
 import { messageBudget } from './delivery-budget.js'
@@ -261,14 +261,23 @@ async function claim(db: DB, r: Route,probeOnly:boolean) {
   return { c, job, attempt: attempt.attempt }
 }
 
+// A sweep may have already loaded a route when its store goes into the trash.
+// Do not interrupt other stores, and never retry a partially executed delivery.
+async function whileStoreActive(pool:pg.Pool,r:Route,work:()=>Promise<unknown>){
+  try{await work()}catch(error){
+    if(error instanceof Fault && error.code==='NOT_FOUND' && (await pool.query('SELECT 1 FROM store_archive WHERE tenant_id=$1 AND store_id=$2',[r.tenant_id,r.store_id])).rowCount)return
+    throw error
+  }
+}
+
 export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=googleFromEnvironment(cfg)) {
   await expireCalendarRequests(pool)
   const { rows } = await poolLookup<Route>(pool, 'channels')
-  for (const r of rows) {
+  for (const r of rows) await whileStoreActive(pool,r,async()=>{
     // Retain Google synchronization of existing bookings after LINE is disconnected.
-    if(r.disconnected_at){await runGoogleSync(pool,google,r);continue}
+    if(r.disconnected_at){await runGoogleSync(pool,google,r);return}
     const storeCfg={...cfg,automation:await automationForRoute(pool,cfg,r.store_id,r.tenant_id)}
-    if (r.module_channel_id && (!cfg.external || r.module_channel_id!==cfg.lineModule?.id)) continue
+    if (r.module_channel_id && (!cfg.external || r.module_channel_id!==cfg.lineModule?.id)) return
     await processChannelEvents(pool,cfg,r,google)
     await runAutomation(pool,storeCfg,api,r)
     const recruitmentProgress=await runRecruitmentAutomation(pool,storeCfg,api,r)
@@ -281,13 +290,13 @@ export async function workOnce(pool: pg.Pool, cfg: Config, api: LineAPI,google=g
     const finishRecruitmentBefore=Date.now()+12000
     if(recruitmentProgress)for(let i=0;i<4&&Date.now()<finishRecruitmentBefore;i++){if(!await runRecruitmentAutomation(pool,storeCfg,api,r))break}
     await sendOneTest(pool,cfg,api,r,false)
-  }
+  })
   // Slot maintenance follows LINE processing so a calendar API delay cannot
   // delay messages for the remaining channels in this sweep.
   if(cfg.holidayRefresh){
     try{await refreshJapanHolidays(pool)}catch(error){console.warn(JSON.stringify({severity:'WARNING',event:'japan_holiday_catalog_failed',reason:'database_unavailable'}))}
   }
-  for(const r of rows)if(!r.disconnected_at)await maintainInterviewRecurrence(pool,cfg,r,google)
+  for(const r of rows)if(!r.disconnected_at)await whileStoreActive(pool,r,()=>maintainInterviewRecurrence(pool,cfg,r,google))
 }
 
 

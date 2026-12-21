@@ -213,3 +213,23 @@ button.line-disconnect-button:hover,button.line-disconnect-button:focus-visible{
 .line-diagnosis .ld-probe .ld-error {padding:10px;border-radius:9px}
 .line-diagnosis .ld-advanced {margin-top:16px}
 .line-diagnosis .ld-next[hidden] {display:none}
+
+/* Supervisor store list and confirmation */
+.store-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.store-identity { display:grid; gap:3px; min-width:0; flex:1 1 260px; overflow-wrap:anywhere; }
+.store-identity small { font-size:.86rem; }
+.store-identity .status { justify-self:start; }
+button.store-remove { color:#972339; border-color:#dfb3bc; }
+.store-trash { margin:12px 0 18px; }
+.store-trash summary { padding:12px 0; cursor:pointer; font-weight:650; }
+.store-confirm { width:min(510px,calc(100% - 24px)); max-height:90dvh; overflow:auto; color:#172443; background:white; border:none; border-radius:16px; padding:clamp(14px,4vw,26px); overflow-wrap:anywhere; }
+.store-confirm::backdrop { background:rgb(15 30 58 / 62%); }
+.store-confirm h2 { margin:0; }
+.store-confirm .store-identity,.store-feedback { padding:12px; border-radius:8px; background:#f1f5fd; }
+.store-confirm .actions { justify-content:flex-end; }
+.store-confirm .muted { font-size:.9rem; }
+.store-feedback { color:#145144; background:#e3f6eb; }
+@media (max-width:410px) {
+  .store-row .actions { width:100%; }
+  .store-row button { flex:1 1 auto; padding-inline:8px; }
+}

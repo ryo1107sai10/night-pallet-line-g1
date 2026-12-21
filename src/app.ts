@@ -4,6 +4,7 @@ import {studioMap} from './studio-review.js'
 import {oauthEventsMarker} from './google-events-oauth.js'
 import {calendarRequestPath,calendarRequestInput,calendarRequestToken,calendarRequestReturn,calendarRequestChoice,calendarRequestStatus,issueCalendarRequest,revokeCalendarRequest,readCalendarRequest,startCalendarRequest,claimCalendarRequest,finishCalendarRequestDiscovery,readCalendarPicker,completeCalendarRequest,calendarRequestCookie} from './calendar-link-request.js'
 import {requestInterviewAction, requestStatus, interviewAbuseOverview, setInterviewRestriction} from './interview-confirmation.js'
+import {changeStoreArchive,archiveInput} from './store-archive.js'
 import {agencyRegistrationInput,directoryInviteInput,createAgencyRegistration,directoryTeam,issueDirectoryInvite,approveDirectoryMaster} from './agency-directory.js'
 import {agencyJourney} from './agency-journey.js'
 import {agencyEnrollmentPath,agencyEnrollmentInput,readAgencyEnrollment} from './agency-enrollment.js'
@@ -452,6 +453,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   })
   api.get('/platform/agencies/:tenant/team',async(req,res)=>{
     res.json(await tx(pool,db=>directoryTeam(db,platformCredential(req),idOf(req,'tenant'))))
+  })
+  api.post('/platform/agencies/:tenant/stores/:store/archive',async(req,res)=>{
+    const tenant=idOf(req,'tenant'),store=idOf(req,'store')
+    res.json(await tx(pool,db=>changeStoreArchive(db,cfg,platformCredential(req),tenant,store,archiveInput.parse(req.body),keyOf(req))))
   })
   api.get('/platform/agencies/:tenant/authentication',async(req,res)=>{
     res.json(await tx(pool,db=>factorOverview(db,platformCredential(req),idOf(req,'tenant'))))

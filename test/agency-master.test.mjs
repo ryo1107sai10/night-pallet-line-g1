@@ -137,6 +137,74 @@ after(async () => {
   if (dir) await rm(dir, { recursive: true, force: true })
 })
 
+test('北村さんだけが代理店作成店舗を削除・復元でき、他店・予約・権限・送信経路を保護する',async()=>{
+  const session=async()=>expect(await request('/session',{cookie:master}),200).stores
+  const before=await session()
+  const name='テスト削除',id=expect(await post('/stores',master,{name,address:'東京都',business_type:'検証',
+    responsible:'担当者',timezone:'Asia/Tokyo',cutoff:'06:00'},idempotency()),201).id
+  const team=async()=>expect(await request('/platform/agencies/'+alphaTenant+'/team',{cookie:platform}),200)
+  const path='/platform/agencies/'+alphaTenant+'/stores/'+id+'/archive'
+  const other=expect(await request('/session',{cookie:plain}),200).tenant.id
+  const input={action:'delete',name,revision:1,reason:'テスト終了',connections:[]}
+  for(const cookie of [null,master,staff,plain])expect(await post(path,cookie,input,idempotency()),401)
+  expect(await post(path.replace(alphaTenant,other),platform,input,idempotency()),404)
+  expect(await post(path.replace(id,randomUUID()),platform,input,idempotency()),404)
+  expect(await post(path,platform,{...input,name:'間違い'},idempotency()),400)
+  expect(await post(path,platform,{...input,revision:2},idempotency()),409)
+  const channel=randomUUID(),slot=randomUUID(),booking=randomUUID()
+  await tx(pool,async db=>{
+    await scope(db,alphaTenant,id)
+    await db.query('INSERT INTO channel_route (id,tenant_id,store_id,messaging_id) VALUES ($1,$2,$3,$4)',[channel,alphaTenant,id,'1891234567'])
+    await db.query(`INSERT INTO channel(id,tenant_id,store_id,label,purpose,owner_name,provider_id,bot_user_id,account_type,management_authority,credentials)
+      VALUES ($1,$2,$3,'確認用','recruitment','担当','123456','U55555555555555555555555555555555','unverified','確認','dummy')`,[channel,alphaTenant,id])
+    await db.query(`INSERT INTO interview_slot (id,tenant_id,store_id,channel_id,starts_at,ends_at,method,instructions,published)
+      VALUES($1,$2,$3,$4,now()+interval '1 day',now()+interval '25 hours','onsite','検証',true)`,[slot,alphaTenant,id,channel])
+    await db.query(`INSERT INTO interview_booking (id,tenant_id,store_id,channel_id,applicant_key,slot_id,applicant_name,status)
+      VALUES($1,$2,$3,$4,'test',$5,'仮名','confirmed')`,[booking,alphaTenant,id,channel,slot])
+  })
+  expect(await post(path,platform,input,idempotency()),409)
+  input.connections=[channel]
+  assert.equal(expect(await post(path,platform,input,idempotency()),409).code,'STORE_HAS_BOOKINGS')
+  assert.equal((await session()).length,before.length+1)
+  await tx(pool,async db=>{
+    await scope(db,alphaTenant,id)
+    await db.query("UPDATE interview_booking SET status='cancelled' WHERE id=$1",[booking])
+    await db.query("UPDATE store SET auto_enabled=true WHERE id=$1",[id])
+  })
+  const key=idempotency()
+  const results=await Promise.all([post(path,platform,input,key),post(path,platform,input,key)])
+  for(const result of results)assert.equal(expect(result,200).deleted,true)
+  assert.deepEqual(await session(),before)
+  expect(await request('/stores/'+id+'/connections',{cookie:master}),404)
+  assert.equal((await pool.query('SELECT 1 FROM channel_route WHERE id=$1',[channel])).rowCount,0)
+  const removed=await team()
+  assert.ok(!removed.stores.some(s=>s.id===id))
+  const deleted=removed.deleted_stores.find(s=>s.id===id)
+  assert.equal(deleted.name,name)
+  assert.equal(deleted.connections[0].id,channel)
+  await tx(pool,async db=>{
+    await scope(db,alphaTenant,id)
+    assert.equal((await db.query('DELETE FROM store_archive WHERE store_id=$1',[id])).rowCount,0)
+  })
+  const restore={...input,action:'restore',revision:deleted.revision,reason:'誤操作の取り消し'}
+  expect(await post(path,master,restore,idempotency()),401)
+  expect(await post(path,platform,restore,idempotency()),200)
+  expect(await post(path,platform,input,idempotency()),409)
+  const restored=(await team()).stores.find(s=>s.id===id)
+  assert.equal(restored.stopped,true)
+  assert.equal(restored.auto_enabled,false)
+  assert.equal((await pool.query('SELECT 1 FROM channel_route WHERE id=$1',[channel])).rowCount,1)
+  await tx(pool,async db=>{
+    await scope(db,alphaTenant,id)
+    const {rows}=await db.query(`SELECT operation,reason,details FROM audit WHERE store_id=$1
+      AND operation IN ('store.delete','store.restore') ORDER BY id`,[id])
+    assert.deepEqual(rows.map(r=>r.reason),[input.reason,restore.reason])
+    assert.ok(rows.every(r=>r.details.platform_staff_id))
+    assert.equal((await db.query('SELECT status FROM interview_booking WHERE id=$1',[booking])).rows[0].status,'cancelled')
+  })
+})
+
+
 test('マスターでない代理店スタッフと非代理店の管理者はマスター管理を使えない', async () => {
   expect(await request('/session', { cookie: staff }), 200)
   expect(await request('/agency-master', { cookie: staff }), 403)

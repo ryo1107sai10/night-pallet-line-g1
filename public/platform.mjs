@@ -296,6 +296,93 @@ function recoveryActions(item,member,state){
   item.append(controls,panel,feedback)
   update()
 }
+function storeIdentity(store){
+  const detail=element('div',null,'store-identity')
+  const accounts=(store.connections??[]).map(c=>c.label+(c.basic_id?'（'+c.basic_id+'）':'')).join('、')
+  detail.append(element('strong',store.name),
+    element('small',[store.address,'店舗ID末尾 '+store.id.slice(-8)].filter(Boolean).join(' ・ '),'muted'),
+    element('small',accounts?'公式LINE　'+accounts:'公式LINE未接続','muted'))
+  if(store.deleted_at)detail.append(element('small',new Date(store.deleted_at).toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})+' 削除','muted'))
+  else if(store.auto_enabled&&!store.stopped)detail.append(element('strong','自動配信 ON','status'))
+  return detail
+}
+function confirmStoreChange(company,store,restore){
+  if(company.id!==selectedId)return
+  const dialog=element('dialog',null,'store-confirm'),title=element('h2',restore?'店舗を復元しますか？':'店舗を削除しますか？')
+  title.id='store-change-title'
+  dialog.setAttribute('aria-labelledby',title.id)
+  const instructions=restore
+    ?'店舗を一覧に戻します。配信は停止したままです。取り消した配信や古い予約リンクは復活しません。'
+    :'契約店舗の一覧から外し、配信と予約受付を停止します。送信待ちの配信と発行済みの予約リンクは取り消されます。終了前の予約がある店舗は削除できません。'
+  dialog.append(title,element('p',company.legal_name+'（法人ID '+company.slug+'）'),storeIdentity(store),
+    element('p',instructions),element('p',restore?'設定を確認してから、必要に応じて停止を解除し、自動配信をオンにしてください。':
+      '「削除済み店舗」から復元できます。公式LINE・Googleカレンダー自体は残り、連携先と履歴も保持します。同じ公式LINEを別店舗で使う場合は、先に連携を解除してください。','muted'))
+  const name=element('input'),reason=element('input')
+  name.autocomplete='off';name.maxLength=100;reason.maxLength=200
+  const nameLabel=element('label','確認のため店舗名「'+store.name+'」を入力')
+  nameLabel.append(name)
+  const reasonLabel=element('label',restore?'復元する理由':'削除する理由')
+  reason.placeholder=restore?'例　操作を取り消すため':'例　テスト終了のため'
+  reasonLabel.append(reason)
+  const tools=element('div',null,'actions'),feedback=element('p',null,'error')
+  feedback.setAttribute('role','alert')
+  let busy=false,attempt
+  const cancel=button('キャンセル',()=>dialog.close())
+  const submit=button(restore?'復元を確定':'削除を確定',async()=>{
+    if(busy||!valid()||selectedId!==company.id)return
+    busy=true;submit.disabled=cancel.disabled=true;feedback.textContent=''
+    name.disabled=reason.disabled=true
+    const data={action:restore?'restore':'delete',name:name.value.trim(),revision:store.revision,connections:store.connections.map(c=>c.id),reason:reason.value.trim()}
+    if(attempt?.reason!==data.reason)attempt={reason:data.reason,key:crypto.randomUUID()}
+    try{
+      await platformApi('/agencies/'+company.id+'/stores/'+store.id+'/archive','POST',data,attempt.key)
+    }catch(error){
+      busy=false;name.disabled=reason.disabled=cancel.disabled=false
+      update();feedback.textContent=error.message;return
+    }
+    dialog.close()
+    const message=store.name+(restore?' を復元しました。配信は停止中です。':' を削除しました。「削除済み店舗」から復元できます。')
+    try{
+      await Promise.all([reloadTenants(),loadProgress(),health?.reload()])
+      if(selectedId!==company.id)return
+      const note=element('p',message,'store-feedback')
+      note.setAttribute('role','status');note.tabIndex=-1
+      directoryDetail.querySelector('h3')?.after(note)
+      note.focus()
+    }catch{report(new Error(message+'「一覧を更新」を押してください。'))}
+  },restore?'primary':'danger')
+  const valid=()=>name.value.trim()===store.name&&reason.value.trim().length>0
+  const update=()=>{submit.disabled=busy||!valid();feedback.textContent=name.value&&name.value.trim()!==store.name?'店舗名が一致しません。':''}
+  name.oninput=reason.oninput=update;update()
+  tools.append(cancel,submit)
+  dialog.append(nameLabel,reasonLabel,feedback,tools)
+  dialog.oncancel=e=>{if(busy)e.preventDefault()}
+  dialog.onclose=()=>dialog.remove()
+  document.body.append(dialog)
+  dialog.showModal()
+}
+function renderStores(root,state){
+  const {company,stores,deleted_stores:deleted=[]}=state
+  const list=element('ul',null,'onboarding-list')
+  for(const store of stores){
+    const row=element('li',null,'record store-row'),actions=element('div',null,'actions')
+    actions.append(button('店舗管理を開く',async()=>{try{await enterTenant(company.id,store.id)}catch(e){report(e)}}))
+    if(store.revision&&store.connections)actions.append(button('店舗を削除',()=>confirmStoreChange(company,store,false),'secondary store-remove'))
+    row.append(storeIdentity(store),actions);list.append(row)
+  }
+  if(!stores.length)list.append(element('li','契約店舗は未登録です。マスターが登録後に追加できます。','muted'))
+  root.append(list)
+  if(deleted.length){
+    const trash=element('details',null,'store-trash'),removed=element('ul',null,'onboarding-list')
+    trash.append(element('summary','削除済み店舗（'+deleted.length+'）'),removed)
+    for(const store of deleted){
+      const row=element('li',null,'record store-row')
+      row.append(storeIdentity(store),button('店舗を復元',()=>confirmStoreChange(company,store,true)))
+      removed.append(row)
+    }
+    root.append(trash)
+  }
+}
 function renderTeam(state){
   const id=state.company.id,root=directoryDetail
   const result=element('div',null,'record stack');result.hidden=true
@@ -303,12 +390,8 @@ function renderTeam(state){
   heading.append(element('strong',state.company.legal_name),element('span','法人ID '+state.company.slug,'muted'),
     element('span','全店舗管理 '+state.master_count+'/'+state.master_limit+'名','status'))
   root.replaceChildren(element('h2','代理店別の店舗・担当者管理'),heading,element('h3','契約店舗（'+state.stores.length+'）'))
-  const storeList=element('ul',null,'onboarding-list')
-  for(const store of state.stores){
-    const row=element('li',null,'record');row.append(element('strong',store.name),button('店舗管理を開く',async()=>{try{await enterTenant(id,store.id)}catch(e){report(e)}}));storeList.append(row)
-  }
-  if(!state.stores.length)storeList.append(element('li','契約店舗は未登録です。マスターが登録後に追加できます。','muted'))
-  root.append(storeList,button('契約店舗の管理を開く',async()=>{try{await enterTenant(id)}catch(e){report(e)}},'primary'),element('h3','担当者・招待の状況'))
+  renderStores(root,state)
+  root.append(button('契約店舗の管理を開く',async()=>{try{await enterTenant(id)}catch(e){report(e)}},'primary'),element('h3','担当者・招待の状況'))
   if(state.company.agency){
     const help=element('div',null,'recovery-help')
     help.id='master-password-help'
