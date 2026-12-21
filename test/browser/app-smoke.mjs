@@ -331,21 +331,62 @@ try{
        return '個別招待から6桁コードなしで本人登録成功'
      })
    }finally{await inviteCtx.close()}
-   // Exercise the destructive action on the disposable fixture only, after
-   // all other browser checks have finished.
-   if(engine===webkit){
+   // Both layouts validate and cancel. Only the last browser disconnects
+   // the disposable fixture so the other checks can still use it.
+   {
      const resetCtx=await context(platformCookie)
      try{
        await check(resetCtx,'北村 LINE連携解除・初期化',scope+'/master/'+q,async p=>{
          const panel=p.locator('#line-reset')
+         const reason=panel.locator('input[name=reason]')
+         const confirmation=panel.locator('input[name=confirmation]')
+         const hint=panel.locator('#line-reset-hint')
+         const submit=panel.getByRole('button',{name:'連携解除・初期化を確定'})
+         let requests=0,dialogs=0
+         p.on('request',r=>{if(r.method()==='POST' && r.url().endsWith('/reset'))requests++})
          await p.getByRole('button',{name:'公式LINEの接続を解除する',exact:true}).click()
          assert.equal(await panel.evaluate(el=>el.open),true)
          assert.equal(await p.locator('#line-account-picker').inputValue(),fixtureChannel.id)
-         await panel.locator('input[name=reason]').fill('ブラウザー検証')
-         await panel.locator('input[name=confirmation]').fill('連携解除')
+         assert.equal(await submit.isDisabled(),true)
+         assert.equal(await submit.evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(229, 231, 235)')
+         await confirmation.fill('連携解除')
+         for(const invalid of ['','　 ','あ'.repeat(201)]){
+           await reason.fill(invalid)
+           assert.equal(await submit.isDisabled(),true)
+           assert.match(await hint.textContent(),/解除する理由/)
+         }
+         await reason.fill('ブラウザー検証')
+         assert.equal(await submit.isEnabled(),true)
+         for(const typo of ['連携解','連携解除 ','連係解除']){
+           await confirmation.fill(typo)
+           assert.equal(await submit.isDisabled(),true)
+           assert.equal(await confirmation.getAttribute('aria-invalid'),'true')
+           assert.equal(await hint.isVisible(),true)
+           assert.equal(await hint.evaluate(h=>getComputedStyle(h).color),'rgb(171, 32, 48)')
+           assert.match(await hint.textContent(),/「連携解除」/)
+         }
+         assert.match(await hint.textContent(),/2文字目は「携」/)
+         assert.equal(await confirmation.getAttribute('aria-describedby'),'line-reset-hint')
+         await confirmation.press('Enter')
+         assert.equal(requests,0)
+         await confirmation.dispatchEvent('compositionstart')
+         await confirmation.fill('連携解除')
+         assert.equal(await submit.isDisabled(),true)
+         await confirmation.dispatchEvent('compositionend')
+         assert.equal(await submit.isEnabled(),true)
+         assert.equal(await confirmation.getAttribute('aria-invalid'),'false')
+         assert.equal(await submit.evaluate(b=>getComputedStyle(b).backgroundColor),'rgb(148, 46, 60)')
+         p.once('dialog',dialog=>{dialogs++;return dialog.dismiss()})
+         await submit.click()
+         await panel.getByText('連携解除をキャンセルしました。').waitFor()
+         assert.equal(dialogs,1)
+         assert.equal(requests,0)
+         assert.equal(await submit.isEnabled(),true)
+         if(engine!==webkit)return '誤字と理由の検証・変換中・取消で送信なし'
          p.once('dialog',dialog=>dialog.accept())
-         await panel.getByRole('button',{name:'連携解除・初期化を確定'}).click()
+         await submit.click()
          await p.getByText('この店舗に公式アカウントが登録されていません。',{exact:true}).waitFor()
+         assert.equal(requests,1)
          assert.equal(await p.locator('#line-reset').count(),0)
          await p.getByText('解除済みの公式LINE（履歴）',{exact:true}).click()
          await p.getByText('検証LINE · @fixture',{exact:false}).waitFor({state:'visible'})

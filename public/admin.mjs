@@ -425,21 +425,87 @@ function disconnectShortcut(connection) {
   return area
 }
 
+function lineResetForm(base, store, connection) {
+  const form=el('form')
+  const reasonField=field('解除する理由','reason')
+  const confirmationField=field('確認のため「連携解除」と入力','confirmation')
+  const reason=reasonField.querySelector('input')
+  const confirmation=confirmationField.querySelector('input')
+  confirmation.autocomplete='off'
+  const hint=el('p',null,'reset-hint')
+  hint.id='line-reset-hint'
+  hint.setAttribute('role','status')
+  confirmation.setAttribute('aria-describedby',hint.id)
+  const submit=el('button','連携解除・初期化を確定','danger')
+  submit.type='submit'
+  const result=el('p',null,'reset-result')
+  result.setAttribute('role','status')
+  form.append(reasonField,confirmationField,hint,submit,result)
+
+  let locked=false
+  let composing=false
+  function validate() {
+    const value=confirmation.value
+    const mismatch=value!=='' && value!=='連携解除' && !composing
+    const length=reason.value.trim().length
+    const reasonValid=length>0 && length<=200
+    confirmation.setAttribute('aria-invalid',String(mismatch))
+    submit.disabled=locked || composing || !reasonValid || value!=='連携解除'
+    hint.classList.toggle('error',mismatch || (!composing && value==='連携解除' && !reasonValid))
+    if(locked)hint.textContent=''
+    else if(composing || !value)hint.textContent='解除する理由と「連携解除」の4文字を入力すると、確定ボタンを押せます。'
+    else if(mismatch)hint.textContent=value==='連係解除'
+      ? '2文字目は「携」です。「連携解除」と入力してください。'
+      : '入力が一致しません。空白を入れずに「連携解除」と入力してください。'
+    else if(!reasonValid)hint.textContent='解除する理由を1〜200文字で入力してください。'
+    else hint.textContent='入力が一致しました。次に対象の店舗と公式LINEを確認します。'
+  }
+  form.addEventListener('compositionstart',()=>{composing=true;validate()})
+  form.addEventListener('compositionend',()=>{composing=false;validate()})
+  form.oninput=()=>{if(!locked)result.textContent='';validate()}
+  form.onchange=validate
+  validate()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    validate()
+    if(submit.disabled)return
+    result.classList.remove('error')
+    if(!confirm(store.name+' の '+connection.label+' を連携解除します。よろしいですか？')){
+      result.textContent='連携解除をキャンセルしました。'
+      return
+    }
+    locked=true
+    reason.readOnly=confirmation.readOnly=true
+    validate()
+    result.textContent='連携を解除しています…'
+    let disconnected=false
+    try{
+      const response=await api(base+'/connections/'+connection.id+'/reset','POST',
+        {revision:connection.revision,reason:reason.value,confirmation:confirmation.value})
+      disconnected=true
+      channelId=undefined
+      await refresh()
+      location.hash='#line-register'
+      feedback('連携を解除しました。初回接続から登録できます。'+(response.in_flight?'既に送信処理中のメッセージは取り消せない場合があります。':''))
+    }catch(error){
+      locked=disconnected || !!error.unknownResult
+      reason.readOnly=confirmation.readOnly=locked
+      validate()
+      result.classList.add('error')
+      result.textContent=disconnected ? '連携は解除済みです。画面を再読み込みしてください。'
+        : error.message+(locked?' 画面を再読み込みして、接続状況を確認してください。':'')
+      if(!form.isConnected)feedback(result.textContent,true)
+    }
+  }
+  return form
+}
+
 function lineResetPanel(base, store, connection) {
   const reset = details('公式LINEの連携を解除・初期化',
     el('p','北村さん専用。対象：'+store.name+' ／ '+connection.label+(connection.basic_id?' ('+connection.basic_id+')':''),'muted'),
     el('p','このLINEの自動配信、旧Webhook、旧予約リンク、新規予約受付を停止します。店舗情報・確定済みの面談・履歴・Googleカレンダー設定は残します。LINE公式アカウント自体は削除しません。以前の予約リンクでは変更・取消もできなくなるため、予約済みのお客様には店舗から案内してください。'),
     el('p','連携情報と接続テストを初期化します。再連携する際は公式LINEの接続情報を新しく登録し、Webhook URLを変更して接続テストを行ってください。送信処理中のメッセージは取り消せない場合があります。','muted'),
-    formOf([field('解除する理由','reason'),field('確認のため「連携解除」と入力','confirmation')],
-      '連携解除・初期化を確定',async data=>{
-        if(data.confirmation!=='連携解除')throw new Error('確認欄に「連携解除」と入力してください。')
-        if(!confirm(store.name+' の '+connection.label+' を連携解除します。よろしいですか？'))return
-        const result=await api(base+'/connections/'+connection.id+'/reset','POST',{revision:connection.revision,reason:data.reason,confirmation:data.confirmation})
-        channelId=undefined
-        await refresh()
-        location.hash='#line-register'
-        feedback('連携を解除しました。初回接続から登録できます。'+(result.in_flight?'既に送信処理中のメッセージは取り消せない場合があります。':''))
-      },'danger'))
+    lineResetForm(base,store,connection))
   reset.id='line-reset'
   return reset
 }

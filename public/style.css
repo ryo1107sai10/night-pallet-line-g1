@@ -126,6 +126,12 @@ button.line-disconnect-button{min-height:48px;padding:12px 20px;background:#9a30
 button.line-disconnect-button:hover,button.line-disconnect-button:focus-visible{background:#762432;border-color:#762432}
 .line-disconnect-action small{color:#70414a;line-height:1.5}
 #line-reset{scroll-margin-top:20px}
+#line-reset button:disabled{opacity:1;color:#51555d;background:#e5e7eb;border-color:#c5c9d0;cursor:not-allowed}
+#line-reset .reset-hint{margin:-6px 0 14px;color:#455878;font-size:.9rem}
+#line-reset .reset-result{margin:10px 0 0}
+#line-reset .reset-result:empty{margin:0}
+#line-reset .error{color:#ab2030;font-weight:600}
+#line-reset input[aria-invalid=true]{border-color:#ab2030;background:#fff6f6}
 @media(max-width:700px){.line-disconnect-action{align-items:stretch}.line-disconnect-action button{width:100%;white-space:normal}}
 
 .hours-editor .time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
