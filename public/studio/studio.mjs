@@ -1,8 +1,10 @@
+import {ruleEditor,questionId,describeRules} from './intake-editor.mjs'
+import {ruleIssues,tagReferences} from './intake-rules.mjs'
 import {pendingTrigger,reminderDraft,comparePublished,branchSummary,fixedLinks,safeReminder,messageTiming,remapLinks} from './guidance.mjs'
-import {openPractice} from './practice-view.mjs?v=questions-20261221'
-import {renderMap,collisionPanel,progress} from './guide-view.mjs?v=questions-20261221'
+import {openPractice} from './practice-view.mjs?v=routes-20261221'
+import {renderMap,collisionPanel,progress} from './guide-view.mjs?v=routes-20261221'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
-import {intakeTemplate,intakePlan,intakeConsent,questionError,maxExtraQuestions,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=questions-20261221'
+import {intakeTemplate,intakePlan,intakeConsent,questionError,maxExtraQuestions,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=routes-20261221'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,isAgeCondition,validAgeThreshold,timelineActions} from './engine.mjs'
 import {reorderGroups,reorderStep,adjacentMove} from './step-order.mjs'
@@ -1647,10 +1649,15 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
   const leaveWarning=e=>{if(changed||writing){e.preventDefault();e.returnValue=''}}
   addEventListener('beforeunload',leaveWarning)
   modal.addEventListener('close',()=>{clearTimeout(scheduled);removeEventListener('beforeunload',leaveWarning)},{once:true})
+  function routingError(settings){
+    return ruleIssues(settings)[0]??(tagReferences(settings).some(k=>!applicantCatalog.enabled||!applicantCatalog.definitions.some(t=>t.active&&t.tag_key===k))?'詳細設定から有効な採用タグを選び直してください。':'')
+  }
   function queueDraft(){
     clearTimeout(scheduled)
     if(!changed||pending||writing||!autosave)return
     if(draft.questions?.some(q=>questionError(q.text))){notice.textContent='未入力の追加質問があります。質問文を入力するか、削除してください。';return}
+    const problem=routingError(draft)
+    if(problem){notice.textContent=problem;return}
     notice.textContent='自動保存待ち（下書きのみ）'
     scheduled=setTimeout(()=>persistDraft().catch(()=>{}),1500)
   }
@@ -1659,7 +1666,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     if(writing)await writing
     if(pending||!modal.open||(!changed&&record.revision))return
     const settings=structuredClone(draft),target=channel,rev=record.revision
-    const questionIssue=settings.questions?.map(q=>questionError(q.text)).find(Boolean)
+    const questionIssue=settings.questions?.map(q=>questionError(q.text)).find(Boolean)||routingError(settings)
     if(questionIssue){notice.textContent=questionIssue;throw Error(questionIssue)}
     if(settings.ageGate&&(!validIntakeAgeGate(settings.ageGate)||!settings.ageGate.holdMessage.trim())){
       notice.textContent='年齢条件と案内文を確認してください。未保存です。'
@@ -1685,11 +1692,15 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
   }
   async function finishDraft(){
     if(pending)return false
-    const invalid=box.querySelector('.extra-error:not(:empty)')
+    const invalid=box.querySelector('.extra-card .extra-error:not(:empty)')
     if(invalid){
-      invalid.closest('.extra-card').querySelector('input').focus()
+      invalid.closest('.extra-card')?.querySelector('input')?.focus()
       invalid.scrollIntoView({block:'center'})
       return false
+    }
+    if(changed&&routingError(draft)){
+      if(!confirm(routingError(draft)+' 未保存の変更を破棄して閉じますか？'))return false
+      changed=false;return true
     }
     try{
       if(writing)await writing
@@ -1713,8 +1724,18 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     let separate='',tested=false
     const fields=node('div',null,'intake-fields'),preview=node('section',null,'intake-preview'),actions=node('div',null,'intake-actions')
     const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（自由入力）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
-    const mark=()=>{undo=null;changed=true;tested=false;refresh();queueDraft()}
+    const mark=()=>{undo=null;changed=true;tested=false;editor.querySelector('.route-tests > div')?.replaceChildren();refresh();queueDraft()}
     const questions=draft.questions??[]
+    for(const q of questions)q.id??=questionId()
+    const editRoute=id=>{editorMode='basic';draw(questions.find(q=>q.id===id))}
+    const practiceNow=example=>practiceLine(channel,{intake:draft,editRoute,example,person:{tags:example?.tags??[]},refollow:editorMode==='refollow',caption:'編集中 · 基本の型'})
+    const ruleUI=ruleEditor({node,field,button,tags:applicantTagOptions,draft,mark,record,practice:practiceNow,
+      redraw:item=>{changed=true;draw(item)},
+      restore:settings=>{
+        if(pending||writing||!confirm('現在の下書きをこの版に戻しますか？公開中の配信は変わりません。'))return
+        undo=structuredClone(draft);draft=structuredClone(settings);changed=true;draw()
+        notice.textContent='この版を下書きに戻しました。内容を確認してからテストしてください。'
+      }})
     const slots=steps.slice(0,-1).map(([key])=>key)
     const captions={
       greeting:'応募に同意した後、名前の前に聞きます。',
@@ -1738,7 +1759,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       const addAt=index=>{
         const b=button('＋ 質問を追加',()=>{
           if(questions.length>=maxExtraQuestions)return
-          const fresh={after:key,text:''}
+          const fresh={after:key,text:'',id:questionId()}
           const list=slots.flatMap(slot=>{
             const part=questions.filter(q=>q.after===slot)
             if(slot===key)part.splice(index,0,fresh)
@@ -1754,7 +1775,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       addAt(0)
       items.forEach((item,index)=>{
         const card=node('div',null,'extra-card')
-        const label='追加質問 '+(key==='confirm'?'（任意）':'（回答必須）')
+        const label=item.mode==='message'?'案内文（回答不要）':'追加質問 '+(key==='confirm'?'（任意）':'（回答必須）')
         const hint=node('small',captions[key],'extra-hint')
         const error=node('small',questionError(item.text),'extra-error')
         const input=field(label,item.text,v=>{
@@ -1775,7 +1796,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
         if(index>0)tools.append(button('↑ 上へ',()=>swap(-1)))
         if(index+1<items.length)tools.append(button('↓ 下へ',()=>swap(1)))
         tools.append(remove)
-        card.append(input,error,hint,tools)
+        card.append(input,error,hint);ruleUI.question(item,card);card.append(tools)
         group.append(card)
         addAt(index+1)
       })
@@ -1819,6 +1840,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       }
       fields.append(field('よくある質問のURL（任意）',draft.faqUrl,v=>{draft.faqUrl=v;mark()},{event:'input',attributes:{placeholder:'https://…',type:'url'}}),field('お店の地図URL（任意）',draft.mapUrl,v=>{draft.mapUrl=v;mark()},{event:'input',attributes:{placeholder:'https://…',type:'url'}}),field('3時間前リマインドとOK確認を使う',draft.reminder3h,v=>{draft.reminder3h=v;mark()},{type:'checkbox'}))
     }
+    if(!isReturn)fields.append(ruleUI.faqPanel(),ruleUI.report())
     fields.append(node('p','予約日時：{{booking}} ／ 店舗名：{{store}} ／ 回答した名前：{{name}}（回答後の文面だけ）。予約URLは自動発行されます。','field-hint'),node('p','応募の同意と通知希望の確認は共通です。配信停止の意思・店長対応は尊重します。','field-hint'))
     const status=node('div',null,'intake-status'),diff=node('div')
     function refreshChanges(){
@@ -1835,7 +1857,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
         diff.append(node('h3',title+'の変更'),pair)
       }
 
-      const describe=cfg=>steps.flatMap(([key,title])=>(cfg.questions??[]).filter(q=>q.after===key).map(q=>title+' の後　'+q.text)).join('\n')||'なし'
+      const describe=cfg=>steps.flatMap(([key,title])=>(cfg.questions??[]).filter(q=>q.after===key).map(q=>title+' の後　'+describeRules(q))).concat((cfg.faqs??[]).map(f=>f.keys.join('・')+' → '+f.reply)).join('\n')||'なし'
       if(describe(record.live)!==describe(draft)){
         const pair=node('div',null,'guide-pair')
         for(const [label,settings] of [['公開中',record.live],['今回の下書き',draft]]){
@@ -1848,6 +1870,10 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     const test=button('模擬テストで確認する',()=>{
       if(changed||!record.revision)throw Error('先に下書きを保存してください。')
       tested=true;refreshButtons()
+      if(questions.some(q=>q.routes?.length)||draft.faqs?.length){
+        const checks=editor.querySelector('.route-tests');checks.querySelector('button').click()
+        checks.scrollIntoView({block:'center'});return
+      }
       preview.scrollIntoView({block:'start'})
     })
     const proof=node('p',store.name+' ／ '+available.find(c=>c.id===channel)?.label+'　公開後は新しい応募者にこの内容を使用します。','field-hint')
@@ -1856,9 +1882,9 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       if(pending||writing||changed||!tested||!record.revision)return
       if(warnings.length&&!separate.trim())throw Error('別々に送る理由を入力してください。')
       pending=true;refreshButtons();try{if(demo){
-        record={...record,active:true,live:structuredClone(draft),stopped:false,live_revision:record.revision,revision:record.revision+1}
+        record={...record,history:[{revision:record.revision,settings:structuredClone(draft),published_at:Date.now()},...record.history??[]].slice(0,12),active:true,live:structuredClone(draft),stopped:false,live_revision:record.revision,revision:record.revision+1}
         storeDemoIntake(targetStore,channel,record)
-      }else record=await api(path+'/action','POST',{channel,revision:record.revision,action:'publish',protectExisting:true,reason:separate.trim()||undefined})
+      }else record=await api(path+'/action','POST',{channel,revision:record.revision,action:'publish',pinRuns:true,protectExisting:true,reason:separate.trim()||undefined})
       changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw()
       notice.textContent=demo?'模擬公開が完了しました。実際の送信はありません。':'公開が完了しました。対象の応募者に設定した条件で配信します。'
       notice.scrollIntoView({block:'start'})
@@ -1867,7 +1893,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     const reset=button('標準文面に戻す',()=>{undo=structuredClone(draft);if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(questions.length)draft.questions=questions;if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;draw();queueDraft()})
     if(undo)actions.append(button('元に戻す',()=>{draft=undo;undo=null;changed=true;draw();queueDraft()}))
     const practice=button('模擬LINEで体験する',()=>practiceLine(channel,{
-      intake:draft,refollow:isReturn,caption:isReturn?'編集中 · ブロック解除':'編集中 · 基本の型'
+      intake:draft,editRoute,refollow:isReturn,caption:isReturn?'編集中 · ブロック解除':'編集中 · 基本の型'
     }),'practice-start')
     actions.append(practice,reset,save,test,publish);if(record.active&&!demo)actions.append(stop)
     if(warnings.length){
@@ -1881,11 +1907,11 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
         if(pending&&!control.disabled){control.dataset.pending='true';control.disabled=true}
         if(!pending&&control.dataset.pending){delete control.dataset.pending;control.disabled=false}
       }
-      const issue=questions.map(q=>questionError(q.text)).find(Boolean)
+      const issue=questions.map(q=>questionError(q.text)).find(Boolean)||routingError(draft)
       practice.disabled=!!issue||pending
       save.disabled=!!issue||!!writing||pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());const done=record.active&&!changed&&record.live_revision+1===record.revision
-      test.disabled=!!writing||pending||changed||!record.revision||done
-      publish.disabled=!!writing||pending||changed||!tested||!record.revision||done||(!demo&&!!record.readiness.length)
+      test.disabled=!!issue||!!writing||pending||changed||!record.revision||done
+      publish.disabled=!!issue||!!writing||pending||changed||!tested||!record.revision||done||(!demo&&!!record.readiness.length)
       stage.replaceChildren(progress(done?4:changed||!record.revision?1:tested?3:2))
       actionHint.textContent=issue?'未保存　'+issue:done?'公開中です。編集すると新しい下書きになります。':changed||!record.revision?'次は「店舗の下書きに保存」。保存しても配信されません。':!tested?'次は「模擬テストで確認する」。実際のLINEには送りません。':'対象店舗と通知内容を確認し、公開してください。'
       stop.disabled=!!writing||pending||!record.active;picker.querySelector('select').disabled=pending||!!writing}
@@ -1896,10 +1922,13 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       bubble('店舗',intakeVariable(messages.greeting,example));bubble('応募者','応募する',true);bubble('店舗',intakeConsent(draft));bubble('応募者','通知ありで応募',true)
       if(draft.ageGate)preview.append(field('プレビュー用の年齢',previewAge,v=>{previewAge=v;refresh()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))
       const plan=intakePlan(draft)
+      if(questions.some(q=>q.routes?.length)||draft.faqs?.length)preview.append(node('p','以下は質問の一覧です。選んだ経路の会話は「模擬LINEで体験する」で確認できます。','field-hint'))
       for(const item of plan.filter(q=>q.after!=='confirm')){
         const body=questionPrompt(item,plan,messages,example)
         bubble('店舗',item.key==='age'?intakeAgeQuestion(body)+'\n'+intakeFreeAgeHint:body||'（質問文を入力）')
-        bubble('応募者',({name:example.name,station:'サンプル駅',age:String(previewAge)+'さいです！'})[item.key]??'（回答例）',true)
+        if(item.mode==='message')continue
+        if(item.routes?.length)preview.append(node('p',item.routes.map(r=>r.label+' → '+(r.reply||r.ask||'指定の動作')).join(' ／ '),'field-hint'))
+        bubble('応募者',({name:example.name,station:'サンプル駅',age:String(previewAge)+'さいです！'})[item.key]??item.choices?.join(' ／ ')??'（回答例）',true)
         if(item.key==='age'&&draft.ageGate){
           const passed=matchesIntakeAgeGate(draft.ageGate,previewAge)
           preview.append(node('p',intakeAgeLabel(draft.ageGate)+'：面談案内 ／ 条件外・未確認：担当者確認','field-hint'))
@@ -1911,7 +1940,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       const post=plan.filter(q=>q.after==='confirm')
       if(post.length){
         bubble('応募者',postQuestionStart,true)
-        for(const q of post){bubble('店舗',q.text||'（質問文を入力）');bubble('応募者','（回答例）',true)}
+        for(const q of post){bubble('店舗',q.text||'（質問文を入力）');if(q.mode!=='message')bubble('応募者',q.choices?.join(' ／ ')||'（回答例）',true)}
         bubble('店舗',postQuestionDone)
       }
       if(draft.reminder3h){bubble('3時間前',intakeVariable(draft.reminder,example)+'\n［OK］');bubble('応募者','OK',true)}
@@ -1919,7 +1948,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     }
     if(record.readiness.length){status.append(node('strong','公開前に確認する項目'));for(const issue of record.readiness)status.append(node('p',issue,'held-note'))}
     else status.append(node('p','LINE・機能・自動配信の公開条件はそろっています。','field-hint'))
-    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(stage,layout,diff,status,compare,actionHint,proof,actions);refresh()
+    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(stage,layout,ruleUI.checks(),diff,status,compare,actionHint,proof,actions);refresh()
     if(focusTarget){focusTarget.focus({preventScroll:true});focusTarget.scrollIntoView({block:'center'})}
     if(jump){
       const target=fields.querySelector('[data-basic-step="'+jump+'"] textarea')

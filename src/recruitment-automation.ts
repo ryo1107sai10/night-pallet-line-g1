@@ -250,7 +250,9 @@ async function applicantBarred(db:DB,cfg:Config,s:Location,c:Channel,run:ARun,
   const {rows:[guards]}=await db.query<{pending_stop:boolean;handoff:boolean;handling:boolean;replied:boolean}>(`SELECT
     EXISTS(SELECT 1 FROM webhook_event WHERE channel_id=$1 AND user_key=$2 AND stop_signal IS NOT NULL
       AND processed_at IS NULL AND occurred_at>=$3) AS pending_stop,
-    EXISTS(SELECT 1 FROM line_handoff WHERE channel_id=$1 AND user_key=$2 AND until_at>now()) AS handoff,
+    (EXISTS(SELECT 1 FROM line_handoff WHERE channel_id=$1 AND user_key=$2 AND until_at>now())
+      OR EXISTS(SELECT 1 FROM recruitment_intake_run a JOIN workflow_contact w ON w.channel_id=a.channel_id AND w.subject=a.applicant_key
+        WHERE a.channel_id=$1 AND w.user_key=$2 AND w.purpose='recruitment' AND a.stage='branch_review' AND a.expires_at>now())) AS handoff,
     EXISTS(SELECT 1 FROM inbox_thread x JOIN store s ON s.id=x.store_id WHERE x.channel_id=$1
       AND x.user_key=$2 AND x.purpose='recruitment' AND x.state='handling' AND s.inbox_enabled) AS handling,
     ($4::boolean AND EXISTS(SELECT 1 FROM webhook_event WHERE channel_id=$1 AND user_key=$2 AND kind='message'

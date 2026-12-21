@@ -1,7 +1,10 @@
 export type UnblockSettings={mode:'same'|'custom'|'off';greeting:string;name:string;station:string;age:string;thanks:string}
 export type QuestionSlot='greeting'|'name'|'station'|'age'|'thanks'|'confirm'
-export type IntakeQuestion={after:QuestionSlot;text:string}
-export type IntakeSettings={questions?:IntakeQuestion[];greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;ageGate?:{minAge?:number;maxAge?:number;holdMessage:string};unblock?:UnblockSettings}
+export type IntakeCondition={field:string;op:'exact'|'contains'|'prefix'|'suffix'|'alias'|'gte'|'lte'|'eq';values:string[]}
+export type IntakeRoute={label:string;join:'all'|'any';conditions:IntakeCondition[];exclude?:string[];reply?:string;ask?:string;add?:string;remove?:string;trigger?:boolean;next:string}
+export type IntakeFAQ={keys:string[];reply:string}
+export type IntakeQuestion={after:QuestionSlot;text:string;id?:string;mode?:'free'|'choice'|'both'|'message';choices?:string[];routes?:IntakeRoute[];priority?:boolean;fallback?:'retry'|'next'|'handoff'}
+export type IntakeSettings={faqs?:IntakeFAQ[];questions?:IntakeQuestion[];greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;ageGate?:{minAge?:number;maxAge?:number;holdMessage:string};unblock?:UnblockSettings}
 export const defaultAgeGate:Readonly<{maxAge:number;holdMessage:string}>
 export const intakeTemplate:Readonly<IntakeSettings>
 export function unblockSettings(settings:IntakeSettings):UnblockSettings

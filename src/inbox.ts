@@ -179,7 +179,7 @@ export async function classifyThread(db:DB,actor:Actor,store:string,id:string,da
 async function cancelIntakeForManualReply(db:DB,channel:string,userKey:string){
   await db.query(`UPDATE recruitment_intake_run r SET stage='cancelled',answers_box=NULL FROM workflow_contact c
     WHERE r.channel_id=$1 AND c.channel_id=r.channel_id AND c.subject=r.applicant_key AND c.purpose='recruitment'
-      AND c.user_key=$2 AND r.stage NOT IN ('complete','cancelled')`,[channel,userKey])
+      AND c.user_key=$2 AND r.stage NOT IN ('complete','cancelled','branch_review')`,[channel,userKey])
 }
 export async function changeHandoff(db:DB,actor:Actor,store:string,use:Use,id:string,data:z.infer<typeof handoffInput>){
   if(!['admin','manager'].includes(actor.role))throw forbidden()

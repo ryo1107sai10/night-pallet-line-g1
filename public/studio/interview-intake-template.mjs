@@ -62,7 +62,7 @@ export function intakePlan(settings){
   for(const after of questionSlots){
     if(['name','station','age'].includes(after))plan.push({key:after,after,text:settings[after]})
     for(const question of settings.questions??[]){
-      if(question.after===after)plan.push({key:'extra_'+plan.length,after,text:question.text.trim()})
+      if(question.after===after)plan.push({...question,key:'extra_'+plan.length,after,text:question.text.trim()})
     }
   }
   return plan

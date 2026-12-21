@@ -459,3 +459,74 @@ test('追加質問6か所：同意→設定順の回答→リンク→任意の�
   await inbound(back,'follow');await doReply(back,'応募する');await doReply(back,'通知ありで応募')
   assert.match(latest(back).text,/お名前/)
 })
+
+test('分岐の実行・中断復帰・旧版での続行・採用タグ・担当者確認・分析',async()=>{
+  const {template}=await import('../public/studio/intake-editor.mjs')
+  const {seedApplicantTags}=await import('../dist/applicant-tags.js')
+  await read('UPDATE store SET recruitment_tags_enabled=true,recruitment_tags_enabled_at=now() WHERE id=$1',[store])
+  await tx(pool,async db=>{await scope(db,tenant,store);await seedApplicantTags(db,tenant,store)})
+  const q={...template(0),id:'q_experience',after:'name'}
+  q.routes[0].add='experienced'
+  q.routes[1].add='beginner';q.routes[1].next='common'
+  q.routes[2].next='end'
+  const settings={...intakeTemplate,questions:[q,{id:'q_notice',after:'name',mode:'message',text:'確認完了です。'}],
+    faqs:[{keys:['送迎','送り'],reply:'送迎は担当者へご相談ください。'}]}
+  const view=async()=>expect(await call(url+'/'+connection),200)
+  const save=async settings=>call(url,{method:'PUT',data:{channel:connection,revision:(await view()).revision,settings}})
+  const publish=async settings=>{
+    const draft=expect(await save(settings),200)
+    return expect(await call(url+'/action',{method:'POST',data:{channel:connection,action:'publish',reason:'検証',revision:draft.revision,pinRuns:true,protectExisting:true}}),200)
+  }
+  const bad=structuredClone(settings);bad.questions[0].routes[0].next='q_experience'
+  expect(await save(bad),422)
+  bad.questions[0].routes[0].next='next';bad.questions[0].routes[0].add='not_a_tag'
+  expect(await save(bad),422)
+  const live=await publish(settings)
+  const message=(w,t)=>inbound(w,'message',t)
+  const start=async()=>{
+    const w='U'+randomBytes(16).toString('hex')
+    await inbound(w,'follow')
+    for(const t of ['応募する','通知ありで応募','仮のお名前'])await message(w,t)
+    assert.deepEqual(latest(w).quickReply.items.map(x=>x.action.text),q.choices)
+    return w
+  }
+  const experienced=await start(),beginner=await start(),review=await start(),ended=await start(),manual=await start()
+  await message(experienced,'送りはありますか？')
+  assert.match(latest(experienced).text,/送迎は担当者へ[\s\S]+経験はありますか/)
+  await message(experienced,'ガルバで働いてました')
+  assert.match(latest(experienced).text,/業種/)
+  await message(review,'わからない');await message(review,'どちらかな')
+  await message(manual,'相談したい')
+  const waiting=expect(await call(url+'/age-reviews'),200).filter(x=>x.review)
+  assert.equal(waiting.length,2)
+  for(const w of [manual,review])assert.match(latest(w).text,/担当者/)
+  await message(ended,'体入だけ')
+  const count=sent(ended).length
+  await message(ended,'続き');assert.equal(sent(ended).length,count)
+  await publish({...intakeTemplate,station:'変更した駅の質問'})
+  const who=waiting.find(x=>x.review.includes('2回'))
+  expect(await call(url+'/age-reviews/'+who.id+'/resume',{method:'POST',data:{revision:who.revision}}),200)
+  await worker()
+  assert.equal(latest(review).text,q.text)
+  await message(beginner,'初めてです！')
+  assert.match(latest(beginner).text,/初めての方には/)
+  assert.doesNotMatch(latest(beginner).text,/確認完了/)
+  await message(experienced,'架空業種')
+  assert.match(latest(experienced).text,/確認完了です。[\s\S]+最寄駅/)
+  await message(experienced,'架空駅');await message(experienced,'２５さい')
+  assert.match(latest(experienced).text,/\/reserve\//)
+  const subject=keyed(cfg,'interview:'+connection+':'+experienced)
+  const answer=(await read('SELECT id,answers_box FROM workflow_response WHERE channel_id=$1 AND subject=$2',[connection,subject])).rows[0]
+  const data=unseal(cfg,'form-response:'+answer.id,answer.answers_box)
+  assert.match(data,/架空業種/);assert.doesNotMatch(data,/送迎|確認完了/)
+  const tags=await read("SELECT tag_key FROM applicant_tag_assignment a JOIN applicant_tag_subject s ON s.id=a.subject_id WHERE s.applicant_key=$1 AND a.active",[subject])
+  assert(tags.rows.some(x=>x.tag_key==='experienced'))
+  const record=await view()
+  assert(record.history.some(x=>x.revision===live.live_revision))
+  assert(record.metrics.some(x=>x.revision===live.live_revision&&x.route===0&&x.applied===1&&x.visitors===1))
+  assert(!JSON.stringify(record.metrics).includes(subject))
+  const fresh='U'+randomBytes(16).toString('hex')
+  await inbound(fresh,'follow')
+  for(const text of ['応募する','通知ありで応募','テスト'])await message(fresh,text)
+  assert.equal(latest(fresh).text,'変更した駅の質問')
+})

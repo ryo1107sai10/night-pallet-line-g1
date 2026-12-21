@@ -91,8 +91,10 @@ export function renderMap(root,{store,channel,channels,flows,intake,button,field
     const line=(key,title,detail,mode='basic')=>{
       const extras=cfg=>(cfg.questions??[]).filter(q=>(key==='age'&&q.after!=='confirm')||(key==='confirm'&&q.after==='confirm'))
       const count=extras(a??d).length
-      if(count)detail+=' ／ 追加質問 '+count+'問'
-      const changed=a&&(JSON.stringify(extras(a))!==JSON.stringify(extras(d))||(JSON.stringify(a[key])!==JSON.stringify(d[key])||key==='age'&&(a.name!==d.name||a.station!==d.station)||key==='confirm'&&(a.faqUrl!==d.faqUrl||a.mapUrl!==d.mapUrl)||key==='reminder'&&a.reminder3h!==d.reminder3h||key==='age'&&JSON.stringify(a.ageGate)!==JSON.stringify(d.ageGate)))
+      if(count)detail+=' ／ 追加質問・案内 '+count+'件'
+      const routes=extras(a??d).reduce((n,q)=>n+(q.routes?.length??0),0)
+      if(routes)detail+=' ／ 分岐 '+routes+'件'
+      const changed=a&&(JSON.stringify(extras(a))!==JSON.stringify(extras(d))||(JSON.stringify(a[key])!==JSON.stringify(d[key])||key==='age'&&(a.name!==d.name||a.station!==d.station)||key==='confirm'&&(a.faqUrl!==d.faqUrl||a.mapUrl!==d.mapUrl)||key==='reminder'&&a.reminder3h!==d.reminder3h||key==='age'&&(JSON.stringify(a.ageGate)!==JSON.stringify(d.ageGate)||JSON.stringify(a.faqs)!==JSON.stringify(d.faqs))))
       const status=intake.stopped?'停止中':a?(changed?'公開中・変更あり':'公開中'):intake.revision?'下書き':'未設定'
       const txt=key==='reminder'&&!(a??d).reminder3h?'3時間前の通知はオフ':detail
       row(title,txt,status,()=>openBasic(mode,key),a&&!changed?'good':'warn')

@@ -49,6 +49,8 @@ export async function migrate(pool: pg.Pool, role: string) {
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.piyomaru_settings,night.piyomaru_usage,night.piyomaru_job,night.piyomaru_knowledge TO ${role}`)
     await db.query(`GRANT SELECT,INSERT ON night.piyomaru_proof TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,DELETE ON night.piyomaru_note TO ${role}`)
+    await db.query(`GRANT SELECT,INSERT ON night.recruitment_intake_version,night.recruitment_intake_path TO ${role}`)
+    await db.query(`GRANT UPDATE(retired) ON night.recruitment_intake_version TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.recruitment_intake,night.recruitment_intake_run TO ${role}`)
     await db.query(`GRANT SELECT,INSERT,UPDATE ON night.workflow_form,night.recruitment_case,night.workflow_source TO ${role}`)
     await db.query(`GRANT UPDATE (followup_box) ON night.workflow_response TO ${role}`)

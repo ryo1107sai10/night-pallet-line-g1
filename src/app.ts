@@ -345,9 +345,10 @@ export function createApp(pool: pg.Pool, cfg: Config, line = new LineAPI(), goog
   api.use(async(req,res,next)=>{
     const large=/^\/stores\/([0-9a-f-]{36})\/scenarios(?:\/[0-9a-f-]{36})?$/i.exec(req.path)
     const media=/^\/stores\/([0-9a-f-]{36})\/scenarios\/media$/i.exec(req.path)
-    if((large&&['POST','PATCH'].includes(req.method))||(media&&req.method==='POST')){
+    const intakeBody=req.method==='PUT'?/^\/stores\/([0-9a-f-]{36})\/recruitment-intake$/i.exec(req.path):null
+    if(intakeBody||(large&&['POST','PATCH'].includes(req.method))||(media&&req.method==='POST')){
       // Authenticate before accepting larger request bodies, then apply the regular endpoint checks too.
-      await tx(pool,async db=>{const actor=await requestActor(db,req);await storeAccess(db,actor,uuid.parse((large??media)![1]),true)})
+      await tx(pool,async db=>{const actor=await requestActor(db,req);await storeAccess(db,actor,uuid.parse((intakeBody??large??media)![1]),true)})
       if(media)return next()
       return scenarioJSON(req,res,next)
     }

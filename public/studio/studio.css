@@ -501,3 +501,23 @@ dialog p{font-size:13px;margin-bottom:12px;color:#c6c7df}
 .extra-tools{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 .extra-tools button{min-height:38px;padding:6px 12px}
 @media(max-width:690px){.extra-tools button{min-height:44px}}
+
+/* Inline answer routes share the basic editor's theme and sidebar. */
+.route-editor,.route-inner,.route-tests,.route-condition,.route-options{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.route-inner,.route-condition,.route-tests{padding:12px 0}
+.route-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px}
+.route-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+.route-editor .route-btn,.route-tests .route-btn,.route-box .route-btn{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+.route-box{border:1px solid #9577ca77;background:#9471c30a;padding:0 12px;border-radius:10px;min-width:0;overflow-wrap:anywhere}
+.route-box summary{font-weight:700;color:var(--purple);padding:14px 0;cursor:pointer;line-height:1.5}
+.route-box[open]{padding-bottom:12px}
+.route-box .route-box{margin:7px 0}
+.route-condition{border-bottom:1px solid #9577ca55}
+.route-box .field,.route-editor .field,.route-editor select,.route-box select,.route-box input:not([type=checkbox]){min-width:0;max-width:100%;width:100%;box-sizing:border-box}
+.route-editor select,.route-box select,.route-box input:not([type=checkbox]){font-size:16px;min-height:44px}
+.route-box .check,.route-editor .check{white-space:normal;line-height:1.55}
+.route-check:empty{display:none}
+.route-test{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid #9577ca55;padding:8px 0}
+.route-test span,.route-tests small,.route-tests strong{overflow-wrap:anywhere;display:block}
+.route-tests>button,.route-editor>button{color:var(--purple);background:#8f65ce14;border:1px solid #9577ca88;font-weight:700}
+.route-box .field textarea{min-height:5em;width:100%;min-width:0;font-size:16px;line-height:1.45;resize:vertical}

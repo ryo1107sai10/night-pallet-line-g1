@@ -188,13 +188,14 @@ function answersPanel(root,answers,store){
 function recruitment(root,records,store,path,refresh,reviews=[]){
   root.append(el('h2','応募・選考管理'))
   const review=el('section',null,'record')
-  review.append(el('h3','年齢の担当者確認（'+reviews.length+'件）'),el('p','年齢を2回確認できなかった応募者です。自動で予約URLは送りません。LINEのトークを確認してから、必要な場合は再入力を依頼してください。','muted'))
+  review.append(el('h3',reviews.some(x=>x.review)?'応募の担当者確認（'+reviews.length+'件）':'年齢の担当者確認（'+reviews.length+'件）'),el('p','相談希望、追加質問や年齢の確認が必要な方です。自動で予約URLは送りません。LINEのトークを確認してから、必要な場合は再入力を依頼してください。','muted'))
   for(const entry of reviews){
     const row=el('article',null,'tag-subject')
     row.append(el('h4',entry.name),el('p',entry.channel_label+' · '+dateLabel(entry.received_at,store.timezone)),el('p','再入力依頼期限：'+dateLabel(entry.expires_at,store.timezone),'muted'))
-    row.append(button('年齢の再入力を依頼（LINEを1通送信）',async()=>{
+    if(entry.review)row.append(el('p',entry.review))
+    row.append(button(entry.review?'同じ質問から再開（LINEを1通送信）':'年齢の再入力を依頼（LINEを1通送信）',async()=>{
       await api('/stores/'+store.id+'/recruitment-intake/age-reviews/'+entry.id+'/resume','POST',{revision:entry.revision})
-      await refresh('年齢の再入力を依頼しました。')
+      await refresh('再入力を依頼しました。')
     }))
     review.append(row)
   }

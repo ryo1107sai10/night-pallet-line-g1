@@ -1,9 +1,10 @@
+import {seek,decision,takeAnswer} from './intake-rules.mjs'
 // Disposable applicant. Only plain snapshots and the editor's pure functions enter here.
 // No persistence, transport, actual contact, real slot ID or booking token.
 import {simulate,localInstant,localPart,triggers} from './engine.mjs'
 import {intakePlan,intakeConsent,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeTemplate,intakeVariable,normalizeAnswer,unblockSettings,
   matchesIntakeAgeGate,validIntakeAgeGate,intakeAgeLabel,intakeAgeQuestion,
-  intakeFreeAgeHint,intakeAgeRetry,intakeAgeReview} from './interview-intake-template.mjs?v=questions-20261221'
+  intakeFreeAgeHint,intakeAgeRetry,intakeAgeReview} from './interview-intake-template.mjs?v=routes-20261221'
 
 const minute=60000,day=1440*minute
 const links={interview_link:'https://example.invalid/practice',booking_url:'https://example.invalid/change',customer_link:'https://example.invalid/customer'}
@@ -12,7 +13,7 @@ const sampleRules={
   new_application:[['form'],[]],interview_pending:[['form_unbooked','interview_cancelled'],['interview_booked']],
   interview_booked:[['interview_booked'],['interview_cancelled']],interview_cancelled:[['interview_cancelled'],['interview_booked']]
 }
-const prompts={question:'追加質問に回答してください',post_question:'面談確定後の質問に回答してください',invited:'「応募する」を押してください',consent:'通知の有無を選んでください',name:'仮名を入力',station:'架空の最寄駅を入力',age:'年齢を入力（例 ２５さい）',
+const prompts={branch_review:'担当者の確認を待っています',question:'追加質問に回答してください',post_question:'面談確定後の質問に回答してください',invited:'「応募する」を押してください',consent:'通知の有無を選んでください',name:'仮名を入力',station:'架空の最寄駅を入力',age:'年齢を入力（例 ２５さい）',
   review:'年齢の確認待ち',hold:'年齢条件の確認待ち',ready:'面接日時を選べます',closed:'応募の受付を終了しました',scenario:'応募者として返信できます',off:'解除時の案内はオフです'}
 export const hour=60*minute
 export const practiceText=text=>String(text??'').replaceAll(links.interview_link,'【模擬の予約リンク】')
@@ -23,9 +24,20 @@ export function createPractice(options){
   const {intake,flow,catalog,store,zone='Asia/Tokyo',cutoff='06:00',person={},sample=false,refollow=false}=structuredClone(options)
   const settings=intake??intakeTemplate
   const plan=intakePlan(settings),pre=plan.filter(q=>q.after!=='confirm'),post=plan.filter(q=>q.after==='confirm')
-  const nextQuestion=()=> (state.stage==='post_question'?post:pre).find(q=>!Object.hasOwn(state.answers,q.key))
+  const sequence=()=>state.stage==='post_question'?post:pre
+  function nextIntake(current,route){
+    const result=seek(sequence(),state,current,route)
+    state.skipped=result.skipped
+    for(const msg of result.prefix)say(msg)
+    return result.item
+  }
+  function resetRoute(){
+    state.skipped=[];state.detail=null;state.details=[];state.misses=0;state.choices=[];state.routeKey=null
+  }
   function ask(item){
     state.stage=item.key.startsWith('extra_')?(item.after==='confirm'?'post_question':'question'):item.key
+    state.choices=state.detail?[]:item.choices??[]
+    if(state.detail){say(item.routes[state.detail.index].ask);return}
     const body=questionPrompt(item,plan,messages,{name:state.answers.name,store})
     say(item.key==='age'?intakeAgeQuestion(body)+'\n'+intakeFreeAgeHint:body)
   }
@@ -122,6 +134,7 @@ export function createPractice(options){
     }
   }
   function entry(returning){
+    resetRoute()
     messages=returning?unblockSettings(settings):settings
     state.stage='invited';state.failures=0
     if(!state.completed)state.answers={}
@@ -158,7 +171,7 @@ export function createPractice(options){
       return
     }
     if(text===postQuestionStart&&post.length){
-      if(offerFollowup())ask(post[0])
+      if(offerFollowup()){resetRoute();state.stage='post_question';ask(nextIntake())}
       return
     }
     if(text==='応募取消'&&state.stage==='post_question'){
@@ -168,7 +181,9 @@ export function createPractice(options){
       state.stage='closed';state.answers={};state.failures=0
       note('応募を中止しました。「応募する」で再開できます。');return
     }
+    if(state.stage==='branch_review')return
     if(text==='応募する'){
+      resetRoute()
       if(!state.completed){state.answers={};state.failures=0}
       clearPost();state.stage='consent';say(intakeConsent(settings));return
     }
@@ -179,25 +194,46 @@ export function createPractice(options){
         state.reminders=[];state.ack=false;change('consent_off')
       }
       if(state.completed){routeAge();return}
-      ask(pre[0]);return
+      ask(nextIntake());return
     }
     const stage=state.stage
     if(['name','station','age','question','post_question'].includes(stage)){
       if(['通知ありで応募','通知なしで応募','面談確認OK'].includes(text))return
       if(stage==='post_question'&&(!state.consent||!(state.booking>state.now)))return
-      const current=nextQuestion()
+      const current=nextIntake()
       if(!current)return
       const value=normalizeAnswer(stage,text)
+      const d=value?takeAnswer(sequence(),state,current,value,[...tags],settings.faqs):decision({key:current.key},text,{},[],settings.faqs)
+      const r=d.route
+      if(d.index!==undefined){
+        state.routeKey=current.id
+        if(r.remove)tags.delete(r.remove)
+        if(r.add)tags.add(r.add)
+        note(['判定　'+d.reason,r.add?'タグを付与　'+label(r.add):'',r.remove?'タグを解除　'+label(r.remove):'',r.trigger?'別配信の起動条件を確認（ここでは配信しません）':''].filter(Boolean).join(' ／ '))
+      }
+      if(d.kind==='handoff'){
+        state.resumeStage=stage;state.stage='branch_review'
+        say(r?.reply||'担当者が確認します。こちらのトークでお待ちください。')
+        skip(d.reason+' ／ 担当者確認に移動');return
+      }
+      if(d.kind==='end'){
+        say(r.reply||'ご回答ありがとうございます。こちらでご案内を終了します。')
+        state.stage=stage==='post_question'?'ready':'closed';if(stage==='post_question')state.postDone=true
+        return
+      }
+      if(d.kind==='faq'||value&&d.kind==='retry'){say(d.reply??d.reason);ask(current);return}
       if(!value){
         if(stage!=='age'){skip('1〜80文字で1行に入力してください。');return}
         if(++state.failures===1)say(intakeAgeRetry)
         else{say(intakeAgeReview);state.stage='review';skip('年齢を2回読み取れないため担当者確認に切り替えました。予約リンクは発行しません。')}
         return
       }
-      state.answers[current.key]=value
+      if(r?.reply)say(r.reply)
+      if(d.kind==='detail'){ask(current);return}
+      state.choices=[]
       if(stage==='age')note('年齢の判定　'+value+'歳')
-      const next=nextQuestion()
       const blocked=stage==='age'&&settings.ageGate&&!matchesIntakeAgeGate(settings.ageGate,Number(value))
+      const next=blocked?undefined:nextIntake(current,r)
       if(next&&!blocked)ask(next)
       else if(stage==='post_question'){
         state.stage='ready';state.postDone=true;say(postQuestionDone)
@@ -211,6 +247,9 @@ export function createPractice(options){
     skip('この入力に対応する自動返信はありません。'+prompts[state.stage])
   }
   function retry(){
+    if(state.stage==='branch_review'&&!state.blocked){
+      state.stage=state.resumeStage;state.misses=0;ask(nextIntake());return
+    }
     if(state.stage!=='review'||state.blocked)return
     state.failures=0;state.stage='age';say(intakeAgeRetry)
   }

@@ -168,12 +168,12 @@ export async function applyHandoffTags(db:DB,store:string,channelId:string,userK
   for(const identity of rows)if(await applyApplicantTagRules(db,identity,until?'handoff_started':'handoff_ended',new Date(),until))queued=true
   return queued
 }
-export async function setScenarioTag(db:DB,identity:ApplicantIdentity,reference:string,add:boolean){
+export async function setScenarioTag(db:DB,identity:ApplicantIdentity,reference:string,add:boolean,emit=true,exactKey=false){
   await requireTags(db,identity.store_id)
   const key=await resolveTag(db,identity.store_id,reference)
-  if(!key)return false
+  if(!key||exactKey&&key!==reference)return false
   const subject=await ensureSubject(db,identity)
-  await setAssignment(db,subject,key,add,new Date(),null,true)
+  await setAssignment(db,subject,key,add,new Date(),null,emit)
   return true
 }
 export async function resolveTag(db:DB,store:string,value:string){

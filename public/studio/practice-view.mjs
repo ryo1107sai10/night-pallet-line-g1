@@ -1,4 +1,4 @@
-import {createPractice,hour} from './practice.mjs?v=questions-20261221'
+import {createPractice,hour} from './practice.mjs?v=routes-20261221'
 
 function el(tag,text,cls){
   const n=document.createElement(tag)
@@ -14,8 +14,10 @@ function btn(text,fn,cls){
 
 export function openPractice(options){
   if(document.getElementById('practice'))return
-  const snapshot=structuredClone(options)
+  const {editRoute,...data}=options
+  const snapshot=structuredClone(data)
   let game=createPractice(snapshot),panel='talk',day=1
+  if(snapshot.example)for(const text of ['応募する','通知ありで応募',...snapshot.example.steps])game.send(text)
   const dialog=el('dialog')
   dialog.id='practice'
   dialog.setAttribute('aria-labelledby','practice-title')
@@ -112,6 +114,9 @@ export function openPractice(options){
     }
     if(['invited','off','closed'].includes(s.stage))add('応募する',()=>reply('応募する'),'pr-primary')
     if(s.stage==='consent')for(const text of ['通知ありで応募','通知なしで応募'])add(text,()=>reply(text),text.includes('あり')?'pr-primary':'')
+    if(['question','post_question'].includes(s.stage))for(const text of s.choices??[])add(text,()=>reply(text),'pr-primary')
+    if(s.stage==='branch_review')add('担当者から再開',()=>act(game.retry))
+    if(s.routeKey&&editRoute)add('この判定条件を編集',()=>{dialog.close();editRoute(s.routeKey)})
     if(game.offerFollowup())add('追加質問に回答',()=>reply('追加質問に回答'),'pr-primary')
     if(s.stage==='review')add('担当者から再入力を依頼',()=>act(game.retry))
     if(s.stage==='hold')add('別の年齢で最初から試す',reset)

@@ -1,4 +1,4 @@
-import {activeIntake,followupTarget,intakePromptLive,intakeAck} from './recruitment-intake.js'
+import {applicantIntake,followupTarget,intakePromptLive,intakeAck} from './recruitment-intake.js'
 import {intakeVariable,postQuestionStart,intakeFreeAgeHint,intakeAgeQuestion} from '../public/studio/interview-intake-template.mjs'
 import type {RichFormat} from '../public/studio/message-format.mjs'
 import {issueManageInterviewLink} from './interview-link.js'
@@ -98,7 +98,7 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
     const run=await intakePromptLive(db,cfg,connection,contact.user_key,job)
     if(!run||!job.body_box)return
     const quickReplies=run.stage==='invited'?[{label:'応募する',text:'応募する'}]:
-      run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:undefined
+      run.stage==='consent'?[{label:'通知ありで応募',text:'通知ありで応募'},{label:'通知なしで応募',text:'通知なしで応募'},{label:'応募取消',text:'応募取消'}]:run.choices?.map(text=>({label:text,text}))
     let body=unseal(cfg,'service:'+job.id,job.body_box)
     // The age question accepts several explicit textual forms in LINE.
     // Retain the old link endpoint, but do not send opening links or menus.
@@ -136,7 +136,7 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
   [job.object_id,job.channel_id,job.subject,job.object_revision])
   if(!booking)return
   const at=new Intl.DateTimeFormat('ja-JP',{dateStyle:'long',timeStyle:'short',timeZone:timezone}).format(booking.starts_at)
-  const intake=(job.kind==='interview_confirm'||job.kind==='interview_reminder_3h')?await activeIntake(db,connection):undefined
+  const intake=(job.kind==='interview_confirm'||job.kind==='interview_reminder_3h')?await applicantIntake(db,connection,job.subject):undefined
   if(job.kind==='interview_reminder_3h'&&(!intake?.live.reminder3h||+booking.starts_at-Date.now()>3*3600000||+booking.starts_at-Date.now()<30*60000))return
   if(intake&&['interview_confirm','interview_reminder_3h'].includes(job.kind)){
     const current=job.kind==='interview_confirm'?intake.live.confirm:intake.live.reminder

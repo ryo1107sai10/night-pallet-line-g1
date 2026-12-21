@@ -80,12 +80,14 @@ export async function ensureRecruitmentCase(db:DB,identity:WorkflowSubject) {
   [newId(),identity.tenant_id,identity.store_id,identity.channel_id,identity.subject])
 }
 
-export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:z.infer<typeof formResponse>,chatOnly=false) {
+export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:z.infer<typeof formResponse>,chatOnly=false,chat?:{fields:Form['fields'];details:{label:string;value:string}[]}) {
   await lockDispatch(db,identity.tenant_id)
   await requireFeature(db,identity.store_id,'forms_enabled')
   const form=await liveForm(db,identity,data.form,chatOnly)
   if(!form||form.id!==data.form)throw missing()
   if(form.revision!==data.revision)throw conflict()
+  // Only trusted, pinned chat settings can supply a historic field layout.
+  if(chatOnly&&chat)form.fields=chat.fields
   const invalid=()=>new Fault(422,'FORM_ANSWER','必須項目と回答の形式をご確認ください。')
   if(Object.keys(data.answers).some(key=>!form.fields.some(field=>field.key===key)))throw invalid()
   const answers=form.fields.map(field=>{
@@ -103,6 +105,7 @@ export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:
     return {label:field.label,value:field.kind==='checkbox'&&value?'はい':value}
   })
   const id=newId()
+  if(chatOnly&&chat)answers.push(...chat.details)
   const sealed=seal(cfg,'form-response:'+id,JSON.stringify({title:form.title,answers}))
   const {rowCount}=await db.query(`INSERT INTO workflow_response
     (id,tenant_id,store_id,channel_id,purpose,form_id,form_revision,subject,answers_box)
