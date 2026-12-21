@@ -112,3 +112,28 @@ test('practice: no outbound URLs and no cross-run mutation when a message is hel
   const b=game({intake:null,flow});assert.doesNotMatch(messages(b),/https?:|key=/)
   b.block();b.block();b.advance(start+24*hour);assert.doesNotMatch(messages(b),/面接希望日/)
 })
+
+test('模擬LINEは追加質問の挿入順・年齢分岐・通知同意・確定後の任意質問を再現する',()=>{
+  const questions=['greeting','name','station','age','thanks','confirm'].map((after,i)=>({after,text:'質問'+i}))
+  const intake={...settings,questions}
+  for(const [age,consent] of [['25',true],['31',true],['25',false]]){
+    const g=game({intake})
+    const reply=(msg,pattern)=>{g.send(msg);assert.match(messages(g).split('\n').at(-1),pattern)}
+    g.send('応募する')
+    reply(consent?'通知ありで応募':'通知なしで応募',/質問0/)
+    reply('月',/名前/)
+    reply('練習',/質問1/);reply('水',/最寄駅/);reply('駅',/質問2/)
+    g.send('金');g.send(age)
+    if(age==='31'){assert.equal(g.state.stage,'hold');assert.doesNotMatch(messages(g),/質問3/);continue}
+    assert.match(messages(g),/質問3/)
+    reply('土',/質問4/);assert.equal(g.canBook(),false)
+    g.send('日');assert.equal(g.canBook(),true)
+    reserve(g);assert.equal(g.offerFollowup(),consent)
+    if(consent){
+      reply('追加質問に回答',/質問5/);assert.equal(g.canBook(),true)
+      const slot=g.state.booking
+      g.send('希望なし');assert.equal(g.offerFollowup(),false);assert.equal(g.state.booking,slot)
+      assert.equal(g.state.answers.extra_8,'希望なし')
+    }
+  }
+})

@@ -486,3 +486,18 @@ dialog p{font-size:13px;margin-bottom:12px;color:#c6c7df}
 #dialog .copy-dialog .check{margin-top:14px}
 #dialog .copy-dialog input:not([type=checkbox]),#dialog .copy-dialog select{font-size:16px;min-height:42px}
 #dialog .guide-pair .guide-body{white-space:pre-wrap}
+
+/* Insertions are kept in the reading order of the seven built-in messages. */
+.intake-fields .extra-group{min-width:0;display:grid;gap:8px}
+.extra-group .extra-add{display:flex;gap:10px;align-items:center;justify-content:center;min-height:44px;width:100%;background:none;border:0;color:var(--purple);font-weight:700;padding:4px 0;font-size:14px}
+.extra-add::before,.extra-add::after{content:"";flex:1;height:1px;background:#9577ca80}
+.extra-group .extra-add:not(:disabled):hover,.extra-group .extra-add:focus-visible{background:#8858c315}
+.extra-group .extra-card{display:grid;gap:7px;border:1px solid #a18ac7;border-left:4px solid #7546b2;border-radius:12px;padding:12px;background:#ae85e50d;min-width:0}
+.extra-card .field{min-width:0;margin:0}
+.extra-card .field input{min-width:0;width:100%;min-height:44px;font-size:16px}
+.extra-hint,.extra-error{line-height:1.55;overflow-wrap:anywhere}
+.extra-card .extra-error{color:var(--rose)}
+.extra-card .extra-error:empty{display:none}
+.extra-tools{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.extra-tools button{min-height:38px;padding:6px 12px}
+@media(max-width:690px){.extra-tools button{min-height:44px}}

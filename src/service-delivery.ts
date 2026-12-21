@@ -1,5 +1,5 @@
-import {activeIntake,intakePromptLive,intakeAck} from './recruitment-intake.js'
-import {intakeVariable,intakeFreeAgeHint,intakeAgeQuestion} from '../public/studio/interview-intake-template.mjs'
+import {activeIntake,followupTarget,intakePromptLive,intakeAck} from './recruitment-intake.js'
+import {intakeVariable,postQuestionStart,intakeFreeAgeHint,intakeAgeQuestion} from '../public/studio/interview-intake-template.mjs'
 import type {RichFormat} from '../public/studio/message-format.mjs'
 import {issueManageInterviewLink} from './interview-link.js'
 import type pg from 'pg'
@@ -151,8 +151,11 @@ async function messageFor(db:DB,cfg:Config,job:ServiceJob,timezone:string,connec
       ...(intake.live.faqUrl?[{label:'よくある質問',url:intake.live.faqUrl}]:[]),
       ...(intake.live.mapUrl?[{label:'お店の地図',url:intake.live.mapUrl}]:[])]
     const rich:RichFormat|undefined=buttons.length?{kind:'buttons',buttons}:undefined
+    const followup=job.kind==='interview_confirm'&&intake.live.questions?.some(q=>q.after==='confirm')&&
+      await followupTarget(db,connection,job.subject,{id:job.object_id,revision:job.object_revision})
     return {userKey:contact.user_key,to,body,rich,
-      quickReplies:job.kind==='interview_reminder_3h'?[{label:'OK',text:intakeAck}]:undefined}
+      quickReplies:job.kind==='interview_reminder_3h'?[{label:'OK',text:intakeAck}]:
+        followup?[{label:postQuestionStart,text:postQuestionStart}]:undefined}
   }
   const prefix=job.kind==='interview_reminder'?'面談のリマインドです。':'面談予約が確定しました。'
   // D4: 確定通知には、変更・取消用トークンURL（body_box）を同梱する。

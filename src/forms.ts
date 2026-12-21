@@ -133,12 +133,16 @@ export async function submitForm(db:DB,cfg:Config,identity:WorkflowSubject,data:
 
 export async function responses(db:DB,cfg:Config,store:string,use:WorkflowSubject['purpose']) {
   await requireFeature(db,store,'forms_enabled')
-  const {rows}=await db.query<{id:string;answers_box:string;submitted_at:Date;label:string;case_id:string|null}>(`
-    SELECT r.id,r.answers_box,r.submitted_at,c.label,k.id AS case_id FROM workflow_response r
+  const {rows}=await db.query<{id:string;answers_box:string;followup_box:string|null;submitted_at:Date;label:string;case_id:string|null}>(`
+    SELECT r.id,r.answers_box,r.followup_box,r.submitted_at,c.label,k.id AS case_id FROM workflow_response r
     JOIN channel c ON c.id=r.channel_id
     LEFT JOIN recruitment_case k ON r.purpose='recruitment' AND k.channel_id=r.channel_id AND k.applicant_key=r.subject
     WHERE r.purpose=$1 ORDER BY r.submitted_at DESC,r.id LIMIT 100`,[use])
-  return rows.map(({answers_box,...row})=>({...row,...JSON.parse(unseal(cfg,'form-response:'+row.id,answers_box)) as {title:string;answers:unknown}}))
+  return rows.map(({answers_box,followup_box,...row})=>{
+    const data=JSON.parse(unseal(cfg,'form-response:'+row.id,answers_box)) as {title:string;answers:unknown[]}
+    if(followup_box)data.answers.push(...JSON.parse(unseal(cfg,'intake-followup:'+row.id,followup_box)))
+    return {...row,...data}
+  })
 }
 
 const stages=['applied','interviewed','trial_scheduled','trial_done','hired','withdrawn'] as const

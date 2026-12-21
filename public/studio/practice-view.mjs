@@ -1,4 +1,4 @@
-import {createPractice,hour} from './practice.mjs'
+import {createPractice,hour} from './practice.mjs?v=questions-20261221'
 
 function el(tag,text,cls){
   const n=document.createElement(tag)
@@ -112,6 +112,7 @@ export function openPractice(options){
     }
     if(['invited','off','closed'].includes(s.stage))add('応募する',()=>reply('応募する'),'pr-primary')
     if(s.stage==='consent')for(const text of ['通知ありで応募','通知なしで応募'])add(text,()=>reply(text),text.includes('あり')?'pr-primary':'')
+    if(game.offerFollowup())add('追加質問に回答',()=>reply('追加質問に回答'),'pr-primary')
     if(s.stage==='review')add('担当者から再入力を依頼',()=>act(game.retry))
     if(s.stage==='hold')add('別の年齢で最初から試す',reset)
     if(s.ack)add('OK',()=>reply('OK'))

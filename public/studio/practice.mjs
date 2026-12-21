@@ -1,9 +1,9 @@
 // Disposable applicant. Only plain snapshots and the editor's pure functions enter here.
 // No persistence, transport, actual contact, real slot ID or booking token.
 import {simulate,localInstant,localPart,triggers} from './engine.mjs'
-import {consentPrompt,intakeTemplate,intakeVariable,normalizeAnswer,unblockSettings,
+import {intakePlan,intakeConsent,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeTemplate,intakeVariable,normalizeAnswer,unblockSettings,
   matchesIntakeAgeGate,validIntakeAgeGate,intakeAgeLabel,intakeAgeQuestion,
-  intakeFreeAgeHint,intakeAgeRetry,intakeAgeReview} from './interview-intake-template.mjs?v=age-text-20261203'
+  intakeFreeAgeHint,intakeAgeRetry,intakeAgeReview} from './interview-intake-template.mjs?v=questions-20261221'
 
 const minute=60000,day=1440*minute
 const links={interview_link:'https://example.invalid/practice',booking_url:'https://example.invalid/change',customer_link:'https://example.invalid/customer'}
@@ -12,7 +12,7 @@ const sampleRules={
   new_application:[['form'],[]],interview_pending:[['form_unbooked','interview_cancelled'],['interview_booked']],
   interview_booked:[['interview_booked'],['interview_cancelled']],interview_cancelled:[['interview_cancelled'],['interview_booked']]
 }
-const prompts={invited:'「応募する」を押してください',consent:'通知の有無を選んでください',name:'仮名を入力',station:'架空の最寄駅を入力',age:'年齢を入力（例 ２５さい）',
+const prompts={question:'追加質問に回答してください',post_question:'面談確定後の質問に回答してください',invited:'「応募する」を押してください',consent:'通知の有無を選んでください',name:'仮名を入力',station:'架空の最寄駅を入力',age:'年齢を入力（例 ２５さい）',
   review:'年齢の確認待ち',hold:'年齢条件の確認待ち',ready:'面接日時を選べます',closed:'応募の受付を終了しました',scenario:'応募者として返信できます',off:'解除時の案内はオフです'}
 export const hour=60*minute
 export const practiceText=text=>String(text??'').replaceAll(links.interview_link,'【模擬の予約リンク】')
@@ -22,6 +22,16 @@ export const practiceText=text=>String(text??'').replaceAll(links.interview_link
 export function createPractice(options){
   const {intake,flow,catalog,store,zone='Asia/Tokyo',cutoff='06:00',person={},sample=false,refollow=false}=structuredClone(options)
   const settings=intake??intakeTemplate
+  const plan=intakePlan(settings),pre=plan.filter(q=>q.after!=='confirm'),post=plan.filter(q=>q.after==='confirm')
+  const nextQuestion=()=> (state.stage==='post_question'?post:pre).find(q=>!Object.hasOwn(state.answers,q.key))
+  function ask(item){
+    state.stage=item.key.startsWith('extra_')?(item.after==='confirm'?'post_question':'question'):item.key
+    const body=questionPrompt(item,plan,messages,{name:state.answers.name,store})
+    say(item.key==='age'?intakeAgeQuestion(body)+'\n'+intakeFreeAgeHint:body)
+  }
+  function offerFollowup(){
+    return !!(post.length&&state.stage==='ready'&&state.completed&&state.consent&&state.booking>state.now&&!state.postDone)
+  }
   const start=options.start??(person.start?localInstant(person.start,zone):null)??localInstant(localPart(Date.now(),zone).date+'T12:00',zone)
   const atString=t=>{const p=localPart(t,zone);return p.date+'T'+p.time}
   const format=t=>atString(t).slice(5).replace('-','/').replace('T',' ')
@@ -132,7 +142,7 @@ export function createPractice(options){
     state.stage='ready'
     if(state.completed)say('応募情報は回答済みです。面談のご確認はこちらからお願いします。')
     else{
-      say(intakeVariable(messages.thanks,{name:state.answers.name,store}))
+      say(pre.some(q=>q.after==='thanks')?linkHeading:intakeVariable(messages.thanks,{name:state.answers.name,store}))
       fire('form')
     }
   }
@@ -147,13 +157,20 @@ export function createPractice(options){
       else note('返信ありとして次の配信条件を判定します。')
       return
     }
+    if(text===postQuestionStart&&post.length){
+      if(offerFollowup())ask(post[0])
+      return
+    }
+    if(text==='応募取消'&&state.stage==='post_question'){
+      state.stage='ready';clearPost();note('追加質問を中止しました。予約はそのままです。');return
+    }
     if(text==='応募取消'&&!state.completed){
       state.stage='closed';state.answers={};state.failures=0
       note('応募を中止しました。「応募する」で再開できます。');return
     }
     if(text==='応募する'){
       if(!state.completed){state.answers={};state.failures=0}
-      state.stage='consent';say(consentPrompt);return
+      clearPost();state.stage='consent';say(intakeConsent(settings));return
     }
     if(state.stage==='consent'){
       if(!['通知ありで応募','通知なしで応募'].includes(text)){skip('通知の有無を選択してください。');return}
@@ -162,10 +179,14 @@ export function createPractice(options){
         state.reminders=[];state.ack=false;change('consent_off')
       }
       if(state.completed){routeAge();return}
-      state.stage='name';say(messages.name);return
+      ask(pre[0]);return
     }
     const stage=state.stage
-    if(['name','station','age'].includes(stage)){
+    if(['name','station','age','question','post_question'].includes(stage)){
+      if(['通知ありで応募','通知なしで応募','面談確認OK'].includes(text))return
+      if(stage==='post_question'&&(!state.consent||!(state.booking>state.now)))return
+      const current=nextQuestion()
+      if(!current)return
       const value=normalizeAnswer(stage,text)
       if(!value){
         if(stage!=='age'){skip('1〜80文字で1行に入力してください。');return}
@@ -173,11 +194,14 @@ export function createPractice(options){
         else{say(intakeAgeReview);state.stage='review';skip('年齢を2回読み取れないため担当者確認に切り替えました。予約リンクは発行しません。')}
         return
       }
-      state.answers[stage]=value
-      if(stage==='name'){state.stage='station';say(messages.station)}
-      else if(stage==='station'){state.stage='age';say(intakeAgeQuestion(messages.age)+'\n'+intakeFreeAgeHint)}
-      else{
-        note('年齢の判定　'+value+'歳')
+      state.answers[current.key]=value
+      if(stage==='age')note('年齢の判定　'+value+'歳')
+      const next=nextQuestion()
+      const blocked=stage==='age'&&settings.ageGate&&!matchesIntakeAgeGate(settings.ageGate,Number(value))
+      if(next&&!blocked)ask(next)
+      else if(stage==='post_question'){
+        state.stage='ready';state.postDone=true;say(postQuestionDone)
+      }else{
         autoTags('form');autoTags('form_unbooked')
         routeAge();state.completed=true
       }
@@ -191,7 +215,7 @@ export function createPractice(options){
     state.failures=0;state.stage='age';say(intakeAgeRetry)
   }
   function block(){
-    state.blocked=!state.blocked;state.pending=null
+    clearPost();state.blocked=!state.blocked;state.pending=null
     if(state.blocked){
       note('ブロックしました。解除するまで配信は届きません。')
       if(run?.future.length){skip('進行中のステップを停止しました。');run.future=[]}
@@ -222,7 +246,11 @@ export function createPractice(options){
     say((at===null?'この予約をキャンセルしますか？':state.booking?'次の日時に変更しますか？':'この日時で面接を予約しますか？')+
       '\n'+format(at??state.booking)+'（対面・30分）')
   }
-  function canBook(){return !state.blocked&&(!intake||state.stage==='ready')&&(!state.booking||state.booking>state.now)}
+  function clearPost(){
+    if(!state.postDone)for(const q of post)delete state.answers[q.key]
+    if(state.stage==='post_question')state.stage='ready'
+  }
+  function canBook(){return !state.blocked&&(!intake||state.stage==='ready'||state.stage==='post_question')&&(!state.booking||state.booking>state.now)}
   function dismiss(){state.pending=null;note('確定せずに戻りました。予約は変わりません。')}
   function confirm(){
     const p=state.pending
@@ -230,7 +258,7 @@ export function createPractice(options){
     state.pending=null
     if(p.at!==null&&p.at<=state.now){skip('選んだ日時を過ぎました。選び直してください。');return}
     emit('me','この内容を確定')
-    state.booking=p.at;state.reminders=[];state.ack=false
+    clearPost();state.booking=p.at;state.reminders=[];state.ack=false
     const kind=!p.at?'interview_cancelled':p.previous?'interview_changed':'interview_booked'
     const oldTags=new Set(tags)
     autoTags(p.at?'interview_booked':'interview_cancelled')
@@ -306,5 +334,5 @@ export function createPractice(options){
     if(person.booked)state.booking=(person.bookingAt?localInstant(person.bookingAt,zone):null)??start+2*day+7*hour
     fire('direct')
   }
-  return {state,format,weekday,slots,request,canBook,confirm,dismiss,send,block,retry,next,advance,hint,label}
+  return {state,offerFollowup,format,weekday,slots,request,canBook,confirm,dismiss,send,block,retry,next,advance,hint,label}
 }

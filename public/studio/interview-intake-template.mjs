@@ -25,7 +25,7 @@ export const intakeVariable=(body,values)=>body.replace(/\{\{(store|name|booking
 export function normalizeAnswer(stage,raw){
   const value=String(raw??'').trim()
   if(stage==='age'){const age=parseReportedAge(value);return age===null?null:String(age)}
-  return ['name','station'].includes(stage)&&value.length>0&&value.length<=80&&!/[\x00-\x1f\x7f]/.test(value)?value:null
+  return ['name','station','question','post_question'].includes(stage)&&value.length>0&&value.length<=80&&!/[\x00-\x1f\x7f]/.test(value)?value:null
 }
 
 export function validIntakeAgeGate(gate){
@@ -43,3 +43,39 @@ export const intakeFreeAgeHint='数字や「25歳」「25さい」など、現�
 export const intakeAgeQuestion=body=>body==='「ご年齢」を選択してください。'?'現在のご年齢を教えてください。':body
 export const intakeAgeRetry='恐れ入りますが、現在のご年齢を教えてください。（例：25歳）'
 export const intakeAgeReview='ご回答ありがとうございます。年齢の確認が必要なため、担当者がご案内します。'
+
+// A published version fixes question order for the entire run. The same plan
+// drives the editor preview, the disposable simulator and the LINE webhook.
+export const questionSlots=['greeting','name','station','age','thanks','confirm']
+export const maxExtraQuestions=9 // three built-ins plus nine within the form's 12 fields
+export const postQuestionStart='追加質問に回答'
+export const postQuestionDone='ご回答ありがとうございます。面談のご予約は確定しています。'
+export const linkHeading='▼▼▼予約カレンダー▼▼▼'
+export function questionError(text){
+  if(!text.trim())return '質問文を入力するか、不要な質問を削除してください。'
+  if(text.trim().length>100||/[\x00-\x1f\x7f]/.test(text))return '質問文は100文字以内の1行で入力してください。'
+  if(text.includes('{{')||text.includes('}}'))return '追加質問には差し込み項目を使用できません。'
+  return ''
+}
+export function intakePlan(settings){
+  const plan=[]
+  for(const after of questionSlots){
+    if(['name','station','age'].includes(after))plan.push({key:after,after,text:settings[after]})
+    for(const question of settings.questions??[]){
+      if(question.after===after)plan.push({key:'extra_'+plan.length,after,text:question.text.trim()})
+    }
+  }
+  return plan
+}
+export function intakeConsent(settings){
+  return settings.questions?.length?consentPrompt.replace('氏名・最寄駅・年齢','氏名・最寄駅・年齢・追加質問への回答'):consentPrompt
+}
+export function questionPrompt(item,plan,messages,values){
+  if(item.key==='age')return messages.age
+  if(item.key==='name'||item.key==='station')return messages[item.key]
+  if(item.after==='thanks'&&item.key===plan.find(q=>q.after==='thanks')?.key){
+    const introduction=intakeVariable(messages.thanks,values).replace(linkHeading,'').trim()
+    return [introduction,'予約リンクの前に、次の質問にご回答ください。',item.text].filter(Boolean).join('\n\n')
+  }
+  return item.text
+}

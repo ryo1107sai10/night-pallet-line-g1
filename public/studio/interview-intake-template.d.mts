@@ -1,5 +1,7 @@
 export type UnblockSettings={mode:'same'|'custom'|'off';greeting:string;name:string;station:string;age:string;thanks:string}
-export type IntakeSettings={greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;ageGate?:{minAge?:number;maxAge?:number;holdMessage:string};unblock?:UnblockSettings}
+export type QuestionSlot='greeting'|'name'|'station'|'age'|'thanks'|'confirm'
+export type IntakeQuestion={after:QuestionSlot;text:string}
+export type IntakeSettings={questions?:IntakeQuestion[];greeting:string;name:string;station:string;age:string;thanks:string;confirm:string;reminder:string;faqUrl:string;mapUrl:string;reminder3h:boolean;ageGate?:{minAge?:number;maxAge?:number;holdMessage:string};unblock?:UnblockSettings}
 export const defaultAgeGate:Readonly<{maxAge:number;holdMessage:string}>
 export const intakeTemplate:Readonly<IntakeSettings>
 export function unblockSettings(settings:IntakeSettings):UnblockSettings
@@ -15,3 +17,12 @@ export const intakeFreeAgeHint:string
 export function intakeAgeQuestion(body:string):string
 export const intakeAgeRetry:string
 export const intakeAgeReview:string
+export const questionSlots:readonly ['greeting','name','station','age','thanks','confirm']
+export const maxExtraQuestions:number
+export const postQuestionStart:string
+export const postQuestionDone:string
+export const linkHeading:string
+export function questionError(text:string):string
+export function intakePlan(settings:IntakeSettings):(IntakeQuestion&{key:string})[]
+export function intakeConsent(settings:IntakeSettings):string
+export function questionPrompt(item:IntakeQuestion&{key:string},plan:ReturnType<typeof intakePlan>,messages:IntakeSettings|UnblockSettings,values:Partial<Record<'store'|'name',string>>):string

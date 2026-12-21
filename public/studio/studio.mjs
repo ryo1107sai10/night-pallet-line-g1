@@ -1,8 +1,8 @@
 import {pendingTrigger,reminderDraft,comparePublished,branchSummary,fixedLinks,safeReminder,messageTiming,remapLinks} from './guidance.mjs'
-import {openPractice} from './practice-view.mjs'
-import {renderMap,collisionPanel,progress} from './guide-view.mjs'
+import {openPractice} from './practice-view.mjs?v=questions-20261221'
+import {renderMap,collisionPanel,progress} from './guide-view.mjs?v=questions-20261221'
 import {jsonFetch,apiError} from '/static/api-client.mjs'
-import {intakeTemplate,consentPrompt,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=age-text-20261203'
+import {intakeTemplate,intakePlan,intakeConsent,questionError,maxExtraQuestions,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeVariable,unblockSettings,defaultAgeGate,validIntakeAgeGate,matchesIntakeAgeGate,intakeAgeLabel,intakeFreeAgeHint,intakeAgeQuestion} from './interview-intake-template.mjs?v=questions-20261221'
 import {workspacePath,scopeWorkspaceLinks} from '/static/workspace-path.mjs'
 import {starter,recruitmentTemplates,recruitmentTemplate,kinds,conditions,triggers,liveTriggers,variables,validate,simulate,renderMessage,links,branchRules,ageConditionLabel,isAgeCondition,validAgeThreshold,timelineActions} from './engine.mjs'
 import {reorderGroups,reorderStep,adjacentMove} from './step-order.mjs'
@@ -1650,6 +1650,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
   function queueDraft(){
     clearTimeout(scheduled)
     if(!changed||pending||writing||!autosave)return
+    if(draft.questions?.some(q=>questionError(q.text))){notice.textContent='未入力の追加質問があります。質問文を入力するか、削除してください。';return}
     notice.textContent='自動保存待ち（下書きのみ）'
     scheduled=setTimeout(()=>persistDraft().catch(()=>{}),1500)
   }
@@ -1658,6 +1659,8 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     if(writing)await writing
     if(pending||!modal.open||(!changed&&record.revision))return
     const settings=structuredClone(draft),target=channel,rev=record.revision
+    const questionIssue=settings.questions?.map(q=>questionError(q.text)).find(Boolean)
+    if(questionIssue){notice.textContent=questionIssue;throw Error(questionIssue)}
     if(settings.ageGate&&(!validIntakeAgeGate(settings.ageGate)||!settings.ageGate.holdMessage.trim())){
       notice.textContent='年齢条件と案内文を確認してください。未保存です。'
       throw Error(notice.textContent)
@@ -1682,6 +1685,12 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
   }
   async function finishDraft(){
     if(pending)return false
+    const invalid=box.querySelector('.extra-error:not(:empty)')
+    if(invalid){
+      invalid.closest('.extra-card').querySelector('input').focus()
+      invalid.scrollIntoView({block:'center'})
+      return false
+    }
     try{
       if(writing)await writing
       if(changed&&autosave)await persistDraft()
@@ -1698,13 +1707,80 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       draft=structuredClone(record.draft);changed=false;syncIntakeList(targetStore,channel,record);draw()
     }finally{pending=false;picker.querySelector('select').disabled=false}
   }
-  function draw(){
+  function draw(focusQuestion=null){
     notice.textContent=record.active?'● 公開中'+(record.revision!==record.live_revision+1?' · 未公開の変更あり':''):record.stopped?'○ 停止中（下書き保存済み）':record.revision?'○ 未公開（下書き保存済み）':'○ 未保存（配信していません）'
     const stage=node('div'),actionHint=node('p','','field-hint')
     let separate='',tested=false
     const fields=node('div',null,'intake-fields'),preview=node('section',null,'intake-preview'),actions=node('div',null,'intake-actions')
     const steps=[['greeting','1　友だち追加のご挨拶'],['name','2　名前を聞く'],['station','3　最寄駅を聞く'],['age','4　年齢を聞く（自由入力）'],['thanks','5　回答後の予約案内'],['confirm','6　面談確定通知'],['reminder','7　3時間前のリマインド']]
-    const mark=()=>{changed=true;tested=false;refresh();queueDraft()}
+    const mark=()=>{undo=null;changed=true;tested=false;refresh();queueDraft()}
+    const questions=draft.questions??[]
+    const slots=steps.slice(0,-1).map(([key])=>key)
+    const captions={
+      greeting:'応募に同意した後、名前の前に聞きます。',
+      name:'名前の後、最寄駅の前に聞きます。',
+      station:'最寄駅の後、年齢の前に聞きます。',
+      age:'年齢確認を通過した方にだけ聞きます。',
+      thanks:'予約案内の文面に続けて聞き、回答後に予約URLを送ります。',
+      confirm:'通知を希望し、確定通知で「追加質問に回答」を押した方に聞きます。未回答でも予約と通知は維持されます。'
+    }
+    let focusTarget
+    function changeQuestions(items,focus){
+      if(typeof focus!=='string')undo=null
+      if(items.length)draft.questions=items
+      else delete draft.questions
+      changed=true;draw(focus);queueDraft()
+    }
+    function questionGroup(key,title){
+      const group=node('section',null,'extra-group')
+      group.dataset.after=key
+      const items=questions.filter(q=>q.after===key)
+      const addAt=index=>{
+        const b=button('＋ 質問を追加',()=>{
+          if(questions.length>=maxExtraQuestions)return
+          const fresh={after:key,text:''}
+          const list=slots.flatMap(slot=>{
+            const part=questions.filter(q=>q.after===slot)
+            if(slot===key)part.splice(index,0,fresh)
+            return part
+          })
+          changeQuestions(list,fresh)
+        },'extra-add')
+        b.disabled=questions.length>=maxExtraQuestions
+        b.title=b.disabled?'追加できる質問は合計9問までです':title+'の後に追加'
+        group.append(b)
+        if(focusQuestion===key)focusTarget=b
+      }
+      addAt(0)
+      items.forEach((item,index)=>{
+        const card=node('div',null,'extra-card')
+        const label='追加質問 '+(key==='confirm'?'（任意）':'（回答必須）')
+        const hint=node('small',captions[key],'extra-hint')
+        const error=node('small',questionError(item.text),'extra-error')
+        const input=field(label,item.text,v=>{
+          item.text=v;error.textContent=questionError(v);mark()
+        },{event:'input',attributes:{maxlength:'100',placeholder:'例　勤務できる曜日を教えてください。'}})
+        const entry=input.querySelector('input')
+        if(item===focusQuestion)focusTarget=entry
+        const tools=node('div',null,'extra-tools')
+        const remove=button('削除',()=>{
+          undo=structuredClone(draft)
+          changeQuestions(questions.filter(q=>q!==item),key)
+        })
+        const swap=offset=>{
+          const list=[...questions],a=list.indexOf(item),b=list.indexOf(items[index+offset])
+          list[a]=items[index+offset];list[b]=item
+          changeQuestions(list,item)
+        }
+        if(index>0)tools.append(button('↑ 上へ',()=>swap(-1)))
+        if(index+1<items.length)tools.append(button('↓ 下へ',()=>swap(1)))
+        tools.append(remove)
+        card.append(input,error,hint,tools)
+        group.append(card)
+        addAt(index+1)
+      })
+      fields.append(group)
+    }
     const isReturn=editorMode==='refollow',alternate=unblockSettings(draft)
     modeTabs.replaceChildren(...[['basic','新規友だち追加'],['refollow','ブロック解除時のステップ']].map(([mode,label])=>{const b=button(label,()=>{if(pending||mode===editorMode)return;editorMode=mode;draw()});b.setAttribute('aria-pressed',String(mode===editorMode));return b}))
     if(isReturn){
@@ -1713,8 +1789,9 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       if(alternate.mode==='custom')for(const [key,title] of steps.slice(0,5))fields.append(field(key==='greeting'?'1　ブロック解除時のご挨拶':title,alternate[key],v=>{draft.unblock[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}}))
       else if(alternate.mode==='same')fields.append(node('p','基本の型の文面をそのまま使用します。新規友だち追加タブの変更が解除時にも反映されます。','field-hint'))
       else fields.append(node('p','解除時の自動案内は停止します。通常の「応募する」操作からは応募できます。','field-hint'))
-      fields.append(node('p','年齢分岐・面談確定・3時間前リマインド・会場リンクは新規友だち追加側と共通です。','field-hint'))
+      fields.append(node('p','追加質問・年齢分岐・面談確定・3時間前リマインド・会場リンクは新規友だち追加側と共通です。','field-hint'))
     }else{
+      fields.append(node('p','「＋ 質問を追加」で間に質問を入れられます（'+questions.length+'／'+maxExtraQuestions+'問）。質問は100文字、回答は80文字以内の1行です。採用に必要なことだけを聞いてください。','field-hint'))
       for(const [key,title] of steps){
         const messageField=field(title,draft[key],v=>{draft[key]=v;mark()},{type:'textarea',event:'input',attributes:{maxlength:'850',rows:'3'}})
         messageField.dataset.basicStep=key
@@ -1738,12 +1815,15 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
           }
           fields.append(gate)
         }
+        if(key!=='reminder')questionGroup(key,title)
       }
       fields.append(field('よくある質問のURL（任意）',draft.faqUrl,v=>{draft.faqUrl=v;mark()},{event:'input',attributes:{placeholder:'https://…',type:'url'}}),field('お店の地図URL（任意）',draft.mapUrl,v=>{draft.mapUrl=v;mark()},{event:'input',attributes:{placeholder:'https://…',type:'url'}}),field('3時間前リマインドとOK確認を使う',draft.reminder3h,v=>{draft.reminder3h=v;mark()},{type:'checkbox'}))
     }
     fields.append(node('p','予約日時：{{booking}} ／ 店舗名：{{store}} ／ 回答した名前：{{name}}（回答後の文面だけ）。予約URLは自動発行されます。','field-hint'),node('p','応募の同意と通知希望の確認は共通です。配信停止の意思・店長対応は尊重します。','field-hint'))
-    const status=node('div',null,'intake-status')
-    if(record.live&&!changed){
+    const status=node('div',null,'intake-status'),diff=node('div')
+    function refreshChanges(){
+      diff.replaceChildren()
+      if(!record.live||changed)return
       for(const [key,title] of steps){
         if(record.live[key]===draft[key])continue
         const pair=node('div',null,'guide-pair')
@@ -1752,7 +1832,16 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
           col.append(node('strong',label),node('p',value,'guide-body'))
           pair.append(col)
         }
-        status.append(node('h3',title+'の変更'),pair)
+        diff.append(node('h3',title+'の変更'),pair)
+      }
+
+      const describe=cfg=>steps.flatMap(([key,title])=>(cfg.questions??[]).filter(q=>q.after===key).map(q=>title+' の後　'+q.text)).join('\n')||'なし'
+      if(describe(record.live)!==describe(draft)){
+        const pair=node('div',null,'guide-pair')
+        for(const [label,settings] of [['公開中',record.live],['今回の下書き',draft]]){
+          const col=node('div');col.append(node('strong',label),node('p',describe(settings),'guide-body'));pair.append(col)
+        }
+        diff.append(node('h3','追加質問の変更'),pair)
       }
     }
     const compare=node('div'),warnings=record.confirmations??[]
@@ -1775,7 +1864,7 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
       notice.scrollIntoView({block:'start'})
       }finally{pending=false;refreshButtons()}},'primary')
     const stop=button('この型の自動案内を停止',async()=>{if(pending||!record.active)return;if(changed&&(!autosave||!await finishDraft())){notice.textContent='先に下書きを保存してください。';return}if(!confirm('この店舗のLINEトーク型だけを停止します。確定済みの予約は残ります。よろしいですか？'))return;pending=true;refreshButtons();try{record=await api(path+'/action','POST',{channel,revision:record.revision,action:'stop'});draft=structuredClone(record.draft);changed=false;savedHere=true;syncIntakeList(targetStore,channel,record);draw();announce('面談の基本の型を停止しました。')}finally{pending=false;refreshButtons()}})
-    const reset=button('標準文面に戻す',()=>{undo=structuredClone(draft);if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;draw();queueDraft()})
+    const reset=button('標準文面に戻す',()=>{undo=structuredClone(draft);if(editorMode==='refollow'){draft.unblock={...unblockSettings(draft),mode:'same'}}else{const keep=draft.unblock,gate=draft.ageGate;draft=structuredClone(intakeTemplate);if(questions.length)draft.questions=questions;if(keep)draft.unblock=keep;if(gate)draft.ageGate=gate}changed=true;draw();queueDraft()})
     if(undo)actions.append(button('元に戻す',()=>{draft=undo;undo=null;changed=true;draw();queueDraft()}))
     const practice=button('模擬LINEで体験する',()=>practiceLine(channel,{
       intake:draft,refollow:isReturn,caption:isReturn?'編集中 · ブロック解除':'編集中 · 基本の型'
@@ -1787,33 +1876,51 @@ async function openInterviewIntake(requestedChannel=null,initialMode='basic',jum
     }
     updateButtons=refreshButtons
     function refreshButtons(){
+      refreshChanges()
       for(const control of [...fields.querySelectorAll('input,textarea,select,button'),...modeTabs.querySelectorAll('button'),...actions.querySelectorAll('button')]){
         if(pending&&!control.disabled){control.dataset.pending='true';control.disabled=true}
         if(!pending&&control.dataset.pending){delete control.dataset.pending;control.disabled=false}
       }
-      save.disabled=!!writing||pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());const done=record.active&&!changed&&record.live_revision+1===record.revision
+      const issue=questions.map(q=>questionError(q.text)).find(Boolean)
+      practice.disabled=!!issue||pending
+      save.disabled=!!issue||!!writing||pending||!changed&&!!record.revision||!!draft.ageGate&&(!validIntakeAgeGate(draft.ageGate)||!draft.ageGate.holdMessage.trim());const done=record.active&&!changed&&record.live_revision+1===record.revision
       test.disabled=!!writing||pending||changed||!record.revision||done
       publish.disabled=!!writing||pending||changed||!tested||!record.revision||done||(!demo&&!!record.readiness.length)
       stage.replaceChildren(progress(done?4:changed||!record.revision?1:tested?3:2))
-      actionHint.textContent=done?'公開中です。編集すると新しい下書きになります。':changed||!record.revision?'次は「店舗の下書きに保存」。保存しても配信されません。':!tested?'次は「模擬テストで確認する」。実際のLINEには送りません。':'対象店舗と通知内容を確認し、公開してください。'
+      actionHint.textContent=issue?'未保存　'+issue:done?'公開中です。編集すると新しい下書きになります。':changed||!record.revision?'次は「店舗の下書きに保存」。保存しても配信されません。':!tested?'次は「模擬テストで確認する」。実際のLINEには送りません。':'対象店舗と通知内容を確認し、公開してください。'
       stop.disabled=!!writing||pending||!record.active;picker.querySelector('select').disabled=pending||!!writing}
     function refresh(){
       const example={name:'応募者サンプル',store:'店舗（サンプル）',booking:'11月30日 19:00'}
       preview.replaceChildren(node('h3',(isReturn?'ブロック解除時':'LINE')+'の流れ（架空のプレビュー）'));const messages=isReturn?unblockSettings(draft):draft;if(isReturn&&messages.mode==='off'){preview.append(node('p','ブロック解除時は自動案内を送信しません。','field-hint'));refreshButtons();return}
       const bubble=(title,text,mine=false)=>{const c=node('div',null,'intake-bubble'+(mine?' mine':''));c.append(node('small',title),node('p',text));preview.append(c)}
-      bubble('店舗',intakeVariable(messages.greeting,example));bubble('応募者','応募する',true);bubble('店舗',consentPrompt);bubble('応募者','通知ありで応募',true)
+      bubble('店舗',intakeVariable(messages.greeting,example));bubble('応募者','応募する',true);bubble('店舗',intakeConsent(draft));bubble('応募者','通知ありで応募',true)
       if(draft.ageGate)preview.append(field('プレビュー用の年齢',previewAge,v=>{previewAge=v;refresh()},{type:'number',attributes:{min:'1',max:'120',step:'1'}}))
-      for(const [key,value] of [['name','応募者サンプル'],['station','サンプル駅']]){bubble('店舗',messages[key]);bubble('応募者',value,true)}
-      bubble('店舗',intakeAgeQuestion(messages.age)+'\n'+intakeFreeAgeHint);bubble('応募者',String(previewAge)+'さいです！',true)
-      if(draft.ageGate){const passed=matchesIntakeAgeGate(draft.ageGate,previewAge);preview.append(node('p',intakeAgeLabel(draft.ageGate)+'：面談案内 ／ 条件外・未確認：担当者確認','field-hint'));if(!passed){bubble('店舗',draft.ageGate.holdMessage);refreshButtons();return}}
-      bubble('店舗',intakeVariable(messages.thanks,example)+'\n［この店舗専用の予約URL］')
+      const plan=intakePlan(draft)
+      for(const item of plan.filter(q=>q.after!=='confirm')){
+        const body=questionPrompt(item,plan,messages,example)
+        bubble('店舗',item.key==='age'?intakeAgeQuestion(body)+'\n'+intakeFreeAgeHint:body||'（質問文を入力）')
+        bubble('応募者',({name:example.name,station:'サンプル駅',age:String(previewAge)+'さいです！'})[item.key]??'（回答例）',true)
+        if(item.key==='age'&&draft.ageGate){
+          const passed=matchesIntakeAgeGate(draft.ageGate,previewAge)
+          preview.append(node('p',intakeAgeLabel(draft.ageGate)+'：面談案内 ／ 条件外・未確認：担当者確認','field-hint'))
+          if(!passed){bubble('店舗',draft.ageGate.holdMessage);refreshButtons();return}
+        }
+      }
+      bubble('店舗',(plan.some(q=>q.after==='thanks')?linkHeading:intakeVariable(messages.thanks,example))+'\n［この店舗専用の予約URL］')
       bubble('予約確定',intakeVariable(draft.confirm,example)+'\n［予約の変更・キャンセル］'+(draft.faqUrl?'\n［よくある質問］':'')+(draft.mapUrl?'\n［お店の地図］':''))
+      const post=plan.filter(q=>q.after==='confirm')
+      if(post.length){
+        bubble('応募者',postQuestionStart,true)
+        for(const q of post){bubble('店舗',q.text||'（質問文を入力）');bubble('応募者','（回答例）',true)}
+        bubble('店舗',postQuestionDone)
+      }
       if(draft.reminder3h){bubble('3時間前',intakeVariable(draft.reminder,example)+'\n［OK］');bubble('応募者','OK',true)}
       refreshButtons()
     }
     if(record.readiness.length){status.append(node('strong','公開前に確認する項目'));for(const issue of record.readiness)status.append(node('p',issue,'held-note'))}
     else status.append(node('p','LINE・機能・自動配信の公開条件はそろっています。','field-hint'))
-    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(stage,layout,status,compare,actionHint,proof,actions);refresh()
+    const layout=node('div',null,'intake-columns');layout.append(fields,preview);editor.replaceChildren(stage,layout,diff,status,compare,actionHint,proof,actions);refresh()
+    if(focusTarget){focusTarget.focus({preventScroll:true});focusTarget.scrollIntoView({block:'center'})}
     if(jump){
       const target=fields.querySelector('[data-basic-step="'+jump+'"] textarea')
       if(target)requestAnimationFrame(()=>{target.focus({preventScroll:true});target.scrollIntoView({block:'center'})})

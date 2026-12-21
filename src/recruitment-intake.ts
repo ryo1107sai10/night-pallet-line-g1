@@ -1,7 +1,7 @@
 import {messageTiming} from '../public/studio/guidance.mjs'
 import {activeFlows} from './studio-review.js'
 import {z} from 'zod'
-import {intakeTemplate,consentPrompt,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,isIntakeAgeSelection,intakeAgeRetry,intakeAgeReview,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
+import {intakeTemplate,intakePlan,intakeConsent,questionSlots,questionError,maxExtraQuestions,questionPrompt,postQuestionStart,postQuestionDone,linkHeading,intakeVariable,normalizeAnswer,validIntakeAgeGate,matchesIntakeAgeGate,unblockSettings,isIntakeAgeSelection,intakeAgeRetry,intakeAgeReview,type IntakeSettings} from '../public/studio/interview-intake-template.mjs'
 import {publicHttps} from '../public/studio/message-format.mjs'
 import {audit,automationForScopedStore,conflict,Fault,forbidden,keyed,missing,newId,seal,unseal,uuid,type Actor,type Config,type DB} from './core.js'
 import {channel,channelReady,type Channel} from './line.js'
@@ -22,6 +22,7 @@ const content=(variables:string[])=>z.string().trim().min(1).max(850).refine(s=>
 },'使用できない差し込み項目があります。')
 const url=z.string().trim().max(2000).refine(s=>!s||publicHttps(s),'公開HTTPS URLを指定してください。')
 const settings=z.strictObject({
+  questions:z.array(z.strictObject({after:z.enum(questionSlots),text:z.string().trim().min(1).max(100).refine(t=>!questionError(t))})).max(maxExtraQuestions).optional(),
   greeting:content(['store']),name:content([]),station:content([]),age:content([]),
   thanks:content(['store','name']),confirm:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),reminder:content(['store','booking']).refine(s=>s.includes('{{booking}}'),'予約日時を入れてください。'),
   faqUrl:url,mapUrl:url,reminder3h:z.boolean(),ageGate:z.strictObject({minAge:z.int().min(1).max(120).optional(),maxAge:z.int().min(1).max(120).optional(),holdMessage:content([])}).refine(validIntakeAgeGate).optional(),
@@ -33,7 +34,7 @@ type Intake={tenant_id:string;store_id:string;channel_id:string;revision:number;
 type Run={id:string;channel_id:string;applicant_key:string;generation:number;config_revision:number;stage:string;step:number;answers_box:string|null;last_at:Date;expires_at:Date}
 type Event={event_id:string;generation:number;user_key:string|null;recipient_box:string|null;kind:string;occurred_at:Date;stop_signal:string|null;action:string|null;intake_phrase_box:string|null}
 const day=86400000
-const keywords=['応募する','通知ありで応募','通知なしで応募','応募取消','面談確認OK']
+const keywords=[postQuestionStart,'応募する','通知ありで応募','通知なしで応募','応募取消','面談確認OK']
 export const intakeStart='応募する'
 export const intakeAck='面談確認OK'
 const actorCheck=(actor:Actor)=>{if(!['admin','manager'].includes(actor.role))throw forbidden()}
@@ -105,11 +106,18 @@ export async function changeIntake(db:DB,cfg:Config,actor:Actor,store:string,inp
     }
     if((await confirmations(db,c)).length&&!input.reason)throw new Fault(409,'SEPARATE_REASON','予約後の案内と重なります。別送する理由を記入してください。')
     const formId=row.form_id??newId()
-    const fields=[{key:'name',label:'名前',kind:'text',required:true,options:[],applicant_name:true},
-      {key:'station',label:'最寄駅',kind:'text',required:true,options:[]},{key:'age',label:'年齢',kind:'text',required:true,options:[]}]
+    const labels:Record<string,string>={name:'名前',station:'最寄駅',age:'年齢'}
+    const fields=intakePlan(row.draft).filter(q=>q.after!=='confirm').map(q=>({
+      key:q.key,label:labels[q.key]??'追加質問・'+q.text,kind:'text',options:[],
+      // A candidate outside the age range never sees later questions.
+      required:!['age','thanks'].includes(q.after)||q.key==='age'||!row.draft.ageGate,
+      ...(q.key==='name'?{applicant_name:true}:{})
+    }))
     if(!row.form_id)await db.query(`INSERT INTO workflow_form(id,tenant_id,store_id,channel_id,purpose,title,description,fields,published,chat_only)
       VALUES($1,$2,$3,$4,'recruitment','採用面談・LINEトーク型','LINEで入力した応募情報です。',$5,true,true)`,
     [formId,c.tenant_id,c.store_id,c.id,JSON.stringify(fields)])
+    else await db.query(`UPDATE workflow_form SET fields=$2,revision=revision+1
+      WHERE id=$1 AND channel_id=$3 AND chat_only AND fields IS DISTINCT FROM $2::jsonb`,[formId,JSON.stringify(fields),c.id])
     await db.query(`UPDATE recruitment_intake SET live=draft,live_revision=revision,live_at=now(),form_id=$2,revision=revision+1 WHERE channel_id=$1`,[c.id,formId])
   }else await db.query('UPDATE recruitment_intake SET live=NULL,live_revision=NULL,live_at=NULL,revision=revision+1 WHERE channel_id=$1',[c.id])
   await db.query("UPDATE recruitment_intake_run SET stage='cancelled',answers_box=NULL WHERE channel_id=$1 AND stage NOT IN ('complete','cancelled')",[c.id])
@@ -128,11 +136,12 @@ export async function intakePhrase(db:DB,cfg:Config,c:Channel,eventId:string,use
   if(!phrase||phrase.length>200||c.purpose!=='recruitment'||Date.now()-when>10*60000)return null
   const row=await activeIntake(db,c)
   if(!row||+row.live_at>when)return null
+  if(phrase===postQuestionStart&&!row.live.questions?.some(q=>q.after==='confirm'))return null
   if(!keywords.includes(phrase)){
     const {rowCount}=await db.query(`SELECT 1 FROM recruitment_intake_run r JOIN workflow_contact w
       ON w.channel_id=r.channel_id AND w.purpose='recruitment' AND w.subject=r.applicant_key
       WHERE r.channel_id=$1 AND w.user_key=$2 AND r.config_revision=$3
-        AND r.stage IN ('name','station','age') AND r.expires_at>now()`,[c.id,userKey,row.live_revision])
+        AND r.stage IN ('name','station','age','question','post_question') AND r.expires_at>now()`,[c.id,userKey,row.live_revision])
     if(!rowCount)return null
   }
   return seal(cfg,'intake-event:'+c.id+':'+eventId,phrase)
@@ -147,11 +156,11 @@ export async function intakeDispatchReady(db:DB,c:Channel,cfg:Config,userKey:str
 }
 // Keep the entry source with temporary, encrypted run progress. Legacy run
 // boxes contained only answers, so continue reading that shape as well.
-type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>;ageFailures?:number}
+type RunProgress={entry:'basic'|'refollow';answers:Record<string,string>;ageFailures?:number;post?:{id:string;revision:number;response:string}}
 function runProgress(cfg:Config,run:Run|undefined):RunProgress{
   if(!run?.answers_box)return {entry:'basic',answers:{}}
   const value=JSON.parse(unseal(cfg,'intake-run:'+run.id,run.answers_box))
-  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers,ageFailures:value.ageFailures===1||value.ageFailures===2?value.ageFailures:0}
+  if((value.entry==='basic'||value.entry==='refollow')&&value.answers&&typeof value.answers==='object')return {entry:value.entry,answers:value.answers,post:value.post,ageFailures:value.ageFailures===1||value.ageFailures===2?value.ageFailures:0}
   return {entry:'basic',answers:value}
 }
 const sealProgress=(cfg:Config,id:string,progress:RunProgress)=>seal(cfg,'intake-run:'+id,JSON.stringify(progress))
@@ -190,6 +199,28 @@ export async function resumeIntakeAgeReview(db:DB,cfg:Config,actor:Actor,store:s
   await prompt(db,cfg,{tenant_id:c.tenant_id,store_id:c.store_id,channel_id:c.id,purpose:'recruitment',subject:run.applicant_key},updated,intakeAgeRetry)
   await audit(db,actor.tenant_id,store,actor.id,'intake.age_review_resumed',run.id)
   return {channel:c.id}
+}
+// Only offer optional questions to the applicant who completed this version.
+// Re-check consent, current booking and accepted confirmation on every reply.
+export async function followupTarget(db:DB,c:Channel,subject:string,booking?:{id:string;revision:number}){
+  const {rows:[target]}=await db.query<{id:string;revision:number;response:string;starts_at:Date}>(`
+    SELECT b.id,b.revision,r.id AS response,s.starts_at FROM recruitment_intake i
+    JOIN workflow_response r ON r.form_id=i.form_id AND r.channel_id=i.channel_id AND r.subject=$2
+    JOIN workflow_contact w ON w.channel_id=i.channel_id AND w.subject=r.subject AND w.purpose='recruitment' AND w.notices
+    JOIN interview_booking b ON b.channel_id=i.channel_id AND b.applicant_key=r.subject AND b.status='confirmed'
+    JOIN interview_slot s ON s.id=b.slot_id AND s.starts_at>now()
+    WHERE i.channel_id=$1 AND r.submitted_at>=i.live_at AND r.followup_box IS NULL
+      AND (($3::uuid IS NOT NULL AND b.id=$3 AND b.revision=$4) OR ($3 IS NULL AND EXISTS(
+        SELECT 1 FROM service_delivery d WHERE d.channel_id=b.channel_id AND d.subject=r.subject AND d.kind='interview_confirm'
+          AND d.object_id=b.id AND d.object_revision=b.revision AND d.status='accepted' AND d.generation=$5
+          AND d.first_attempt_at>=i.live_at)))
+    LIMIT 1`,[c.id,subject,booking?.id??null,booking?.revision??null,c.generation])
+  return target
+}
+async function currentFollowup(db:DB,c:Channel,run:Run,progress:RunProgress){
+  if(!progress.post)return false
+  const target=await followupTarget(db,c,run.applicant_key)
+  return !!target&&target.id===progress.post.id&&target.revision===progress.post.revision&&target.response===progress.post.response
 }
 export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
   if(c.purpose!=='recruitment'||!event.user_key||c.generation!==event.generation)return
@@ -246,7 +277,22 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
       stage=excluded.stage,last_at=excluded.last_at,expires_at=excluded.expires_at,step=1,answers_box=excluded.answers_box RETURNING *`,
     [id,c.tenant_id,c.store_id,c.id,subject,c.generation,row.live_revision,stage,event.occurred_at,entry==='refollow'?sealProgress(cfg,id,{entry,answers:{}}):null])
     run=fresh
-    await prompt(db,cfg,identity,run,stage==='invited'?intakeVariable(entry==='refollow'?unblock.greeting:row.live.greeting,{store:(await locationOf(db,c.store_id)).name}):consentPrompt)
+    await prompt(db,cfg,identity,run,stage==='invited'?intakeVariable(entry==='refollow'?unblock.greeting:row.live.greeting,{store:(await locationOf(db,c.store_id)).name}):intakeConsent(row.live))
+    return
+  }
+  const plan=intakePlan(row.live)
+  if(phrase===postQuestionStart){
+    const first=plan.find(q=>q.after==='confirm')
+    if(!first||!run||run.generation!==c.generation||run.config_revision!==row.live_revision||
+      !['complete','post_question','cancelled'].includes(run.stage))return
+    const target=await followupTarget(db,c,subject)
+    if(!target)return
+    if(run.stage==='post_question'&&+run.expires_at>Date.now()&&await currentFollowup(db,c,run,runProgress(cfg,run)))return
+    const progress:RunProgress={entry:'basic',answers:{},post:{id:target.id,revision:target.revision,response:target.response}}
+    const {rows:[updated]}=await db.query<Run>(`UPDATE recruitment_intake_run SET stage='post_question',step=step+1,
+      last_at=$2,expires_at=least(now()+interval '24 hours',$3),answers_box=$4 WHERE id=$1 RETURNING *`,
+      [run.id,event.occurred_at,target.starts_at,sealProgress(cfg,run.id,progress)])
+    await prompt(db,cfg,identity,updated,first.text)
     return
   }
   if(!run||run.generation!==c.generation||run.config_revision!==row.live_revision||+run.expires_at<=Date.now()||['complete','cancelled','invited','age_review'].includes(run.stage))return
@@ -254,6 +300,14 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
     AND object_id=$3 AND object_revision=$4 AND status='accepted' AND first_attempt_at<=$5`,[c.id,subject,run.id,run.step,event.occurred_at])
   if(!rowCount)return
   const progress=runProgress(cfg,run),answers=progress.answers,messages=progress.entry==='refollow'?unblockSettings(row.live):row.live
+  const post=run.stage==='post_question'
+  if(post&&!await currentFollowup(db,c,run,progress))return
+  const sequence=plan.filter(q=>(q.after==='confirm')===post)
+  const unanswered=()=>sequence.find(q=>!Object.hasOwn(answers,q.key))
+  const ask=(item:typeof plan[number])=>({
+    stage:item.key.startsWith('extra_')?(post?'post_question':'question'):item.key,
+    body:questionPrompt(item,plan,messages,{name:answers.name,store:location.name})
+  })
   let stage=run.stage,body:string
   if(stage==='consent'){
     if(!['通知ありで応募','通知なしで応募'].includes(phrase!))return
@@ -266,9 +320,11 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
       if(age===null)body=intakeAgeReview
       else if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
       else{const link=await issueInterviewLinkToken(db,cfg,c,user);body='応募情報は回答済みです。面談のご確認はこちらからお願いします。\n'+link.url}
-    }else{stage='name';body=messages.name}
+    }else{({stage,body}=ask(sequence[0]))}
   }else{
     if((phrase&&keywords.includes(phrase))||(stage!=='age'&&isIntakeAgeSelection(phrase)))return
+    const current=unanswered()
+    if(!current||(current.key.startsWith('extra_')?!['question','post_question'].includes(stage):current.key!==stage))return
     const answer=normalizeAnswer(stage,stage==='age'&&isIntakeAgeSelection(phrase)?phrase!.slice('年齢選択：'.length):phrase)
     if(!answer){
       if(stage==='age'){
@@ -281,16 +337,27 @@ export async function processIntake(db:DB,cfg:Config,c:Channel,event:Event){
       }else body='80文字以内で回答してください。'
     }
     else{
-      answers[stage]=answer
-      if(stage==='name'){stage='station';body=messages.station}
-      else if(stage==='station'){stage='age';body=messages.age}
-      else{
+      answers[current.key]=answer
+      const next=unanswered()
+      const blocked=answers.age&&row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,parseReportedAge(answers.age))
+      if(next&&!blocked){({stage,body}=ask(next))}
+      else if(post){
+        const values=sequence.map(q=>({label:'面談確定後・'+q.text,value:answers[q.key]}))
+        const response=progress.post!.response
+        const saved=await db.query(`UPDATE workflow_response SET followup_box=$4
+          WHERE channel_id=$1 AND subject=$2 AND id=$3 AND followup_box IS NULL`,
+          [c.id,subject,response,seal(cfg,'intake-followup:'+response,JSON.stringify(values))])
+        if(!saved.rowCount)return
+        body=postQuestionDone;stage='complete'
+      }else{
         const {rows:[form]}=await db.query<{revision:number}>('SELECT revision FROM workflow_form WHERE id=$1 AND chat_only AND published',[row.form_id])
         if(!form)return
         await submitForm(db,cfg,identity,{form:row.form_id,revision:form.revision,answers},true)
-        const age=parseReportedAge(answers.age)
-        if(row.live.ageGate&&!matchesIntakeAgeGate(row.live.ageGate,age))body=row.live.ageGate.holdMessage
-        else{const link=await issueInterviewLinkToken(db,cfg,c,user);body=intakeVariable(messages.thanks,{name:answers.name,store:(await locationOf(db,c.store_id)).name})+'\n'+link.url}
+        if(blocked)body=row.live.ageGate!.holdMessage
+        else{
+          const link=await issueInterviewLinkToken(db,cfg,c,user)
+          body=(current.after==='thanks'?linkHeading:intakeVariable(messages.thanks,{name:answers.name,store:location.name}))+'\n'+link.url
+        }
         stage='complete'
       }
     }
@@ -305,7 +372,9 @@ async function prompt(db:DB,cfg:Config,identity:WorkflowSubject,run:Run,body:str
 export async function intakePromptLive(db:DB,cfg:Config,c:Channel,userKey:string,job:{subject:string;object_id:string;object_revision:number}){
   const row=await activeIntake(db,c)
   if(!row||!await intakeDispatchReady(db,c,cfg,userKey))return undefined
-  return (await db.query<Run>(`SELECT * FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2 AND id=$3
+  const run=(await db.query<Run>(`SELECT * FROM recruitment_intake_run WHERE channel_id=$1 AND applicant_key=$2 AND id=$3
     AND step=$4 AND generation=$5 AND config_revision=$6 AND stage<>'cancelled' AND expires_at>now()`,
   [c.id,job.subject,job.object_id,job.object_revision,c.generation,row.live_revision])).rows[0]
+  if(run?.stage==='post_question'&&!await currentFollowup(db,c,run,runProgress(cfg,run)))return undefined
+  return run
 }
